@@ -977,29 +977,35 @@ impl Clipper {
         let ring = Arc::new(Mutex::new(Ring { data: VecDeque::new(), cap: ring_cap_bytes(cfg), total: 0 }));
         let ring2 = Arc::clone(&ring);
         let (tx, rx) = mpsc::channel::<()>();
-        std::thread::spawn(move || {
-            let mut rd = stdout;
-            let mut buf = vec![0u8; 128 * 1024];
-            loop {
-                match rd.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if let Ok(mut r) = ring2.lock() {
-                            r.data.extend(&buf[..n]);
-                            r.total += n as u64;
-                            let len = r.data.len();
-                            if len > r.cap {
-                                let drop_n = len - r.cap;
-                                r.data.drain(..drop_n);
+        let _ = std::thread::Builder::new()
+            .name("synapsis-clip-reader".into())
+            .spawn(move || {
+                // Round 21: a panic in the clip engine's ring reader is logged and shown as a
+                // short notice; the reader always signals `tx` so the clip tick can recover.
+                let _ = crate::crash::guard_background("clip engine", (), move || {
+                    let mut rd = stdout;
+                    let mut buf = vec![0u8; 128 * 1024];
+                    loop {
+                        match rd.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                if let Ok(mut r) = ring2.lock() {
+                                    r.data.extend(&buf[..n]);
+                                    r.total += n as u64;
+                                    let len = r.data.len();
+                                    if len > r.cap {
+                                        let drop_n = len - r.cap;
+                                        r.data.drain(..drop_n);
+                                    }
+                                }
                             }
+                            Err(_) => break,
                         }
                     }
-                    Err(_) => break,
-                }
-            }
-            let _ = tx.send(());
-            drop(log2);
-        });
+                    let _ = tx.send(());
+                    drop(log2);
+                });
+            });
         let cpu = CpuTracker::new(child.id());
         self.buffer = Some(BufferJob {
             child,

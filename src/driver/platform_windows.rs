@@ -1113,7 +1113,11 @@ impl DeviceWatcher {
         let (c, r, h, s, e) = (changed.clone(), ready.clone(), hwnd.clone(), stop.clone(), error.clone());
         let thread = std::thread::Builder::new()
             .name("synapsis-hid-watch".into())
-            .spawn(move || run_device_watch(c, r, h, s, e))
+            .spawn(move || {
+                // Round 21: a panic in the hid watch thread must not end the app; the watcher
+                // reports the error and the UI falls back to the 5 s read-only re-scan.
+                let _ = crate::crash::guard_background("HID watch thread", (), move || run_device_watch(c, r, h, s, e));
+            })
             .ok();
         let start = StdInstant::now();
         while !ready.load(Ordering::Acquire) && start.elapsed() < Duration::from_millis(1500) {

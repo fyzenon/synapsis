@@ -1632,10 +1632,24 @@ impl SynapsisApp {
             self.dongle_probe_rx = Some(rx);
             return;
         }
-        std::thread::spawn(move || {
-            let state = driver::k64_probe_wireless_link(&iface, &spec, seq);
-            let _ = tx.send((generation, state));
-        });
+        std::thread::Builder::new()
+            .name("synapsis-hid-probe".into())
+            .spawn(move || {
+                // Round 21: the HID link probe runs on its own thread; a panic is caught, queued
+                // as a recovery notice and reported as an unknown link state so the UI continues.
+                let state = match crate::crash::guard("HID probe thread", || {
+                    crate::crash::maybe_panic("hid-thread");
+                    driver::k64_probe_wireless_link(&iface, &spec, seq)
+                }) {
+                    Ok(state) => state,
+                    Err(msg) => {
+                        crate::crash::push_recovery("HID probe thread", &msg);
+                        driver::WirelessLinkState::Unknown("the link probe thread recovered from an internal error".into())
+                    }
+                };
+                let _ = tx.send((generation, state));
+            })
+            .ok();
         self.dongle_probe_rx = Some(rx);
     }
 
@@ -3722,6 +3736,19 @@ impl eframe::App for SynapsisApp {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame).as_secs_f32().min(2.0);
         self.last_frame = now;
+        // Round 21: drain recovery notices queued by guarded background threads (crash guard)
+        // and show each one as a short notice. The app keeps running.
+        for rec in crate::crash::take_recoveries() {
+            self.engine.log(
+                LogLevel::Warn,
+                format!("Recovered from an internal error in the {}: {}. The app keeps running.", rec.area, rec.message),
+            );
+            self.err(format!(
+                "Recovered from an internal error in the {}: {}. The app keeps running.",
+                rec.area,
+                crate::crash::short(&rec.message)
+            ));
+        }
         // Start hidden: the viewport is created invisible, but some Windows backends show
         // the first frame anyway; hide it once on the first update so the tray icon is the
         // only visible sign until the user opens it.
@@ -3803,23 +3830,79 @@ impl eframe::App for SynapsisApp {
             self.handle_auto_switch();
         }
         if self.watcher.take_change() {
-            self.hotplug_refresh("USB device event");
+            // Round 21: HID hotplug refresh is guarded; a panic is logged and shown, not fatal.
+            if let Err(msg) = crate::crash::guard("HID hotplug refresh", || {
+                crate::crash::maybe_panic("hid");
+                self.hotplug_refresh("USB device event");
+            }) {
+                self.engine.log(
+                    LogLevel::Warn,
+                    format!("Recovered from an internal error in HID hotplug refresh: {msg}. The app keeps running and re-scans on the next device event."),
+                );
+                self.err(format!("HID hotplug error recovered: {}. The app keeps running.", crate::crash::short(&msg)));
+            }
         }
         if !self.watcher.is_armed() && now.duration_since(self.last_hid_fallback_scan) >= Duration::from_secs(5) {
             self.last_hid_fallback_scan = now;
-            self.hotplug_refresh("periodic re-scan");
+            if let Err(msg) = crate::crash::guard("HID hotplug refresh", || {
+                self.hotplug_refresh("periodic re-scan");
+            }) {
+                self.engine.log(
+                    LogLevel::Warn,
+                    format!("Recovered from an internal error in the periodic HID re-scan: {msg}. The app keeps running."),
+                );
+                self.err(format!("HID re-scan error recovered: {}. The app keeps running.", crate::crash::short(&msg)));
+            }
         }
         self.poll_dongle_link_probe();
         shell::tick_shortcuts(self, ctx, now);
-        connect::bridge_tick(self, ctx, now);
-        visualizer::tick(self, ctx, now);
+        // Round 21: bridge and visualizer ticks are guarded; a panic stops that feature only.
+        if let Err(msg) = crate::crash::guard("Chroma Connect bridge", || {
+            crate::crash::maybe_panic("bridge");
+            connect::bridge_tick(self, ctx, now);
+        }) {
+            crate::driver::chroma_bridge::stop_bridge();
+            self.bridge_registered = false;
+            self.bridge_active = false;
+            self.bridge_armed = false;
+            self.bridge_error = Some("The bridge stopped after an internal error. The app keeps running; turn the bridge off and on to restart it.".into());
+            self.engine.log(
+                LogLevel::Warn,
+                format!("Recovered from an internal error in the Chroma Connect bridge: {msg}. The bridge was stopped; the app keeps running."),
+            );
+            self.err(format!("Chroma Connect bridge error recovered; the bridge was stopped. ({})", crate::crash::short(&msg)));
+        }
+        if let Err(msg) = crate::crash::guard("Chroma Visualizer", || {
+            visualizer::tick(self, ctx, now);
+        }) {
+            self.viz_on = false;
+            self.viz_loop = None;
+            self.viz_error = Some(format!("The visualizer stopped after an internal error: {msg}"));
+            self.engine.log(
+                LogLevel::Warn,
+                format!("Recovered from an internal error in the Chroma Visualizer: {msg}. The visualizer was stopped; the app keeps running."),
+            );
+            self.err(format!("Visualizer error recovered; it was stopped. ({})", crate::crash::short(&msg)));
+        }
         if self.engine.kraken_stream_active() && !matches!(self.page, Page::Devices | Page::Effects) {
             self.engine.stop_kraken_stream("left the lighting page");
         }
-        if let Some(err) = self.engine.poll_kraken_stream(&self.data) {
-            self.err(err);
+        if let Err(msg) = crate::crash::guard("HID stream", || {
+            crate::crash::maybe_panic("hid");
+            if let Some(err) = self.engine.poll_kraken_stream(&self.data) {
+                self.err(err);
+            }
+            self.engine.poll_kraken_lighting_retry(&self.data);
+        }) {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.engine.stop_kraken_stream("internal error in HID streaming");
+            }));
+            self.engine.log(
+                LogLevel::Warn,
+                format!("Recovered from an internal error in HID streaming: {msg}. The stream was stopped; the app keeps running."),
+            );
+            self.err(format!("HID stream error recovered; the stream was stopped. ({})", crate::crash::short(&msg)));
         }
-        self.engine.poll_kraken_lighting_retry(&self.data);
         let dongle_present = self.devices.iter().any(|d| d.origin == DeviceOrigin::Detected && d.spec.pid == 0x056C && !d.interfaces.is_empty());
         if dongle_present && now.duration_since(self.last_dongle_check) >= Duration::from_secs(10) {
             self.start_dongle_link_probe();
@@ -3828,7 +3911,23 @@ impl eframe::App for SynapsisApp {
         {
             let clip_cfg = self.data.settings.clips.clone();
             let ffmpeg = crate::clipper::find_ffmpeg();
-            let notices = self.clipper.tick(&clip_cfg, &self.store.dir, ffmpeg.as_deref());
+            // Round 21: the clip engine tick is guarded; a panic stops the buffer, logs it,
+            // shows a short notice and the app keeps running (the buffer re-arms on a later tick).
+            let notices = match crate::crash::guard("clip engine", || {
+                crate::crash::maybe_panic("clip");
+                self.clipper.tick(&clip_cfg, &self.store.dir, ffmpeg.as_deref())
+            }) {
+                Ok(notices) => notices,
+                Err(msg) => {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.clipper.stop_all()));
+                    self.engine.log(
+                        LogLevel::Warn,
+                        format!("Recovered from an internal error in the clip engine: {msg}. The replay buffer was stopped; the app keeps running."),
+                    );
+                    self.err(format!("Clip engine error recovered; the buffer was stopped. ({})", crate::crash::short(&msg)));
+                    Vec::new()
+                }
+            };
             for n in notices {
                 match n.kind {
                     crate::clipper::NoticeKind::Saved => self.notify_clip_saved(&n.text),

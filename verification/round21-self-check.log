@@ -1,0 +1,43 @@
+
+thread 'main' (11640) panicked at src\main.rs:737:72:
+self-check injected panic
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'main' (11640) panicked at src\main.rs:739:87:
+self-check thread panic
+Synapsis self-check (no hardware handles, no audio endpoints)
+  [PASS] internal panic guard catches a panic in a guarded step and returns control (the app keeps running)
+  [PASS] background thread panic is caught, queued as a recovery notice and the thread returns its fallback
+  [PASS] catalog loads 284 device models
+  [PASS] Kraken V4 facts: Headset, 9-LED ring, lighting + THX spatial audio
+  [PASS] Kraken V4 base model lists no Sensa HD haptics
+  [PASS] Huntsman V3 Pro is analog with Rapid Trigger and remap
+  [PASS] unknown Razer PID gets a generic device spec
+  [PASS] first-run state seeds no macros and offers only the 13 real effects
+  [PASS] state saves and reloads from a temporary folder
+  [PASS] profile export/import roundtrip
+  [PASS] 90-byte report layout with CRC XOR over bytes 2..87
+  [PASS] BLE v3.0 V2 response decodes sample firmware payload
+  [PASS] BLE v3.0 V2 chunks oversized payloads with a repeated header
+  [PASS] Kraken V4 64-byte report-0x02 frame layout and checksum
+  [PASS] Kraken V4 lighting start-up frames: connect 0x02, Force Chroma 0xE8 0x01, static effect 0xC0 0x01
+  [PASS] Kraken V4 audio frames and status-0x02 reply parser
+  [PASS] Kraken V4 confirmed audio controls: game/chat 0xE5/0xE4, mic mute 0x55/0xE9, GET 0xAC timeout, EQ band decode
+  [PASS] Kraken V4 THX controls: HID 0x9E/0x1E firmware speaker EQ status frame, mic noise reduction UI 10..100 <-> THX 10..60 scaling, mic sensitivity 1..5 -> voice gate dB
+  [PASS] device tabs: Kraken V4 shows Lighting, Audio, Mic, Info (no empty Performance/Controls); keyboards keep Performance and Controls
+  [PASS] probe command ids: link 0x20, chroma 0x40, brightness 0x41
+  [PASS] probe-driven tabs: answered services show, unanswered tabs stay hidden, Info is the fallback
+  [PASS] keyboards and mice: OpenRazer per-PID facts (lighting family, tx, polling command, DPI), DPI stage encoding and read decoders
+  [PASS] wireless dongle no-reply error names the dongle and says the headset did not answer
+  [PASS] live mode is the default; writes are not gated by arming
+  [PASS] simulation fallback runs commands without device writes
+  [PASS] simulated lighting command runs without hardware: Ok("Wave effect sent with brightness 42% (2 reports).")
+  [PASS] simulated DPI and polling commands build valid reports: Ok("Sent polling 1000 Hz (1 reports).")
+  [PASS] Chroma Studio pushes Kraken frames in simulation and refuses per-key frames for keyboards: Err("Per-key custom frames are not sent to Razer BlackWidow V4 Pro in this build: the preview grid is not the model's real key map. Nothing was sent.")
+  [PASS] simulated device info query returns structured data
+  [PASS] Kraken V4 audio commands simulate without hardware; GET read returns device values; Audio Guard blocks Windows endpoint access
+  [PASS] live macro playback is refused when live mode is off
+  [PASS] live macro playback is always refused while a game is running, even with Pause writes in games OFF, and sends nothing
+  [PASS] unlinked foreground fullscreen app is detected as a running game and blocks audio endpoints; shell fullscreen windows are ignored
+  [PASS] live mode works with Razer Synapse running; optional pause-in-games and Audio Guard switches block only when ON
+34 passed, 0 failed

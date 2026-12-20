@@ -250,7 +250,9 @@ mod imp {
         }
         thread::Builder::new()
             .name("synapsis-tray".into())
-            .spawn(move || unsafe {
+            .spawn(move || {
+                // Round 21: a panic in the tray thread is logged and shown as a short notice.
+                let _ = crate::crash::guard_background("tray thread", (), move || unsafe {
                 let hinst = GetModuleHandleW(null_mut());
                 let class_name = wide("SynapsisTrayWindow");
                 let title = wide("Synapsis Tray");
@@ -314,6 +316,7 @@ mod imp {
                     DeleteObject(icon as _);
                 }
                 DestroyWindow(hwnd);
+                });
             })
             .map_err(|e| e.to_string())?;
         match ready_rx.recv_timeout(std::time::Duration::from_secs(3)) {

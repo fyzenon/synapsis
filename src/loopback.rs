@@ -52,7 +52,11 @@ impl Loopback {
         let s2 = Arc::clone(&stop);
         let handle = std::thread::Builder::new()
             .name("synapsis-loopback".into())
-            .spawn(move || capture_thread(r2, i2, s2))
+            .spawn(move || {
+                // Round 21: a panic in the audio capture thread is logged and shown as a short
+                // notice; the UI keeps running and the thread stops cleanly.
+                let _ = crate::crash::guard_background("audio loopback thread", (), move || capture_thread(r2, i2, s2));
+            })
             .ok()?;
         // Give the thread a moment to open the endpoint and publish the format.
         for _ in 0..40 {

@@ -1,0 +1,210 @@
+warning: unused import: `RichText`
+ --> src\app\chroma_apps.rs:8:26
+  |
+8 | use eframe::egui::{self, RichText};
+  |                          ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `CornerRadius`
+ --> src\app\connect.rs:7:43
+  |
+7 | use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, RichText, Sense, Stroke};
+  |                                           ^^^^^^^^^^^^
+
+warning: value assigned to `q` is never read
+   --> src\app\clips.rs:465:9
+    |
+465 |         q = c.quality.as_str();
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: maybe it is overwritten before being read?
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `s0` is never read
+   --> src\app\visualizer.rs:113:14
+    |
+113 |         let (mut s0, mut s1, mut s2) = (0.0f32, 0.0f32, 0.0f32);
+    |              ^^^^^^ this value is reassigned later and never used
+114 |         for s in &mono {
+115 |             s0 = *s + coeff * s1 - s2;
+    |             ------------------------- `s0` is overwritten here before the previous value is read
+
+warning: type `BufferJob` is more private than the item `ring_alive`
+    --> src\clipper.rs:1290:1
+     |
+1290 | pub fn ring_alive(b: &BufferJob) -> bool {
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ function `ring_alive` is reachable at visibility `pub`
+     |
+note: but type `BufferJob` is only usable at visibility `pub(self)`
+    --> src\clipper.rs:701:1
+     |
+ 701 | struct BufferJob {
+     | ^^^^^^^^^^^^^^^^
+     = note: `#[warn(private_interfaces)]` on by default
+
+warning: field `pid` is never read
+   --> src\clipper.rs:214:5
+    |
+212 | struct CpuTracker {
+    |        ---------- field in this struct
+213 |     handle: usize,
+214 |     pid: u32,
+    |     ^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `using_mic` is never read
+   --> src\clipper.rs:708:5
+    |
+701 | struct BufferJob {
+    |        --------- field in this struct
+...
+708 |     using_mic: bool,
+    |     ^^^^^^^^^
+
+warning: `synapsis` (lib) generated 7 warnings (run `cargo fix --lib -p synapsis` to apply 2 suggestions)
+warning: `synapsis` (lib test) generated 7 warnings (7 duplicates)
+    Finished `release` profile [optimized] target(s) in 0.25s
+     Running unittests src\lib.rs (target\release\build\synapsis/41e0ffe6423f17ee\out\synapsis-41e0ffe6423f17ee.exe)
+
+running 124 tests
+test app::tests::auto_switch_already_active_profile_loads_nothing_and_says_so ... ok
+test app::tests::auto_switch_loads_on_start_and_restores_on_exit ... ok
+test app::tests::auto_switch_without_restore_keeps_profile_and_chains_keep_original_previous ... ok
+test app::tests::machine_status_line_reports_real_detected_headset_and_link_state ... ok
+test app::tests::auto_switch_retargeted_rule_uses_current_profile_as_previous ... ok
+test app::tests::dongle_no_link_errors_are_named_for_queueing ... ok
+test app::tests::auto_switch_off_clears_state_and_prevents_phantom_restore ... ok
+test app::tests::lighting_gate_follows_openrazer_facts_and_reports_reason ... ok
+test app::tests::detail_tabs_hide_empty_pages_and_show_mic_only_for_kraken_v4 ... ok
+test app::tests::probe_driven_tabs_show_only_services_that_answered ... ok
+test app::tests::dongle_probe_results_apply_only_to_the_current_generation ... ok
+test app::tests::detail_tabs_hide_empty_pages_for_second_and_third_headset_models ... ok
+test app::tests::push_error_status_separates_refusals_from_failures ... ok
+test app::tests::push_disable_reasons_match_what_can_really_be_sent ... ok
+test app::widgets::tests::mesh_cells_are_rounded_squares_centered_in_the_rect ... ok
+test clipper::tests::audio_args_follow_mic_volume ... ok
+test app::tests::short_device_name_strips_only_the_razer_brand ... ok
+test clipper::tests::hotkey_parser_reads_defaults ... ok
+test clipper::tests::clips_dir_defaults_to_videos_synapsis_clips ... ok
+test clipper::tests::known_games_match_case_insensitive ... ok
+test clipper::tests::ring_cap_scales_with_bitrate_and_seconds ... ok
+test core::catalog::tests::catalog_has_broad_coverage ... ok
+test core::catalog::tests::generated_names_are_tidy ... ok
+test core::catalog::tests::huntsman_v3_is_analog_with_rapid_trigger ... ok
+test core::catalog::tests::kraken_v4_capabilities_match_manifest ... ok
+test core::catalog::tests::pids_are_unique_and_parseable ... ok
+test core::lighting::tests::layer_mask_and_opacity_work ... ok
+test core::lighting::tests::pure_red_hsv_and_finite_outputs ... ok
+test core::lighting::tests::spectrum_rainbow_in_wire_led_order_computes_known_colours ... ok
+test core::lighting::tests::starlight_is_deterministic_and_animated ... ok
+test core::lighting::tests::static_and_brightness_are_exact ... ok
+test core::lighting::tests::studio_frames_match_mesh_size ... ok
+test core::lighting::tests::wave_brightness_peak_moves_in_wire_order_over_time ... ok
+test core::macro_engine::tests::key_normalization_and_chords ... ok
+test core::macro_engine::tests::macro_timeline_and_duration ... ok
+test core::lighting::tests::every_animated_quick_effect_changes_on_every_25fps_frame ... ok
+test core::model::round20_tests::saved_scene_stores_strokes_as_painted_and_round_trips ... ok
+test core::state::tests::add_linked_game_deduplicates_by_exe ... ok
+test core::state::tests::data_dir_from_args_takes_last_data_dir_and_ignores_missing_or_other_args ... ok
+test core::state::tests::connection_notifications_default_both_and_old_state_migrates_to_both ... ok
+test core::state::tests::default_state_is_valid_and_has_profiles ... ok
+test core::state::tests::device_display_name_uses_custom_name_and_falls_back_to_catalog ... ok
+test core::state::tests::device_settings_are_created_with_controls ... ok
+test core::state::tests::linked_game_matching_is_read_only_and_case_insensitive ... ok
+test core::state::tests::old_profile_json_without_restore_flag_still_loads ... ok
+test core::state::tests::old_state_with_removed_effects_and_demo_macros_loads_clean ... ok
+test core::state::tests::profile_program_rules_match_running_processes_and_restore_flag ... ok
+test crash::tests::background_guard_queues_recovery_notice ... ok
+test crash::tests::guard_catches_panic_and_returns_message ... ok
+test crash::tests::maybe_panic_does_nothing_without_matching_hook ... ok
+test driver::audio_endpoints::tests::endpoint_mapping_is_limited_to_kraken_v4_base_models ... ok
+test driver::chroma_bridge::tests::colors_hex_lists_five_links ... ok
+test driver::chroma_bridge::tests::link_ring_mapping_is_symmetric ... ok
+test driver::k64_audio_engine_tests::audio_endpoint_gate_blocks_on_game_and_audio_guard ... ok
+test driver::k64_audio_engine_tests::fullscreen_game_stays_blocked_after_alt_tab_until_process_exits ... ok
+test driver::k64_audio_engine_tests::kraken_audio_no_mic_simulated_sends_playback_only ... ok
+test driver::k64_audio_engine_tests::kraken_audio_rejects_non_k64_model ... ok
+test driver::k64_audio_engine_tests::kraken_audio_read_simulated_reports_device_reply_values ... ok
+test driver::k64_audio_engine_tests::kraken_audio_simulated_sends_eq_mic_sidetone_reports ... ok
+test driver::k64_audio_engine_tests::kraken_speaker_eq_status_set_uses_9e_and_reads_back ... ok
+test driver::k64_audio_engine_tests::shell_fullscreen_windows_are_not_games_and_named_detection_still_works ... ok
+test driver::k64_audio_engine_tests::unlinked_fullscreen_game_is_detected_and_blocks_audio_endpoints ... ok
+test driver::k64_audio_engine_tests::wireless_dongle_no_reply_error_names_the_dongle_and_headset ... ok
+test driver::k64_audio_engine_tests::wireless_audio_link_check_maps_no_reply_to_no_linked_headset ... ok
+test driver::openrazer_facts::tests::facts_are_sorted_and_unique ... ok
+test driver::protocol::k64_audio_tests::k64_audio_commands_and_band_decoder_match_confirmed_reads ... ok
+test driver::k64_audio_engine_tests::wireless_dongle_spec_sends_timeout_command ... ok
+test driver::protocol::k64_audio_tests::k64_audio_value_and_eq_frames_use_live_verified_layout ... ok
+test driver::protocol::k64_audio_tests::k64_set_reply_accepts_only_status_02_with_matching_fields ... ok
+test driver::protocol::k64_tests::k64_command_checksum_and_fields ... ok
+test driver::protocol::k64_tests::k64_connect_force_chroma_and_general_frames ... ok
+test driver::protocol::k64_tests::k64_direct_frame_layout ... ok
+test driver::protocol::k64_tests::k64_reply_match_accepts_status_05_and_set_replies ... ok
+test driver::protocol::k64_tests::k64_reply_parser_accepts_golden_charging_reply ... ok
+test driver::protocol::k64_tests::k64_speaker_eq_status_is_set_9e_and_get_1e ... ok
+test driver::protocol::k64_tests::k64_wireless_flags ... ok
+test driver::protocol::tests::analog_remap_layout ... ok
+test driver::protocol::tests::ble_response_decoding_and_legacy_frame ... ok
+test driver::protocol::tests::ble_v2_single_and_fragmented_frames ... ok
+test driver::protocol::tests::checksum_is_xor_of_bytes_2_through_87 ... ok
+test driver::protocol::tests::custom_frame_chunking ... ok
+test driver::protocol::tests::dpi_and_stages_encoding ... ok
+test driver::protocol::tests::extended_static_breathing_and_wave ... ok
+test driver::protocol::tests::hex_helpers_roundtrip ... ok
+test driver::protocol::tests::key_remap_standard_and_mouse ... ok
+test driver::protocol::tests::identity_commands ... ok
+test driver::protocol::tests::mouse_read_reply_decoders ... ok
+test driver::protocol::tests::polling_rate_maps ... ok
+test driver::protocol::tests::power_commands ... ok
+test driver::protocol::tests::report_layout_matches_spec ... ok
+test driver::protocol::tests::standard_matrix_args ... ok
+test driver::tests::custom_frame_layouts ... ok
+test driver::tests::audio_guard_covers_microphone_and_unknown_audio_names ... ok
+test driver::tests::kraken_newest_wired_lighting_push_replaces_pending_retry ... ok
+test core::state::tests::window_state_roundtrips_and_is_clamped_to_the_desktop ... ok
+test driver::tests::kraken_stream_plan_covers_animated_effects_and_logs_milliseconds ... ok
+test driver::tests::keyboard_lighting_follows_openrazer_facts ... ok
+test driver::tests::kraken_stream_stop_and_status_are_scoped_to_the_streaming_device ... ok
+test driver::tests::kraken_v4_64byte_protocol_simulates_queries_and_lighting ... ok
+test driver::tests::kraken_wired_static_push_runs_host_control_sequence_and_logs_full_frames ... ok
+test driver::tests::kraken_frame_effects_and_studio_share_the_same_static_effect_path ... ok
+test driver::tests::live_macro_blocked_in_test_mode_or_when_game_pause_is_on ... ok
+test driver::tests::live_macro_refuses_while_game_runs_even_with_pause_switch_off ... ok
+test driver::tests::live_mode_is_default_and_test_mode_blocks_writes ... ok
+test driver::tests::optional_guards_block_only_when_enabled ... ok
+test driver::tests::lighting_takeover_retry_is_only_for_the_first_push_on_a_new_session ... ok
+test driver::tests::log_file_appends_frame_lines ... ok
+test driver::tests::simulated_info_and_battery ... ok
+test driver::tests::poll_kraken_stream_reports_error_and_stops_when_session_is_missing ... ok
+test driver::thx::tests::mic_sensitivity_maps_to_voice_gate_decibels ... ok
+test driver::thx::tests::noise_reduction_scaling_matches_synapse_ui_and_thx_ranges ... ok
+test driver::tests::simulated_lighting_sends_valid_reports_and_logs ... ok
+test driver::tests::mouse_lighting_performance_and_reads_follow_openrazer_facts ... ok
+test driver::thx::tests::state_summary_reports_ui_and_native_units ... ok
+test driver::thx::tests::thx_mapping_is_limited_to_kraken_v4_base_models ... ok
+test driver::tests::simulated_software_effect_sends_static_base_for_keyboard ... ok
+test core::state::tests::old_profile_export_with_removed_effect_imports_as_static ... ok
+test core::state::tests::profile_export_import_roundtrip ... ok
+test core::state::tests::import_all_roundtrip ... ok
+test loopback::tests::wav_header_is_valid_riff_pcm16 ... ok
+test core::state::tests::profile_roundtrip_stores_audio_mic_thx_and_lighting_fields ... ok
+test core::state::tests::store_roundtrip_and_backup_recovery ... ok
+test driver::tests::log_rotation_caps_main_file_with_one_backup ... ok
+test driver::tests::stream_frame_lines_go_to_frames_log_and_errors_stay_in_main_log ... ok
+
+test result: ok. 124 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\main.rs (target\release\build\synapsis/cf86853e7c4336fc\out\synapsis-cf86853e7c4336fc.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synapsis
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

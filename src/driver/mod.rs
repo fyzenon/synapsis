@@ -2617,7 +2617,12 @@ impl DriverEngine {
                 def.repeat_count
             ),
         );
-        std::thread::spawn(move || {
+        std::thread::Builder::new()
+            .name("synapsis-live-macro".into())
+            .spawn(move || {
+            // Round 21: a panic in the live macro thread is caught, released and shown as a
+            // short notice; the app keeps running.
+            let _ = crate::crash::guard_background("live macro thread", (), move || {
             let mut held_keys: Vec<String> = Vec::new();
             let mut held_buttons: Vec<String> = Vec::new();
             let mut fullscreen_latch: Vec<String> = Vec::new();
@@ -2674,7 +2679,9 @@ impl DriverEngine {
                 let _ = platform::send_key_state(key, true);
             }
             running.store(false, Ordering::SeqCst);
-        });
+            });
+        })
+        .ok();
         Ok(())
     }
 }

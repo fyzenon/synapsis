@@ -1,0 +1,14 @@
+[00:00.606] WARN Internal panic on thread 'main' at src\crash.rs:143: check hook: injected panic in clip (SYNAPSIS_PANIC_HOOK)
+[00:00.606] WARN Recovered from an internal error in the clip engine: check hook: injected panic in clip (SYNAPSIS_PANIC_HOOK). The app keeps running.
+[00:00.423] WARN Recovered from an internal error in the clip engine: check hook: injected panic in clip (SYNAPSIS_PANIC_HOOK). The replay buffer was stopped; the app keeps running.
+[00:00.593] WARN Internal panic on thread 'main' at src\crash.rs:143: check hook: injected panic in bridge (SYNAPSIS_PANIC_HOOK)
+[00:00.593] WARN Recovered from an internal error in the Chroma Connect bridge: check hook: injected panic in bridge (SYNAPSIS_PANIC_HOOK). The app keeps running.
+[00:00.414] WARN Recovered from an internal error in the Chroma Connect bridge: check hook: injected panic in bridge (SYNAPSIS_PANIC_HOOK). The bridge was stopped; the app keeps running.
+[00:00.527] WARN Internal panic on thread 'synapsis-hid-probe' at src\crash.rs:143: check hook: injected panic in hid-thread (SYNAPSIS_PANIC_HOOK)
+[00:00.528] WARN Recovered from an internal error in the HID probe thread: check hook: injected panic in hid-thread (SYNAPSIS_PANIC_HOOK). The app keeps running.
+[00:00.420] WARN Recovered from an internal error in the HID probe thread: check hook: injected panic in hid-thread (SYNAPSIS_PANIC_HOOK). The app keeps running.
+[00:00.420] INFO Dongle link state read from GET 0x20 on 0x056C: unknown (the link probe thread recovered from an internal error).
+[00:00.597] WARN Internal panic on thread 'main' at src\crash.rs:143: check hook: injected panic in clip (SYNAPSIS_PANIC_HOOK)
+Synapsis: Internal panic on thread 'main' at src\crash.rs:143: check hook: injected panic in clip (SYNAPSIS_PANIC_HOOK)
+[00:00.597] WARN Recovered from an internal error in the clip engine: check hook: injected panic in clip (SYNAPSIS_PANIC_HOOK). The app keeps running.
+[00:00.412] WARN Recovered from an internal error in the clip engine: check hook: injected panic in clip (SYNAPSIS_PANIC_HOOK). The replay buffer was stopped; the app keeps running.

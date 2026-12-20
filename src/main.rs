@@ -385,6 +385,9 @@ fn renderer_label(renderer: eframe::Renderer) -> &'static str {
 /// OpenGL renderer is the fallback. If the first renderer cannot start, the other one is tried
 /// in the same process. Set SYNAPSIS_RENDERER=glow or SYNAPSIS_RENDERER=wgpu to choose first.
 fn run_gui(data_dir: PathBuf) -> Result<(), String> {
+    // Round 21: every panic is written to synapsis.log by the hook, and the guarded steps
+    // (clip engine, Chroma Connect bridge, HID stream/hotplug, helper threads) recover from it.
+    synapsis::crash::install_hook(data_dir.join("synapsis.log"));
     let forced = std::env::var("SYNAPSIS_RENDERER").unwrap_or_default().to_ascii_lowercase();
     let order: Vec<eframe::Renderer> = match forced.as_str() {
         "glow" | "opengl" | "gl" => vec![eframe::Renderer::Glow, eframe::Renderer::Wgpu],
@@ -728,6 +731,16 @@ fn self_check() -> bool {
     let mut results: Vec<(bool, String)> = Vec::new();
     let temp = std::env::temp_dir().join(format!("synapsis-selfcheck-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp);
+
+    // Round 21: internal panic guard (the app keeps running after a guarded crash).
+    let _ = synapsis::crash::take_recoveries();
+    let caught = synapsis::crash::guard("self-check step", || -> u32 { panic!("self-check injected panic") });
+    let caught_ok = matches!(&caught, Err(m) if m.contains("self-check injected panic"));
+    let bg = synapsis::crash::guard_background("self-check thread", 7u32, || -> u32 { panic!("self-check thread panic") });
+    let recs = synapsis::crash::take_recoveries();
+    let rec_ok = bg == 7 && recs.iter().any(|r| r.area == "self-check thread" && r.message.contains("self-check thread panic"));
+    check(&mut results, caught_ok, "internal panic guard catches a panic in a guarded step and returns control (the app keeps running)");
+    check(&mut results, rec_ok, "background thread panic is caught, queued as a recovery notice and the thread returns its fallback");
 
     // Catalog facts.
     let count = catalog::catalog_count();

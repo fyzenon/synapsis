@@ -7,6 +7,19 @@ Run
   Start it from a terminal with any argument (--self-check, --watch-check, --help, --version, --scan, --page, --data-dir, --hid-snapshot-capture, --inject-device-event, --probe-devices, --handle-loop-check, --inject-dongle-link) and it attaches to that terminal, prints its output there and returns the exit code (0 success, 2 usage error, 1 failed check). With no terminal reachable, that output goes to synapsis.log in the data folder.
   Live mode is the default: scans are read-only; actions you press send HID reports to detected Razer hardware. No installer is needed.
 
+What Synapsis does (short version)
+  One desktop app for the Razer gear connected to this PC. It scans Razer USB devices read-only and sends real hardware commands only when you press an action. With a Razer Kraken V4 headset it controls the 9-LED earcup ring (12 effects, brightness, Chroma Studio layered frames, an audio-reactive Visualizer), the audio and microphone settings (EQ, game/chat, sidetone, mic mute/EQ, THX Spatial Audio and the THX mic controls, Windows playback and mic volume) and reads firmware, serial and battery. It also has profiles with per-app auto-switch (Linked Games), in-app macros, a game clipping page (replay buffer, manual recording, clips library), global shortcuts, a tray icon, start hidden and start with Windows.
+  What it replaces: the everyday parts of Razer Synapse (devices, lighting, audio/mic, profiles) and Razer Chroma (Chroma Effects and layered Studio), plus the game clipping part of Razer Cortex (replay buffer and clips folder). Synapsis is independent and does not install, replace or modify Synapse, Chroma, Cortex or Razer drivers.
+
+Hotkeys (default)
+  Ctrl+Alt+C   Save clip: cut the last 30 s from the replay buffer and remux it to MP4.
+  Ctrl+Alt+R   Start / stop a manual recording.
+  Both keys can be changed on the Clips page (Save clip / Recording fields). Extra global shortcuts (save clip, start/stop recording, open the Synapsis window) can be added on the Shortcuts page; none are set by default.
+
+Clip folder
+  Default: C:\Users\<you>\Videos\Synapsis\Clips. The Clips page shows the folder, lets you change it and lists saved clips with Play, Open in folder, Rename and Delete.
+  The replay buffer keeps the last 30 s in RAM only (about 75 MB at the default 20 Mbps) and writes nothing to the clips folder until you save. Clips need ffmpeg: dist\ffmpeg\ffmpeg.exe (with ffprobe.exe) ships next to the app (also looked up as ffmpeg.exe or tools\ffmpeg\ffmpeg.exe next to the exe, or set SYNAPSIS_FFMPEG). While a buffer or recording runs the only file in the data folder is clip-tmp\buffer.log; a saved clip is written as .part.mp4 and renamed to .mp4 only when complete, so a closed or crashed run leaves no half-written clip in the clips folder. A storage cap (default 10 GB) removes the oldest clips. Sound in clips: the microphone if "Microphone" is on (track 1) and the default playback endpoint through WASAPI loopback as game sound (track 2).
+
 Where state.json lives
   %APPDATA%\Synapsis\state.json holds profiles, macros, linked games and settings.
   Use --data-dir <folder> or the SYNAPSIS_DATA_DIR environment variable to keep a separate state.json.
@@ -132,8 +145,8 @@ What is not implemented
 Notes
   - Synapsis is a clean-room project. It does not use, install, replace or modify Razer Synapse or Razer drivers.
   - Clicking "Rescan HID" or opening the app only reads device information. Hardware is written only when you press an action button.
-  - Checked on the Round 14 final build: 112 unit tests, 32 self-check checks, 3 watch-check checks, probe exit 0.
-  - This dist/synapsis.exe was rebuilt from the final release build: 11,805,184 bytes, SHA-256 971fcda137ee3dd90b990c521d6eed3fb3cae2ddb1b5fa4441c7673eb666a56b. It is a Windows GUI program (PE subsystem 2): a double-click opens only the app window, and command-line runs attach to the terminal. The screenshots are in the project screenshots/ folder, not in dist/; Round 14 logs are in project verification/round14-* and docs/notes.md holds Round 14 technical notes.
+  - Checked on the Round 21 final build: 124 unit tests, 34 self-check checks, 3 watch-check checks, probe exit 0, handle loop check 300/300 pushes with handles 149 -> 149.
+  - This dist/synapsis.exe was rebuilt from the final release build: 12,478,464 bytes, SHA-256 986de91dcd923192953bd909115209294f74809b122454d43eed835869552d49. It is a Windows GUI program (PE subsystem 2): a double-click opens only the app window, and command-line runs attach to the terminal. The screenshots are in the project screenshots/ folder, not in dist/; Round 14 logs are in project verification/round14-* and docs/notes.md holds Round 14 technical notes.
 
 Round 14 - Razer layout rebuild
   - Real Razer Synapse, Chroma and Cortex pages captured at 1920x1082 on 20 Dec 2026 for the Kraken V4 (22 PNGs in screenshots/razer-study-round14/); docs/razer-layout.md is the layout spec. Razer GUI apps were closed afterwards.
@@ -172,3 +185,39 @@ Round 17 (2026-12-20)
 - The clipping engine is a bundled ffmpeg 9.1 essentials build in dist/ffmpeg
   (ffmpeg.exe + ffprobe.exe, about 220 MB, not in git). The app also reads the
   SYNAPSIS_FFMPEG environment variable. Fetch the bundle with tools\get-ffmpeg.ps1.
+
+Round 21 (2026-12-20) - daily-use robustness, soak, startup and shutdown
+- Crash guard: a panic in the clip engine, the Chroma Connect bridge, HID stream or hotplug,
+  the dongle probe thread, the tray, loopback, the live macro thread or the HID watch thread is
+  written to synapsis.log, shown as a short notice, and the window keeps running. Tested with the
+  check-only hook SYNAPSIS_PANIC_HOOK=clip|bridge|hid|hid-thread (not a feature): clip, bridge and
+  hid-thread each logged the panic and the recovery, showed the notice, and the process stayed up.
+- Single instance: a second launch exits 0, keeps one process and brings the first window to the
+  front; this also works when the first window started hidden in the tray.
+- Unplug/replug: tested with SYNAPSIS_HID_SNAPSHOT + --inject-device-event (real snapshot with the
+  10 Razer entries removed, then restored): MY DEVICES (0) with "No Razer device found" and the
+  notice "Kraken V4 disconnected", tray icon stayed; on restore one card "Razer Kraken V4 (Wired)",
+  the notice "Kraken V4 connected", and the active profile lighting/audio was restored. This is
+  the documented check hook, not a physical cable pull.
+- 30-minute soak (replay buffer on for everything, Visualizer streaming on the wired Kraken V4,
+  Chroma Connect bridge ON with no partner events): 61 samples every 30 s. Working set 292.7 MB
+  -> 501.3 MB, private 356.0 -> 558.4 MB, handles 955 -> 947, process CPU 24.7 s -> 1654.9 s
+  (90.5% of one core), visualizer frames pushed 162 -> 39,371 (21.6 fps average against a 25 fps
+  target), bridge frames 0. The memory rise ended by t = 360 s and stayed flat (501.3-501.7 MB /
+  558.4-558.9 MB) for the rest of the run: it was the replay ring (75 MB cap), the visualizer
+  loopback ring (49.9 MB cap) and ffmpeg pipes filling to their caps, not a leak. ffmpeg itself
+  (separate process) used 96.6% of one core for desktop capture + AMF encode.
+- Startup/shutdown: PE subsystem 2 (Windows GUI, no console window); with start_hidden_in_tray on
+  the log said "Tray: started hidden in the tray" and no window was visible; a second launch
+  restored it. Exit from the tray menu with Visualizer + replay buffer + bridge running left 0
+  synapsis and 0 ffmpeg processes, logged "Kraken session: closed" and "Application closed: ...",
+  and left only clip-tmp\buffer.log (0 B), no .part.mp4/.tmp/.ts. --handle-loop-check: 300/300
+  pushes, handles 149 -> 149.
+- Checks on the Round 21 final build: cargo test --release 124 passed, 0 failed; --self-check 34
+  passed, 0 failed; --watch-check 3 passed, 0 failed; --probe-devices exit 0.
+- Still open: DXGI capture and clip cost during motion (need the unlocked PC); physical USB
+  unplug/replug (hook-tested only); dongle with no linked headset; firmware updates; the physical
+  LED colour/order/motion check; volume-stays-put and saved-clip playback by eye. See
+  docs/wake-check.md in the project for the by-eye checks.
+- dist/synapsis.exe: 12,478,464 bytes, SHA-256
+  986de91dcd923192953bd909115209294f74809b122454d43eed835869552d49

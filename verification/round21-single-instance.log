@@ -1,0 +1,15 @@
+[00:00.022] INFO Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).
+[00:00.030] INFO Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).
+Second launch (pid 23472) detected the running Synapsis instance and brought the existing window to the front; no second window or HID session was opened.
+[00:00.000] INFO Synapsis started. Scans are read-only; selected actions send HID reports to detected devices.
+[00:00.012] INFO HID scan (read-only, no handles opened): 39 interfaces, 10 Razer.
+[00:00.024] INFO Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).
+[00:00.031] INFO Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).
+[00:00.000] INFO Synapsis started. Scans are read-only; selected actions send HID reports to detected devices.
+[00:00.011] INFO HID scan (read-only, no handles opened): 39 interfaces, 10 Razer.
+[00:00.023] INFO Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).
+[00:00.028] INFO Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).
+[00:00.000] INFO Synapsis started. Scans are read-only; selected actions send HID reports to detected devices.
+[00:00.012] INFO HID scan (read-only, no handles opened): 39 interfaces, 10 Razer.
+[00:00.023] INFO Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).
+[00:00.029] INFO Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).
