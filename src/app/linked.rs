@@ -5,7 +5,7 @@ use eframe::egui::{self, Align, Color32, ComboBox, CornerRadius, Frame, Layout, 
 use super::theme::*;
 use super::widgets::*;
 use super::SynapsisApp;
-use crate::core::state::{linked_game_templates, normalize_exe};
+use crate::core::state::{linked_game_templates, normalize_exe, LinkedGame};
 use crate::driver::LogLevel;
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
@@ -38,13 +38,21 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         );
         ui.add_space(8.0);
         ui.label(RichText::new("Order").size(11.0).color(MUTED));
-        ui.add(
-            egui::Button::new(RichText::new("Name (A - Z)").size(11.5).color(TEXT))
-                .fill(SURFACE_2)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(4)
-                .min_size(egui::vec2(140.0, 28.0)),
-        );
+        if secondary_button(ui, "Drag to reorder · Sort A - Z").on_hover_text("Drag a card by its handle (⠿), or sort all games by name").clicked() {
+            let names: std::collections::HashMap<String, String> = app.data.linked_games.iter().map(|g| (g.id.clone(), g.name.to_lowercase())).collect();
+            let mut order = app.data.settings.linked_order.clone();
+            order.sort_by(|a, b| names.get(a).cloned().unwrap_or_default().cmp(&names.get(b).cloned().unwrap_or_default()));
+            app.data.settings.linked_order = order;
+            app.dirty();
+            app.engine.log(LogLevel::Info, "Linked Games: sorted A - Z.");
+            app.info("Games sorted A - Z.");
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("Search").size(11.0).color(MUTED));
+        ui.add(egui::TextEdit::singleline(&mut app.linked_search).hint_text("Game name or executable").desired_width(210.0));
+        if !app.linked_search.is_empty() && ghost_button(ui, "Clear").clicked() {
+            app.linked_search.clear();
+        }
     });
     ui.add_space(6.0);
     ui.label(note(ui, "Switch profiles when a game starts. Each profile can also list programs that switch to it; add them on the Profiles page. Pause writes in games is optional and off by default."));
@@ -89,28 +97,113 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     ui.add_space(12.0);
 
-    // --- Game cards in a two-column grid (cover placeholder, name, profile, controls) ---------
+    // --- Game cards in a two-column grid, ordered by the free drag order and filtered by search ---
     let games = app.data.linked_games.clone();
+    let ids: Vec<String> = games.iter().map(|g| g.id.clone()).collect();
+    {
+        let mut order = app.data.settings.linked_order.clone();
+        order.retain(|id| ids.contains(id));
+        for id in &ids {
+            if !order.contains(id) {
+                order.push(id.clone());
+            }
+        }
+        if order != app.data.settings.linked_order {
+            app.data.settings.linked_order = order;
+        }
+    }
+    let query = app.linked_search.trim().to_lowercase();
+    let shown: Vec<LinkedGame> = {
+        let order = app.data.settings.linked_order.clone();
+        order
+            .iter()
+            .filter_map(|id| games.iter().find(|g| &g.id == id).cloned())
+            .filter(|g| query.is_empty() || g.name.to_lowercase().contains(&query) || g.exe.to_lowercase().contains(&query))
+            .collect()
+    };
     let mut remove: Option<String> = None;
     if games.is_empty() {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             empty_state(ui, "No linked games yet", "Use a template below to add Call of Duty, Apex Legends, Fortnite or another title.");
         });
+    } else if shown.is_empty() {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(body(format!("No linked game matches '{}'. Clear the search to see all {} games.", app.linked_search.trim(), games.len())));
+        });
     }
+    if !games.is_empty() {
+        ui.label(note(ui, &format!("Showing {} of {} linked games.", shown.len(), games.len())));
+        ui.add_space(4.0);
+    }
+    let mut rects: Vec<(String, egui::Rect)> = Vec::new();
+    let mut handles: Vec<(String, egui::Rect)> = Vec::new();
     let mut row_start = 0usize;
-    while row_start < games.len() {
-        let row: Vec<usize> = (row_start..(row_start + 2).min(games.len())).collect();
+    while row_start < shown.len() {
+        let row: Vec<&LinkedGame> = (row_start..(row_start + 2).min(shown.len())).map(|i| &shown[i]).collect();
         ui.columns(2, |cols| {
-            for (slot, idx) in row.iter().enumerate() {
-                game_card(app, &mut cols[slot], *idx, &mut remove);
+            for (slot, game) in row.iter().enumerate() {
+                game_card(app, &mut cols[slot], game, &mut remove, &mut rects, &mut handles);
             }
         });
         ui.add_space(6.0);
         row_start += 2;
     }
+    // Drag start: primary button pressed on a card's drag handle. Checked from the raw pointer
+    // state against the handle rects drawn this frame, so it never depends on widget drag quirks.
+    if app.linked_dragging.is_none() && ui.input(|i| i.pointer.primary_pressed()) {
+        if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+            if let Some((id, _)) = handles.iter().find(|(_, r)| r.expand(6.0).contains(p)) {
+                app.linked_dragging = Some(id.clone());
+            }
+        }
+    }
+    if let Some(drag_id) = app.linked_dragging.clone() {
+        let drag_name = games.iter().find(|g| g.id == drag_id).map(|g| g.name.clone()).unwrap_or_default();
+        Frame::new()
+            .fill(Color32::from_rgb(24, 24, 24))
+            .stroke(Stroke::new(1.0_f32, ACCENT))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(12, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(body(format!("Dragging '{}' — release the mouse over another game card to place it just before that card.", drag_name)));
+                    if secondary_button(ui, "Cancel").clicked() {
+                        app.linked_dragging = None;
+                    }
+                });
+            });
+        ui.add_space(4.0);
+        let released = ui.input(|i| i.pointer.any_released());
+        let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if app.linked_dragging.is_some() && (released || esc) {
+            let pos = ui.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
+            if !esc {
+                if let Some(p) = pos {
+                    if let Some((target_id, _)) = rects.iter().find(|(id, r)| id != &drag_id && r.contains(p)) {
+                        let mut order = app.data.settings.linked_order.clone();
+                        order.retain(|x| x != &drag_id);
+                        if let Some(t) = order.iter().position(|x| x == target_id) {
+                            order.insert(t, drag_id.clone());
+                        }
+                        app.data.settings.linked_order = order;
+                        app.dirty();
+                        let target_name = games.iter().find(|g| &g.id == target_id).map(|g| g.name.clone()).unwrap_or_default();
+                        app.engine.log(LogLevel::Info, format!("Linked Games: dragged '{}' before '{}' (saved order updated).", drag_name, target_name));
+                        app.info(format!("'{}' moved before '{}'.", drag_name, target_name));
+                    }
+                }
+            }
+            if app.linked_dragging.as_deref() == Some(drag_id.as_str()) {
+                app.linked_dragging = None;
+            }
+        }
+    }
     if let Some(id) = remove {
         app.data.linked_games.retain(|g| g.id != id);
+        app.data.settings.linked_order.retain(|x| x != &id);
         app.dirty();
         app.info("Linked game removed.");
     }
@@ -192,7 +285,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         if primary_button_with(ui, "Link game", can_link, link_reason).clicked() {
             let profile_id = app.linked_profile.clone();
             match app.data.add_linked_game(&app.linked_name, &app.linked_exe, &profile_id) {
-                Some(_) => {
+                Some(new_id) => {
+                    if !app.data.settings.linked_order.contains(&new_id) {
+                        app.data.settings.linked_order.push(new_id);
+                    }
                     app.dirty();
                     app.engine.log(LogLevel::Info, format!("Linked game '{}' -> {} (profile-only, read-only watcher).", app.linked_name.trim(), normalize_exe(&app.linked_exe)));
                     app.linked_name.clear();
@@ -227,8 +323,19 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     });
 }
 
-fn game_card(app: &mut SynapsisApp, ui: &mut egui::Ui, idx: usize, remove: &mut Option<String>) {
-    let Some(game) = app.data.linked_games.get(idx).cloned() else { return };
+fn game_card(
+    app: &mut SynapsisApp,
+    ui: &mut egui::Ui,
+    game: &LinkedGame,
+    remove: &mut Option<String>,
+    rects: &mut Vec<(String, egui::Rect)>,
+    handles: &mut Vec<(String, egui::Rect)>,
+) {
+    let idx = app.data.linked_games.iter().position(|g| g.id == game.id).unwrap_or(usize::MAX);
+    if idx == usize::MAX {
+        return;
+    }
+    let game = game.clone();
     let profile_name = app
         .data
         .profiles
@@ -242,7 +349,7 @@ fn game_card(app: &mut SynapsisApp, ui: &mut egui::Ui, idx: usize, remove: &mut 
     let mut profile_sel = game.profile_id.clone();
     let mut profile_changed = false;
     let cover_w = ui.available_width();
-    Frame::new()
+    let card_resp = Frame::new()
         .fill(SURFACE)
         .stroke(Stroke::new(1.0_f32, if running { Color32::from_rgb(110, 90, 42) } else { Color32::from_rgb(32, 32, 32) }))
         .corner_radius(CornerRadius::same(6))
@@ -263,6 +370,11 @@ fn game_card(app: &mut SynapsisApp, ui: &mut egui::Ui, idx: usize, remove: &mut 
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
+                let handle = ui.add(egui::Label::new(RichText::new("⠿").size(16.0).color(MUTED)).sense(egui::Sense::drag())).on_hover_text("Drag to reorder");
+                if handle.hovered() || handle.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                handles.push((game.id.clone(), handle.rect));
                 ui.label(RichText::new(&game.name).size(14.5).strong().color(TEXT));
                 if running {
                     badge(ui, "RUNNING", AMBER);
@@ -307,6 +419,7 @@ fn game_card(app: &mut SynapsisApp, ui: &mut egui::Ui, idx: usize, remove: &mut 
                 None => "This linked game points to a missing profile. Pick an existing profile above.",
             }));
         });
+    rects.push((game.id.clone(), card_resp.response.rect));
     if profile_changed {
         if let Some(g) = app.data.linked_games.get_mut(idx) {
             g.profile_id = profile_sel;

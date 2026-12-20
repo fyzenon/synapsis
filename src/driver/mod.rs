@@ -4,6 +4,7 @@ pub mod protocol;
 pub mod openrazer_facts;
 pub mod audio_endpoints;
 pub mod thx;
+pub mod chroma_bridge;
 
 #[cfg(windows)]
 #[path = "platform_windows.rs"]

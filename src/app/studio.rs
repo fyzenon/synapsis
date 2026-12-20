@@ -149,6 +149,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         });
 
     ui.add_space(8.0);
+    // LED zones of the canvas for the selected device: saved effects store strokes at this length.
+    let save_zones = app.device(&app.studio_target).map(|d| d.spec.mesh_zones()).unwrap_or(9).clamp(1, 15);
     // Playback range and saved effects (Round 19).
     card_frame()
         .inner_margin(Margin::symmetric(14, 8))
@@ -183,21 +185,24 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     if name.is_empty() {
                         app.err("Type an effect name first.");
                     } else {
-                        let scene = SavedScene {
-                            id: new_id("scene"),
-                            name: name.clone(),
-                            layers: app.data.studio.layers.clone(),
-                            paint: app.data.studio.paint.clone(),
-                            playback_start: app.data.studio.playback_start,
-                            playback_end: app.data.studio.playback_end,
-                        };
+                        let replaced = app.data.studio.saved.iter().any(|x| x.name.eq_ignore_ascii_case(&name));
+                        let scene = SavedScene::capture(new_id("scene"), name.clone(), &app.data.studio, save_zones);
+                        let painted = scene.painted_count();
                         app.data.studio.saved.retain(|x| !x.name.eq_ignore_ascii_case(&name));
                         app.data.studio.saved.push(scene);
                         app.data.studio.saved.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
                         app.studio_save_name.clear();
                         app.dirty();
-                        app.engine.log(LogLevel::Info, format!("Studio effect saved: {name} ({} layers, {})", app.data.studio.layers.len(), app.data.studio.saved.len()));
-                        app.ok(format!("Effect saved: {name}"));
+                        app.engine.log(
+                            LogLevel::Info,
+                            format!(
+                                "Studio effect {}: {name} ({} layers, {painted} painted LEDs of {save_zones} zones, {} saved)",
+                                if replaced { "replaced" } else { "saved" },
+                                app.data.studio.layers.len(),
+                                app.data.studio.saved.len()
+                            ),
+                        );
+                        app.ok(format!("Effect {}: {name} ({painted} painted LEDs)", if replaced { "replaced" } else { "saved" }));
                     }
                 }
             });
@@ -210,7 +215,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     let mut del: Option<String> = None;
                     for sc in &saved {
                         ui.horizontal(|ui| {
-                            if secondary_button(ui, &sc.name).clicked() {
+                            if secondary_button(ui, &format!("{} · {} painted", sc.name, sc.painted_count())).clicked() {
                                 load = Some(sc.clone());
                             }
                             if danger_button(ui, "Delete").clicked() {
@@ -220,15 +225,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     }
                     if let Some(sc) = load {
                         let name = sc.name.clone();
-                        app.data.studio.layers = sc.layers;
-                        app.data.studio.paint = sc.paint;
-                        app.data.studio.playback_start = sc.playback_start;
-                        app.data.studio.playback_end = sc.playback_end;
+                        let painted = sc.painted_count();
+                        sc.apply_to(&mut app.data.studio, save_zones);
                         app.studio_selected_layer = app.data.studio.layers.first().map(|l| l.id.clone());
                         app.studio_shape_start = None;
                         app.dirty();
-                        app.engine.log(LogLevel::Info, format!("Studio effect loaded: {name}"));
-                        app.ok(format!("Loaded effect: {name}"));
+                        app.engine.log(LogLevel::Info, format!("Studio effect loaded: {name} ({painted} painted LEDs of {save_zones} zones)"));
+                        app.ok(format!("Loaded effect: {name} ({painted} painted LEDs)"));
                     }
                     if let Some(id) = del {
                         app.data.studio.saved.retain(|x| x.id != id);

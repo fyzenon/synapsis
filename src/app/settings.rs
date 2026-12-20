@@ -354,4 +354,129 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             );
         });
     });
+
+    // Round 20: Shell settings sections: Language, Release Notes, Migration, Dynamic Lighting.
+    ui.add_space(16.0);
+    ui.label(RichText::new("MORE SETTINGS").size(11.0).strong().color(ACCENT));
+    ui.add_space(6.0);
+    // Stacked single column: these cards hold long notes, so a narrow 1280 layout must not
+    // squeeze them into overlapping side-by-side columns.
+    {
+        let ui = &mut *ui;
+        // --- LANGUAGE -----------------------------------------------------------
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "LANGUAGE", "Interface language for Synapsis.");
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                let mut english = app.data.settings.language == "en";
+                if outline_pills(ui, &mut english, &[(true, "English")]) {
+                    app.data.settings.language = "en".into();
+                    app.dirty();
+                }
+                // Latin-script names only: the bundled font has no CJK glyphs, so CJK labels would draw as boxes.
+                for name in ["Deutsch", "Français", "Español", "Português", "Italiano", "Nederlands"] {
+                    ui.add_enabled_ui(false, |ui| {
+                        let _ = ui.button(RichText::new(name).size(11.5).color(TEXT_DIM));
+                    });
+                }
+            });
+            card_note(ui, "English is the only language included in this build. The other buttons are disabled: no translated text is shipped, so they would change nothing.");
+            card_note(ui, &format!("Saved language: {} (only 'en' is accepted; other values reset to English on load).", app.data.settings.language));
+        });
+        card_gap(ui);
+        // --- RELEASE NOTES ------------------------------------------------------
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "RELEASE NOTES", "What changed in recent rounds of this build.");
+            ui.add_space(6.0);
+            for (tag, text) in [
+                ("Round 20", "Chroma Connect bridge (Chroma Broadcast event notifications to the wired Kraken V4), Studio saved effects on the Devices tab, saved strokes fixed, Linked Games search and drag order, Language / Release Notes / Migration / Dynamic Lighting settings, Sound tab links."),
+                ("Round 19", "Chroma Apps page, Chroma Visualizer (WASAPI loopback), Studio Eraser/Line/Rect and playback range, Sensa HD page, Gamer Room, Devices & Modules, Global Shortcuts, Sound tab Volume Mixer and Game Profiles."),
+                ("Round 18", "Clip list actions (open, rename, delete), storage cap cleanup, quick effects list on the Lighting tab."),
+                ("Round 17", "WASAPI loopback game sound capture, capture probe, hotkey proof in a real app."),
+                ("Round 16", "Game clips: replay buffer, manual recording, hotkeys, game detection."),
+            ] {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(tag).size(11.0).strong().color(ACCENT));
+                    ui.add(egui::Label::new(body(text)).wrap());
+                });
+                ui.add_space(2.0);
+            }
+            card_note(ui, &format!("Installed version: v{APP_VERSION}."));
+        });
+        card_gap(ui);
+        // --- MIGRATION ----------------------------------------------------------
+        let mut export_now = false;
+        let mut import_now = false;
+        let mut open_folder = false;
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "MIGRATION", "Move Synapsis settings, profiles, Studio effects and linked games to another PC with a backup file.");
+            ui.add_space(6.0);
+            kv_row(ui, "Data folder", &app.store.dir.display().to_string());
+            kv_row(ui, "Backup file", &exports.join("backup.json").display().to_string());
+            kv_row(ui, "Restore file", &exports.join("import-backup.json").display().to_string());
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if primary_button(ui, "Export backup").clicked() {
+                    export_now = true;
+                }
+                if secondary_button(ui, "Import backup").clicked() {
+                    import_now = true;
+                }
+                if secondary_button(ui, "Open data folder").clicked() {
+                    open_folder = true;
+                }
+                ui.add_enabled_ui(false, |ui| {
+                    let _ = secondary_button(ui, "Import from Razer Synapse");
+                });
+            });
+            card_note(ui, "To migrate: press Export backup on this PC, copy exports/backup.json to the other PC's exports/import-backup.json, then press Import backup there. Devices are detected again on the new PC.");
+            card_note(ui, "'Import from Razer Synapse' is disabled: this build has no Razer Synapse profile parser and reads no Razer Synapse files.");
+        });
+        if export_now {
+            let path = exports.join("backup.json");
+            match export_all(&path, &app.data) {
+                Ok(()) => {
+                    app.engine.log(LogLevel::Info, format!("Migration: backup exported to {}", path.display()));
+                    app.ok("Backup exported to exports/backup.json.");
+                }
+                Err(err) => app.err(err),
+            }
+        }
+        if import_now {
+            let path = exports.join("import-backup.json");
+            match import_all(&path) {
+                Ok(loaded) => {
+                    app.replace_data(loaded, "Backup imported from the Migration card.");
+                    app.engine.log(LogLevel::Info, "Migration: backup imported from import-backup.json.");
+                    app.ok("Backup imported and saved.");
+                }
+                Err(err) => app.err(format!("{err} (Expected file: exports/import-backup.json)")),
+            }
+        }
+        if open_folder {
+            let _ = std::process::Command::new("explorer.exe").arg(app.store.dir.as_os_str()).spawn();
+            app.engine.log(LogLevel::Info, format!("Migration: opened data folder {}.", app.store.dir.display()));
+        }
+        card_gap(ui);
+        // --- DYNAMIC LIGHTING ---------------------------------------------------
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "DYNAMIC LIGHTING", "Windows Dynamic Lighting hands Razer lighting control to Windows 11. This build does not hand devices over.");
+            ui.add_space(6.0);
+            ui.add_enabled_ui(false, |ui| {
+                let mut off = false;
+                razer_toggle(ui, &mut off, "Hand devices to Windows Dynamic Lighting");
+            });
+            card_note(ui, "Disabled: this build cannot release Razer devices to Windows Dynamic Lighting. Razer lighting stays under Synapsis (Devices, Effects, Studio, Visualizer, Chroma Connect bridge).");
+            ui.add_space(4.0);
+            if secondary_button(ui, "Open Windows Dynamic Lighting settings").clicked() {
+                let _ = std::process::Command::new("explorer.exe").arg("ms-settings:personalization-lighting").spawn();
+                app.engine.log(LogLevel::Info, "Opened Windows Dynamic Lighting settings (ms-settings:personalization-lighting).");
+            }
+            card_note(ui, "The button opens the Windows Settings page; it reads what Windows Dynamic Lighting sees and does not change Synapsis lighting.");
+        });
+    }
 }

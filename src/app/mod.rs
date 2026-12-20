@@ -695,6 +695,25 @@ pub struct SynapsisApp {
     pub viz_next: Option<Instant>,
     pub viz_started: Option<Instant>,
     pub viz_error: Option<String>,
+    // Round 20: Chroma Connect bridge live state (driver/chroma_bridge.rs holds the SDK callback data).
+    pub bridge_registered: bool,
+    pub bridge_error: Option<String>,
+    pub bridge_events: u64,
+    pub bridge_status_events: u64,
+    pub bridge_frames: u64,
+    pub bridge_live: bool,
+    pub bridge_app_specific: bool,
+    pub bridge_colors: Option<crate::driver::chroma_bridge::LinkColors>,
+    pub bridge_raw: [u32; 5],
+    pub bridge_last_seq: u64,
+    pub bridge_last_event_at: Option<Instant>,
+    pub bridge_last_push: Option<Instant>,
+    pub bridge_active: bool,
+    pub bridge_armed: bool,
+    pub bridge_dirty: bool,
+    pub bridge_target: String,
+    pub bridge_restore_pending: Option<String>,
+    pub bridge_log: Vec<String>,
     shortcut_down: Vec<bool>,
     last_shortcut_poll: Instant,
 
@@ -720,6 +739,9 @@ pub struct SynapsisApp {
     pub linked_name: String,
     pub linked_exe: String,
     pub linked_profile: String,
+    /// Round 20: Linked Games search text and the id of the card being dragged.
+    pub linked_search: String,
+    pub linked_dragging: Option<String>,
 
     // Driver Lab
     pub lab_target: String,
@@ -984,6 +1006,24 @@ impl SynapsisApp {
             viz_next: None,
             viz_started: None,
             viz_error: None,
+            bridge_registered: false,
+            bridge_error: None,
+            bridge_events: 0,
+            bridge_status_events: 0,
+            bridge_frames: 0,
+            bridge_live: false,
+            bridge_app_specific: false,
+            bridge_colors: None,
+            bridge_raw: [0; 5],
+            bridge_last_seq: 0,
+            bridge_last_event_at: None,
+            bridge_last_push: None,
+            bridge_active: false,
+            bridge_armed: false,
+            bridge_dirty: false,
+            bridge_target: String::new(),
+            bridge_restore_pending: None,
+            bridge_log: Vec::new(),
             shortcut_down: Vec::new(),
             last_shortcut_poll: Instant::now() - Duration::from_secs(5),
             profiles_selected: first_device,
@@ -1004,6 +1044,8 @@ impl SynapsisApp {
             linked_name: String::new(),
             linked_exe: String::new(),
             linked_profile: String::new(),
+            linked_search: String::new(),
+            linked_dragging: None,
             lab_target: String::new(),
             lab_class: "00".into(),
             lab_cmd: "81".into(),
@@ -2485,6 +2527,40 @@ impl SynapsisApp {
         }
     }
 
+    /// Round 20: push one saved Studio effect to a device (Devices > Lighting tab, saved effects
+    /// list). Uses the saved layers and the saved paint strokes at playback time 0.
+    pub fn push_saved_scene_key(&mut self, key: &str, scene: &SavedScene) {
+        let Some(dev) = self.device(key).cloned() else { return };
+        if let Some(reason) = self.studio_push_disable_reason(key, &dev.spec) {
+            self.err(format!("Saved Studio effect not sent: {reason}"));
+            return;
+        }
+        let zones = dev.spec.mesh_zones().clamp(1, 15);
+        let mut studio = crate::core::model::Studio {
+            layers: Vec::new(),
+            paint: Vec::new(),
+            playback_start: scene.playback_start,
+            playback_end: scene.playback_end,
+            saved: Vec::new(),
+        };
+        scene.apply_to(&mut studio, zones);
+        let iface = self.interface_for(key);
+        match self.engine.apply_studio_at(&dev.spec, &studio, 0.0, iface.as_ref(), &self.data) {
+            Ok(msg) => {
+                let line = format!(
+                    "Saved Studio effect '{}' pushed to {} ({} layers, {} painted LEDs): {msg}",
+                    scene.name, dev.spec.name, scene.layers.len(), scene.painted_count()
+                );
+                self.engine.log(LogLevel::Info, line.clone());
+                self.ok(line);
+            }
+            Err(err) => {
+                self.engine.log(LogLevel::Warn, format!("Saved Studio effect '{}' not sent: {err}", scene.name));
+                self.err(format!("Saved Studio effect '{}' not sent: {err}", scene.name));
+            }
+        }
+    }
+
     pub fn push_colors_key_result(&mut self, key: &str, colors: &[Rgb]) -> Result<String, String> {
         let Some(dev) = self.device(key).cloned() else {
             return Err("Device no longer exists.".into());
@@ -3735,6 +3811,7 @@ impl eframe::App for SynapsisApp {
         }
         self.poll_dongle_link_probe();
         shell::tick_shortcuts(self, ctx, now);
+        connect::bridge_tick(self, ctx, now);
         visualizer::tick(self, ctx, now);
         if self.engine.kraken_stream_active() && !matches!(self.page, Page::Devices | Page::Effects) {
             self.engine.stop_kraken_stream("left the lighting page");

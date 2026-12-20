@@ -53,7 +53,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             ui.label(note(ui, &format!("PID {} · {}", a.pid, a.exe)));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if paused {
+                            if app.bridge_active && !app.chroma_override {
+                                badge(ui, "BRIDGED THROUGH CHROMA CONNECT", ACCENT);
+                            } else if paused {
                                 badge(ui, "CONTROLLING LIGHTING", AMBER);
                             } else {
                                 badge(ui, "CONTROLLING · SYNAPSIS OVERRIDE ON", ACCENT);
@@ -70,6 +72,25 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         ui.label(label("LIGHTING CONTROL"));
         if !controlling {
             ui.label(body("Synapsis has lighting control. Nothing to resume."));
+        } else if paused && app.bridge_active {
+            ui.label(body(format!(
+                "{} controls lighting through the Chroma SDK. The Chroma Connect bridge is relaying the app's Chroma Link colours to the wired Kraken V4 ({} colour events, {} HID frames). Synapsis lighting returns when the app's effect stops.",
+                apps[0].name, app.bridge_events, app.bridge_frames
+            )));
+            if secondary_button(ui, "Resume Synapsis lighting (override, stops the relay)").clicked() {
+                app.chroma_override = true;
+                app.bridge_active = false;
+                app.bridge_armed = false;
+                if !app.bridge_target.is_empty() {
+                    app.bridge_restore_pending = Some(app.bridge_target.clone());
+                }
+                app.engine.log(
+                    LogLevel::Info,
+                    format!("Chroma Apps: user resumed Synapsis lighting while {} runs (override on); Chroma Connect relay paused.", apps[0].name),
+                );
+                app.ok(format!("Synapsis lighting resumed while {} runs (override on).", apps[0].name));
+            }
+            ui.label(note(ui, "The Chroma Connect bridge (Chroma Connect page) sends the partner app's colours to the headset. Turning the override on pauses that relay."));
         } else if paused {
             ui.label(body(format!(
                 "Synapsis lighting controls are paused because {} controls lighting through the Chroma SDK.",

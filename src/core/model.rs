@@ -732,12 +732,55 @@ pub struct SavedScene {
     pub id: String,
     pub name: String,
     pub layers: Vec<EffectLayer>,
+    /// Per-LED paint strokes exactly as painted on the canvas (one entry per LED zone).
     #[serde(default)]
     pub paint: Vec<Option<Rgb>>,
+    /// Number of LED zones the strokes were painted on (the canvas size when saved).
+    #[serde(default)]
+    pub zones: usize,
     #[serde(default)]
     pub playback_start: f32,
     #[serde(default = "default_studio_playback_end")]
     pub playback_end: f32,
+}
+
+impl SavedScene {
+    /// Snapshot the current Studio layers and paint strokes for `zones` LEDs. The strokes are
+    /// stored at full canvas length so a saved effect always re-renders exactly as painted,
+    /// whatever the later vector length of the live paint buffer was.
+    pub fn capture(id: String, name: String, studio: &Studio, zones: usize) -> Self {
+        let z = zones.max(1);
+        let mut paint = studio.paint.clone();
+        paint.resize(z, None);
+        paint.truncate(z);
+        Self {
+            id,
+            name,
+            layers: studio.layers.clone(),
+            paint,
+            zones: z,
+            playback_start: studio.playback_start,
+            playback_end: studio.playback_end,
+        }
+    }
+
+    /// Number of LEDs with a painted stroke in this saved effect.
+    pub fn painted_count(&self) -> usize {
+        self.paint.iter().filter(|p| p.is_some()).count()
+    }
+
+    /// Load this saved effect into the live Studio, resizing the paint buffer to `zones` so no
+    /// stroke shifts to another LED.
+    pub fn apply_to(&self, studio: &mut Studio, zones: usize) {
+        let z = zones.max(1);
+        let mut paint = self.paint.clone();
+        paint.resize(z, None);
+        paint.truncate(z);
+        studio.layers = self.layers.clone();
+        studio.paint = paint;
+        studio.playback_start = self.playback_start;
+        studio.playback_end = self.playback_end;
+    }
 }
 
 impl Studio {
@@ -1247,5 +1290,35 @@ impl DeviceSettings {
         self.lighting.effect.params.speed = self.lighting.effect.params.speed.clamp(0.1, 4.0);
         self.performance.clamp();
         self.audio.clamp();
+    }
+}
+
+#[cfg(test)]
+mod round20_tests {
+    use super::*;
+
+    #[test]
+    fn saved_scene_stores_strokes_as_painted_and_round_trips() {
+        let mut studio = Studio::default();
+        studio.paint = vec![None, Some([255, 0, 0]), None, Some([0, 255, 0]), None, None];
+        let scene = SavedScene::capture("s1".into(), "Ring".into(), &studio, 9);
+        assert_eq!(scene.zones, 9);
+        assert_eq!(scene.paint.len(), 9);
+        assert_eq!(scene.painted_count(), 2);
+        assert_eq!(scene.paint[1], Some([255, 0, 0]));
+        assert_eq!(scene.paint[3], Some([0, 255, 0]));
+        assert_eq!(scene.paint[0], None);
+        // Load into a longer live buffer: strokes must stay on the same LEDs.
+        let mut live = Studio::default();
+        live.paint = vec![Some([1, 1, 1]); 15];
+        scene.apply_to(&mut live, 9);
+        assert_eq!(live.paint, scene.paint);
+        // A stale longer saved scene is resized, not shifted.
+        let mut big = scene.clone();
+        big.paint.push(Some([9, 9, 9]));
+        let mut small = Studio::default();
+        big.apply_to(&mut small, 9);
+        assert_eq!(small.paint.len(), 9);
+        assert_eq!(small.paint.iter().filter(|p| p.is_some()).count(), 2);
     }
 }

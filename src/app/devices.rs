@@ -917,6 +917,25 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 }
                 ui.add_space(6.0);
 
+                // Round 20: saved Studio effects, selectable here and pushed with one click.
+                ui.label(label("STUDIO SAVED EFFECTS"));
+                let saved_scenes = app.data.studio.saved.clone();
+                if saved_scenes.is_empty() {
+                    ui.label(note(ui, "No saved Studio effects yet. Paint one in Chroma Studio, press Save effect, then pick it here."));
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                        for sc in &saved_scenes {
+                            let label_txt = format!("{} · {} painted", sc.name, sc.painted_count());
+                            if secondary_button(ui, &label_txt).on_hover_text("Push this saved Studio effect to the headset now").clicked() {
+                                app.push_saved_scene_key(key, sc);
+                            }
+                        }
+                    });
+                    ui.label(note(ui, "Click a saved Studio effect to push it to this device now: the saved layers plus the paint strokes exactly as painted."));
+                }
+                ui.add_space(6.0);
+
                 ui.label(label("EFFECT"));
                 let old_kind = settings.lighting.effect.kind;
                 let mut kind = old_kind;

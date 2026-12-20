@@ -138,6 +138,11 @@ impl LinkedGame {
     }
 }
 
+/// Round 20: default UI language code. Only English is shipped.
+pub fn default_language() -> String {
+    "en".into()
+}
+
 pub fn normalize_exe(exe: &str) -> String {
     let trimmed = exe.trim().trim_matches('"');
     let base = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed);
@@ -343,6 +348,18 @@ pub struct UserSettings {
     /// Round 19: extra global shortcuts (polled while the app runs).
     #[serde(default)]
     pub global_shortcuts: Vec<GlobalShortcut>,
+    /// Round 20: Chroma Connect bridge (subscribes to Chroma Broadcast events and relays them).
+    #[serde(default)]
+    pub chroma_bridge: bool,
+    /// Round 20: Settings > Language code (only "en" is shipped).
+    #[serde(default = "default_language")]
+    pub language: String,
+    /// Round 20: Settings > Dynamic lighting (Windows Dynamic Lighting handoff, off by default).
+    #[serde(default)]
+    pub dynamic_lighting: bool,
+    /// Round 20: Linked Games free order (ids). Unknown ids are ignored; missing ids go last.
+    #[serde(default)]
+    pub linked_order: Vec<String>,
 }
 
 /// One extra global shortcut: modifiers + one letter, and the action it runs.
@@ -382,6 +399,10 @@ impl Default for UserSettings {
             last_page: "dashboard".into(),
             clips: ClipSettings::default(),
             global_shortcuts: Vec::new(),
+            chroma_bridge: false,
+            language: default_language(),
+            dynamic_lighting: false,
+            linked_order: Vec::new(),
         }
     }
 }
@@ -430,6 +451,16 @@ impl AppData {
         }
         if !self.profiles.iter().any(|p| p.id == self.active_profile_id) {
             self.active_profile_id = self.profiles[0].id.clone();
+        }
+        self.settings.language = default_language();
+        {
+            let ids: Vec<String> = self.linked_games.iter().map(|g| g.id.clone()).collect();
+            self.settings.linked_order.retain(|id| ids.iter().any(|x| x == id));
+            for id in ids {
+                if !self.settings.linked_order.contains(&id) {
+                    self.settings.linked_order.push(id);
+                }
+            }
         }
         for profile in &mut self.profiles {
             if profile.name.trim().is_empty() {

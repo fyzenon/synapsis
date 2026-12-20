@@ -1,0 +1,21 @@
+Chroma Test Client: Init() = 0
+Chroma Test Client -> SetEffect ChromaLink(multi) colours=[000000FF 0000FF00 00FF0000 00FFFF00 00FF00FF] create=0 set=0 t=0.0s
+Chroma Test Client -> SetEffect ChromaLink(red) colours=[000000FF 000000FF 000000FF 000000FF 000000FF] create=0 set=0 t=0.7s
+Chroma Test Client -> SetEffect ChromaLink(green) colours=[0000FF00 0000FF00 0000FF00 0000FF00 0000FF00] create=0 set=0 t=1.4s
+Chroma Test Client -> SetEffect ChromaLink(blue) colours=[00FF0000 00FF0000 00FF0000 00FF0000 00FF0000] create=0 set=0 t=2.1s
+Chroma Test Client -> SetEffect ChromaLink(ring) colours=[000000FF 0000FF00 00FFFF00 00FF8000 00FF0000] create=0 set=0 t=2.8s
+Chroma Test Client -> SetEffect ChromaLink(violet) colours=[00FF00FF 00C000FF 008000FF 00C000FF 00FF00FF] create=0 set=0 t=3.5s
+Chroma Test Client -> SetEffect ChromaLink(multi) colours=[000000FF 0000FF00 00FF0000 00FFFF00 00FF00FF] create=0 set=0 t=4.2s
+Chroma Test Client -> SetEffect ChromaLink(red) colours=[000000FF 000000FF 000000FF 000000FF 000000FF] create=0 set=0 t=4.9s
+Chroma Test Client -> SetEffect ChromaLink(green) colours=[0000FF00 0000FF00 0000FF00 0000FF00 0000FF00] create=0 set=0 t=5.6s
+Chroma Test Client -> SetEffect ChromaLink(blue) colours=[00FF0000 00FF0000 00FF0000 00FF0000 00FF0000] create=0 set=0 t=6.3s
+Chroma Test Client -> SetEffect ChromaLink(ring) colours=[000000FF 0000FF00 00FFFF00 00FF8000 00FF0000] create=0 set=0 t=7.0s
+Chroma Test Client -> SetEffect ChromaLink(violet) colours=[00FF00FF 00C000FF 008000FF 00C000FF 00FF00FF] create=0 set=0 t=7.7s
+Chroma Test Client -> SetEffect ChromaLink(multi) colours=[000000FF 0000FF00 00FF0000 00FFFF00 00FF00FF] create=0 set=0 t=8.4s
+Chroma Test Client -> SetEffect ChromaLink(red) colours=[000000FF 000000FF 000000FF 000000FF 000000FF] create=0 set=0 t=9.1s
+Chroma Test Client -> SetEffect ChromaLink(green) colours=[0000FF00 0000FF00 0000FF00 0000FF00 0000FF00] create=0 set=0 t=9.8s
+Chroma Test Client -> SetEffect ChromaLink(blue) colours=[00FF0000 00FF0000 00FF0000 00FF0000 00FF0000] create=0 set=0 t=10.5s
+Chroma Test Client -> SetEffect ChromaLink(ring) colours=[000000FF 0000FF00 00FFFF00 00FF8000 00FF0000] create=0 set=0 t=11.2s
+Chroma Test Client -> SetEffect ChromaLink(violet) colours=[00FF00FF 00C000FF 008000FF 00C000FF 00FF00FF] create=0 set=0 t=11.9s
+Chroma Test Client -> SetEffect ChromaLink(multi) colours=[000000FF 0000FF00 00FF0000 00FFFF00 00FF00FF] create=0 set=0 t=12.6s
+Chroma Test Client -> SetEffect ChromaLink(red) colours=[000000FF 000000FF 000000FF 000000FF 000000FF] create=0 set=0 t=13.3s

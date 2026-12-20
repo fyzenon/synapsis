@@ -1,0 +1,30 @@
+[00:36.575] INFO Settings: Chroma Connect bridge ON.
+[00:36.630] INFO Chroma Connect bridge: ON; registered with C:\Program Files\Razer\ChromaBroadcast\bin\RzChromaBroadcastAPI64.dll (partner id MSI Mystic Light, accepted by the installed Chroma Connect SDK).
+[00:00.478] INFO Chroma Connect bridge: ON; registered with C:\Program Files\Razer\ChromaBroadcast\bin\RzChromaBroadcastAPI64.dll (partner id MSI Mystic Light, accepted by the installed Chroma Connect SDK).
+[00:00.492] INFO Chroma Connect bridge: ON; registered with C:\Program Files\Razer\ChromaBroadcast\bin\RzChromaBroadcastAPI64.dll (partner id MSI Mystic Light, accepted by the installed Chroma Connect SDK).
+[00:45.542] INFO Chroma Connect bridge: colour event #2: CL1 #00FF00 CL2 #00FF00 CL3 #00FF00 CL4 #00FF00 CL5 #00FF00.
+[00:46.168] INFO Chroma Connect bridge: colour event #3: CL1 #0000FF CL2 #0000FF CL3 #0000FF CL4 #0000FF CL5 #0000FF.
+[00:46.195] INFO Chroma Connect bridge: colour event #4: CL1 #000000 CL2 #000000 CL3 #000000 CL4 #000000 CL5 #000000.
+[00:46.864] INFO Chroma Connect bridge: colour event #5: CL1 #FF0000 CL2 #00FF00 CL3 #00FFFF CL4 #0080FF CL5 #0000FF.
+[00:46.915] INFO Chroma Connect bridge: colour event #6: CL1 #FF0000 CL2 #00FF00 CL3 #00FFFF CL4 #0080FF CL5 #0000FF.
+[00:47.574] INFO Chroma Connect bridge: colour event #7: CL1 #FF00FF CL2 #FF00C0 CL3 #FF0080 CL4 #FF00C0 CL5 #FF00FF.
+[00:45.643] INFO Chroma Connect bridge: HID frame #1 -> Razer Kraken V4 (Wired) (9 LEDs from CL1..CL5): Custom frame sent (9 LEDs, 5 reports, 64-byte Kraken frame).
+[00:46.002] INFO Chroma Connect bridge: HID frame #2 -> Razer Kraken V4 (Wired) (9 LEDs from CL1..CL5): 1 reports (64-byte Kraken frame)
+[00:46.171] INFO Chroma Connect bridge: HID frame #3 -> Razer Kraken V4 (Wired) (9 LEDs from CL1..CL5): 1 reports (64-byte Kraken frame)
+[00:46.199] INFO Chroma Connect bridge: HID frame #4 -> Razer Kraken V4 (Wired) (9 LEDs from CL1..CL5): 1 reports (64-byte Kraken frame)
+[00:46.652] INFO Chroma Connect bridge: HID frame #5 -> Razer Kraken V4 (Wired) (9 LEDs from CL1..CL5): 1 reports (64-byte Kraken frame)
+[00:46.867] INFO Chroma Connect bridge: HID frame #6 -> Razer Kraken V4 (Wired) (9 LEDs from CL1..CL5): 1 reports (64-byte Kraken frame)
+[01:08.342] INFO Chroma Connect bridge: partner effect ended (no colour event for 2.5 s; 79 events, 110 frames). Synapsis lighting returns.
+[01:28.824] INFO Chroma Connect bridge: partner effect ended (no colour event for 2.5 s; 114 events, 165 frames). Synapsis lighting returns.
+[00:28.483] INFO Chroma Connect bridge: partner effect ended (no colour event for 2.5 s; 38 events, 60 frames). Synapsis lighting returns.
+[01:08.355] INFO Chroma Connect bridge: Synapsis lighting restored: Razer Kraken V4 (Wired): Breathing effect sent with brightness 100% (2 reports, 64-byte Kraken frame). Streaming 25 fps on the held session until the effect changes or you leave the lighting page.
+[01:28.836] INFO Chroma Connect bridge: Synapsis lighting restored: Razer Kraken V4 (Wired): Breathing effect sent with brightness 100% (2 reports, 64-byte Kraken frame). Streaming 25 fps on the held session until the effect changes or you leave the lighting page.
+[00:28.495] INFO Chroma Connect bridge: Synapsis lighting restored: Razer Kraken V4 (Wired): Breathing effect sent with brightness 100% (2 reports, 64-byte Kraken frame). Streaming 25 fps on the held session until the effect changes or you leave the lighting page.
+[02:55.739] INFO Studio effect saved: Ring20 (2 layers, 8 painted LEDs of 9 zones, 1 saved)
+[03:46.448] INFO Saved Studio effect 'Ring20' pushed to Razer Kraken V4 (Wired) (2 layers, 8 painted LEDs): Studio frame at 0.00 s: Custom frame sent (9 LEDs, 2 reports, 64-byte Kraken frame).
+[01:32.657] INFO Saved Studio effect 'Ring20' pushed to Razer Kraken V4 (Wired) (2 layers, 8 painted LEDs): Studio frame at 0.00 s: Custom frame sent (9 LEDs, 5 reports, 64-byte Kraken frame).
+[05:57.043] INFO Linked game 'Call of Duty' -> cod.exe (profile-only, read-only watcher).
+[07:41.942] INFO Linked game 'Apex Legends' -> r5apex.exe (profile-only, read-only watcher).
+[08:01.567] INFO Linked game 'Fortnite' -> fortniteclient-win64-shipping.exe (profile-only, read-only watcher).
+[00:16.560] INFO Linked Games: dragged 'Apex Legends' before 'Call of Duty' (saved order updated).
+[03:33.461] INFO Opened Windows Volume Mixer (ms-settings:apps-volume).
