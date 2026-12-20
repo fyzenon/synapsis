@@ -1,6 +1,6 @@
 //! Chroma Studio: layer stack, per-LED masks, Select / Pen / Bucket tools and canvas.
 
-use eframe::egui::{self, Color32, ComboBox, CornerRadius, Frame, Margin, RichText, Sense, Stroke};
+use eframe::egui::{self, Align, Align2, Color32, ComboBox, CornerRadius, FontId, Frame, Layout, Margin, RichText, Sense, Stroke};
 
 use super::theme::*;
 use super::widgets::*;
@@ -20,15 +20,41 @@ const BRUSH_COLORS: [Rgb; 8] = [
     [255, 86, 196],
 ];
 
+/// Chroma Studio strip: left effect name, centre green pill CHROMA STUDIO, right help mark.
+fn studio_strip(ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("1. Chroma Effect 1").size(11.5).color(TEXT_DIM));
+        let avail = ui.available_width();
+        ui.add_space((avail * 0.5 - 90.0).max(10.0));
+        ui.add(
+            egui::Button::new(RichText::new("CHROMA STUDIO").size(11.5).strong().color(DARK_TEXT))
+                .fill(ACCENT)
+                .stroke(Stroke::NONE)
+                .corner_radius(14)
+                .min_size(egui::vec2(130.0, 28.0)),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            help_dot(ui, "Stack effects, mask LEDs per layer and paint on the canvas. The top layer wins.");
+        });
+    });
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, BORDER_SOFT);
+    ui.add_space(8.0);
+}
+
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let targets = app.lighting_devices();
     if targets.is_empty() {
-        page_header(ui, "Layered lighting", "Chroma Studio", "No Razer lighting device found.", |_ui| {});
-        empty_state(
-            ui,
-            "No Razer lighting device found",
-            "Connect a Razer lighting device and press Rescan HID.",
-        );
+        studio_strip(ui);
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "Chroma studio", "Stack effects, mask LEDs per layer and paint on the canvas.");
+            empty_state(
+                ui,
+                "No Razer lighting device found",
+                "Connect a Razer lighting device and press Rescan HID.",
+            );
+        });
         return;
     }
     if !targets.iter().any(|d| d.key == app.studio_target) {
@@ -37,7 +63,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     let mut push_clicked = false;
     let mut clear_paint = false;
-    let mut add_layer = false;
+    let mut add_kind: Option<EffectKind> = None;
     let studio_push_reason = app
         .device(&app.studio_target)
         .cloned()
@@ -45,40 +71,35 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let push_blocked = studio_push_reason.is_some();
     let push_reason_text = studio_push_reason.clone().unwrap_or_default();
 
-    page_header(
-        ui,
-        "Layered lighting",
-        "Chroma Studio",
-        "Stack effects, mask LEDs per layer, and paint directly on the canvas. The top layer wins.",
-        |ui| {
-            if primary_button_with(ui, "Push studio frame", !push_blocked, &push_reason_text).clicked() {
+    studio_strip(ui);
+    ui.horizontal(|ui| {
+        let names: Vec<(String, String)> = targets.iter().map(|d| (d.key.clone(), app.data.device_display_name(&d.key, &d.spec))).collect();
+        let sel_name = names.iter().find(|(k, _)| *k == app.studio_target).map(|(_, n)| n.clone()).unwrap_or_default();
+        let mut sel = app.studio_target.clone();
+        ComboBox::from_id_salt("studio_target").selected_text(sel_name).width(210.0).show_ui(ui, |ui| {
+            for (key, name) in &names {
+                ui.selectable_value(&mut sel, key.clone(), name);
+            }
+        });
+        if sel != app.studio_target {
+            app.studio_target = sel;
+        }
+        ui.label(RichText::new("DEVICE").size(10.0).strong().color(MUTED));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if primary_button_with(ui, "Save · push studio frame", !push_blocked, &push_reason_text).clicked() {
                 push_clicked = true;
             }
-            let names: Vec<(String, String)> = targets.iter().map(|d| (d.key.clone(), app.data.device_display_name(&d.key, &d.spec))).collect();
-            let sel_name = names.iter().find(|(k, _)| *k == app.studio_target).map(|(_, n)| n.clone()).unwrap_or_default();
-            let mut sel = app.studio_target.clone();
-            ComboBox::from_id_salt("studio_target").selected_text(sel_name).width(190.0).show_ui(ui, |ui| {
-                for (key, name) in &names {
-                    ui.selectable_value(&mut sel, key.clone(), name);
-                }
-            });
-            if sel != app.studio_target {
-                app.studio_target = sel;
-            }
-            ui.label(RichText::new("DEVICE").size(10.0).strong().color(MUTED));
-        },
-    );
+        });
+    });
+    ui.add_space(6.0);
     if let Some(reason) = &studio_push_reason {
         ui.label(RichText::new(format!("Push studio frame is off: {reason}")).size(11.5).color(AMBER));
         ui.add_space(4.0);
     }
 
     // --- Toolbar -----------------------------------------------------------
-    Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(12, 8))
+    card_frame()
+        .inner_margin(Margin::symmetric(14, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
@@ -112,11 +133,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 ui.color_edit_button_srgb(&mut app.studio_brush);
                 ui.label(RichText::new("|").size(13.0).color(BORDER));
                 let mut show_mask = app.studio_show_mask;
-                if toggle_chip(ui, &mut show_mask, "MASK DIM ON", "MASK DIM OFF") {
+                if razer_toggle(ui, &mut show_mask, "Mask dim") {
                     app.studio_show_mask = show_mask;
-                }
-                if ui.add(egui::Button::new(RichText::new("+ Add layer").size(12.0).color(ACCENT)).fill(Color32::from_rgb(16, 44, 34)).stroke(Stroke::new(1.0_f32, Color32::from_rgb(40, 104, 78))).corner_radius(7)).clicked() {
-                    add_layer = true;
                 }
                 if secondary_button(ui, "Clear paint").clicked() {
                     clear_paint = true;
@@ -132,9 +150,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         app.dirty();
         app.info("Paint strokes cleared. Layer stack kept.");
     }
-    if add_layer {
+    if let Some(kind) = add_kind {
         let n = app.data.studio.layers.len() + 1;
-        let layer = EffectLayer::new(new_id("layer"), format!("Layer {n}"), EffectSpec::preset(EffectKind::Gradient));
+        let name = format!("{} {n}", kind.label());
+        let layer = EffectLayer::new(new_id("layer"), name, EffectSpec::preset(kind));
         let id = layer.id.clone();
         app.data.studio.layers.insert(0, layer);
         app.studio_selected_layer = Some(id);
@@ -159,8 +178,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let active_layer = sel_idx.and_then(|i| app.data.studio.layers.get(i)).cloned();
 
     let total_w = ui.available_width();
-    let left_w = (total_w * 0.33).clamp(300.0, 390.0);
-    let right_w = (total_w - left_w - 14.0).max(420.0);
+    let left_w = (total_w * 0.22).clamp(240.0, 300.0);
+    let right_w = (total_w * 0.24).clamp(270.0, 330.0);
+    let center_w = (total_w - left_w - right_w - 28.0).max(360.0);
 
     ui.horizontal_top(|ui| {
         // --- Layers + properties column --------------------------------------
@@ -171,19 +191,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             let mut move_layer: Option<(usize, isize)> = None;
             let layers = app.data.studio.layers.clone();
 
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(12))
+            card_frame()
+                .inner_margin(Margin::same(14))
                 .show(ui, |ui| {
-                    ui.set_width(left_w - 24.0);
-                    ui.horizontal(|ui| {
-                        ui.label(h3("Layers"));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new("TOP WINS").size(9.5).strong().color(MAGENTA).monospace());
-                        });
-                    });
+                    ui.set_width(left_w - 28.0);
+                    card_heading_row(ui, "Effect layers", "Layers render top to bottom. The top layer wins.");
                     ui.add_space(2.0);
                     if layers.is_empty() {
                         empty_state(ui, "No layers", "Add a layer to start stacking effects.");
@@ -230,6 +242,45 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     }
                 });
 
+            ui.add_space(8.0);
+            card_frame()
+                .inner_margin(Margin::same(14))
+                .show(ui, |ui| {
+                    ui.set_width(left_w - 28.0);
+                    card_heading(ui, "Add effect");
+                    ui.add_space(4.0);
+                    let gap = 6.0;
+                    let per_row = 3usize;
+                    let cell_w = ((left_w - 28.0 - gap * (per_row as f32 - 1.0)) / per_row as f32).floor();
+                    let kinds = EffectKind::all_studio();
+                    for row in kinds.chunks(per_row) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                            for kind in row {
+                                let (rect, resp) = ui.allocate_exact_size(egui::vec2(cell_w, 64.0), Sense::click());
+                                let painter = ui.painter();
+                                let bg = if resp.hovered() { Color32::from_rgb(26, 26, 26) } else { Color32::from_rgb(16, 16, 16) };
+                                painter.rect_filled(rect, CornerRadius::same(6), bg);
+                                painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, if resp.hovered() { BORDER } else { Color32::from_rgb(30, 30, 30) }), egui::StrokeKind::Inside);
+                                let c = egui::pos2(rect.center().x, rect.top() + 22.0);
+                                painter.circle_filled(c, 14.0, Color32::from_rgb(8, 8, 8));
+                                let fx = EffectSpec::preset(*kind);
+                                let colors: Vec<Rgb> = (0..8).map(|z| crate::core::lighting::render_effect(&fx, z, 8, time)).collect();
+                                let ring = colors.iter().find(|cr| cr[0] + cr[1] + cr[2] > 30).copied().unwrap_or([68, 214, 44]);
+                                painter.circle_stroke(c, 14.0, Stroke::new(2.0_f32, rgb_color(ring)));
+                                let label = kind.label().to_ascii_uppercase();
+                                let maxc = (((cell_w - 6.0) / 5.4).floor() as usize).max(6);
+                                let short: String = if label.chars().count() > maxc { label.chars().take(maxc - 1).collect::<String>() + "…" } else { label };
+                                painter.text(egui::pos2(rect.center().x, rect.top() + 48.0), Align2::CENTER_CENTER, short, FontId::proportional(8.5), Color32::from_rgb(170, 170, 170));
+                                if resp.on_hover_text(format!("Add {} layer", kind.label())).clicked() {
+                                    add_kind = Some(*kind);
+                                }
+                            }
+                        });
+                        ui.add_space(2.0);
+                    }
+                });
+
             // Apply layer-list actions
             if let Some((i, en)) = toggle_layer {
                 if let Some(l) = app.data.studio.layers.get_mut(i) {
@@ -248,152 +299,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
             }
 
-            ui.add_space(8.0);
-
-            // Properties of the selected layer
-            if let Some(idx) = sel_idx {
-                let mut layer = app.data.studio.layers[idx].clone();
-                let mut ch = false;
-                let mut delete = false;
-                let mut fill_all = false;
-                let mut fill_none = false;
-                let mut fill_invert = false;
-                Frame::new()
-                    .fill(SURFACE)
-                    .stroke(Stroke::new(1.0_f32, BORDER))
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(Margin::same(14))
-                    .show(ui, |ui| {
-                        ui.set_width(left_w - 28.0);
-                        ui.label(h3("Layer properties"));
-                        ui.add_space(4.0);
-                        ui.label(label("LAYER NAME"));
-                        if ui.add(egui::TextEdit::singleline(&mut layer.name).desired_width(f32::INFINITY)).changed() {
-                            ch = true;
-                        }
-                        ui.add_space(2.0);
-                        ui.label(label("EFFECT"));
-                        let old_kind = layer.effect.kind;
-                        let mut kind = old_kind;
-                        ComboBox::from_id_salt("studio_layer_kind").selected_text(kind.label()).width(ui.available_width()).show_ui(ui, |ui| {
-                            for k in EffectKind::all_studio() {
-                                ui.selectable_value(&mut kind, k, k.label());
-                            }
-                        });
-                        if kind != old_kind {
-                            layer.effect = EffectSpec::preset(kind);
-                            ch = true;
-                        }
-                        if !layer.effect.kind.is_software_rendered() {
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                if ui.color_edit_button_srgb(&mut layer.effect.params.color1).changed() {
-                                    ch = true;
-                                }
-                                if ui.color_edit_button_srgb(&mut layer.effect.params.color2).changed() {
-                                    ch = true;
-                                }
-                                ui.label(RichText::new("colour 1 / colour 2").size(11.0).color(MUTED));
-                            });
-                        }
-                        ui.add_space(2.0);
-                        ui.label(label("BLEND MODE"));
-                        let old_blend = layer.blend;
-                        let mut blend = old_blend;
-                        ComboBox::from_id_salt("studio_blend").selected_text(blend.label()).width(ui.available_width()).show_ui(ui, |ui| {
-                            for b in BlendMode::all() {
-                                ui.selectable_value(&mut blend, b, b.label());
-                            }
-                        });
-                        if blend != old_blend {
-                            layer.blend = blend;
-                            ch = true;
-                        }
-                        ui.add_space(2.0);
-                        ui.label(label("OPACITY"));
-                        let mut op = layer.opacity * 100.0;
-                        if ui.add(egui::Slider::new(&mut op, 0.0..=100.0).suffix("%")).changed() {
-                            layer.opacity = (op / 100.0).clamp(0.0, 1.0);
-                            ch = true;
-                        }
-                        ui.add_space(2.0);
-                        ui.horizontal(|ui| {
-                            if ui.checkbox(&mut layer.enabled, "Enabled").changed() {
-                                ch = true;
-                            }
-                            if ui.checkbox(&mut layer.locked, "Lock mask").changed() {
-                                ch = true;
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.label(label("LED MASK"));
-                        if layer.locked {
-                            ui.label(RichText::new("Mask is locked. Unlock Lock mask to change it.").size(11.0).color(AMBER));
-                        }
-                        ui.add_enabled_ui(!layer.locked, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                let mask_lock_reason = "Mask is locked. Unlock Lock mask to change it.";
-                                if secondary_button(ui, "All LEDs").on_disabled_hover_text(mask_lock_reason).clicked() {
-                                    fill_all = true;
-                                }
-                                if secondary_button(ui, "No LEDs").on_disabled_hover_text(mask_lock_reason).clicked() {
-                                    fill_none = true;
-                                }
-                                if secondary_button(ui, "Invert").on_disabled_hover_text(mask_lock_reason).clicked() {
-                                    fill_invert = true;
-                                }
-                            });
-                        });
-                        ui.label(note(ui, "The mask controls where this layer draws. Select tool toggles LEDs one by one. Bucket and Pen paint over the whole stack."));
-                        ui.add_space(6.0);
-                        if danger_button(ui, "Delete layer").clicked() {
-                            delete = true;
-                        }
-                    });
-                if fill_all {
-                    if layer.locked {
-                        app.err("Layer mask is locked. Unlock it to change the mask.");
-                    } else {
-                        layer.fill_mask(zones, true);
-                        ch = true;
-                    }
-                }
-                if fill_none {
-                    if layer.locked {
-                        app.err("Layer mask is locked. Unlock it to change the mask.");
-                    } else {
-                        layer.fill_mask(zones, false);
-                        ch = true;
-                    }
-                }
-                if fill_invert {
-                    if layer.locked {
-                        app.err("Layer mask is locked. Unlock it to change the mask.");
-                    } else {
-                        layer.invert_mask(zones);
-                        ch = true;
-                    }
-                }
-                if ch {
-                    if let Some(slot) = app.data.studio.layers.get_mut(idx) {
-                        *slot = layer;
-                    }
-                    app.dirty();
-                }
-                if delete {
-                    app.data.studio.layers.remove(idx);
-                    app.studio_selected_layer = app.data.studio.layers.first().map(|l| l.id.clone());
-                    app.dirty();
-                    app.info("Layer deleted.");
-                }
-            }
         });
 
         ui.add_space(14.0);
 
         // --- Canvas ------------------------------------------------------------
         ui.vertical(|ui| {
-            ui.set_width(right_w);
+            ui.set_width(center_w);
             let canvas_h = match spec.layout {
                 LayoutKind::Keyboard => 290.0,
                 LayoutKind::Mouse => 230.0,
@@ -408,9 +320,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 .corner_radius(CornerRadius::same(12))
                 .inner_margin(Margin::same(16))
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 32.0);
+                    ui.set_width(center_w - 32.0);
                     ui.horizontal(|ui| {
-                        ui.label(h3("Canvas"));
+                        card_heading(ui, "Canvas");
                         badge(ui, spec.category.tag(), CYAN);
                         ui.add(egui::Label::new(RichText::new(&display_name).size(12.5).color(TEXT_DIM)).truncate());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -424,8 +336,17 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
                     let (canvas_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), canvas_h), Sense::hover());
                     let painter = ui.painter_at(canvas_rect);
-                    painter.rect_filled(canvas_rect, CornerRadius::same(10), Color32::from_rgb(7, 11, 18));
-                    painter.rect_stroke(canvas_rect, CornerRadius::same(10), Stroke::new(1.0_f32, BORDER_SOFT), egui::StrokeKind::Inside);
+                    painter.rect_filled(canvas_rect, CornerRadius::same(6), Color32::from_rgb(12, 12, 12));
+                    let mut dy = canvas_rect.top() + 8.0;
+                    while dy < canvas_rect.bottom() {
+                        let mut dx = canvas_rect.left() + 8.0;
+                        while dx < canvas_rect.right() {
+                            painter.circle_filled(egui::pos2(dx, dy), 0.8, Color32::from_rgb(34, 34, 34));
+                            dx += 16.0;
+                        }
+                        dy += 16.0;
+                    }
+                    painter.rect_stroke(canvas_rect, CornerRadius::same(6), Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 32)), egui::StrokeKind::Inside);
 
                     let area = canvas_rect.shrink(22.0);
                     let cells = mesh_cells(area, spec.layout);
@@ -506,12 +427,152 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 24.0);
+                    ui.set_width(center_w - 24.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("HOW IT WORKS").size(10.0).strong().color(MUTED).monospace());
                         ui.label(note(ui, "Layers render top to bottom. Select toggles an LED in the active layer mask; Pen paints per-LED colour on top of every layer; Bucket fills the whole canvas; right-click erases. Push sends the composite as custom frames to the selected device: the Kraken V4 base and dongle accept them, keyboards and mice are skipped with the reason on screen."));
                     });
                 });
+        });
+        ui.add_space(14.0);
+        // --- Inspector ---------------------------------------------------------
+        ui.vertical(|ui| {
+            ui.set_width(right_w);
+            ui.add_space(8.0);
+
+            // Properties of the selected layer
+            if let Some(idx) = sel_idx {
+                let mut layer = app.data.studio.layers[idx].clone();
+                let mut ch = false;
+                let mut delete = false;
+                let mut fill_all = false;
+                let mut fill_none = false;
+                let mut fill_invert = false;
+                card_frame()
+                    .show(ui, |ui| {
+                        ui.set_width(right_w - 40.0);
+                        card_heading(ui, "Properties");
+                        ui.add_space(4.0);
+                        ui.label(label("LAYER NAME"));
+                        if ui.add(egui::TextEdit::singleline(&mut layer.name).desired_width(f32::INFINITY)).changed() {
+                            ch = true;
+                        }
+                        ui.add_space(2.0);
+                        ui.label(label("EFFECT"));
+                        let old_kind = layer.effect.kind;
+                        let mut kind = old_kind;
+                        ComboBox::from_id_salt("studio_layer_kind").selected_text(kind.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                            for k in EffectKind::all_studio() {
+                                ui.selectable_value(&mut kind, k, k.label());
+                            }
+                        });
+                        if kind != old_kind {
+                            layer.effect = EffectSpec::preset(kind);
+                            ch = true;
+                        }
+                        if !layer.effect.kind.is_software_rendered() {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui.color_edit_button_srgb(&mut layer.effect.params.color1).changed() {
+                                    ch = true;
+                                }
+                                if ui.color_edit_button_srgb(&mut layer.effect.params.color2).changed() {
+                                    ch = true;
+                                }
+                                ui.label(RichText::new("colour 1 / colour 2").size(11.0).color(MUTED));
+                            });
+                        }
+                        ui.add_space(2.0);
+                        ui.label(label("BLEND MODE"));
+                        let old_blend = layer.blend;
+                        let mut blend = old_blend;
+                        ComboBox::from_id_salt("studio_blend").selected_text(blend.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                            for b in BlendMode::all() {
+                                ui.selectable_value(&mut blend, b, b.label());
+                            }
+                        });
+                        if blend != old_blend {
+                            layer.blend = blend;
+                            ch = true;
+                        }
+                        ui.add_space(2.0);
+                        ui.label(label("OPACITY"));
+                        let mut op = layer.opacity * 100.0;
+                        if razer_slider(ui, &mut op, 0.0, 100.0, (right_w - 40.0).min(260.0), "0", "100", 0) {
+                            layer.opacity = (op / 100.0).clamp(0.0, 1.0);
+                            ch = true;
+                        }
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            if ui.checkbox(&mut layer.enabled, "Enabled").changed() {
+                                ch = true;
+                            }
+                            if ui.checkbox(&mut layer.locked, "Lock mask").changed() {
+                                ch = true;
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.label(label("LED MASK"));
+                        if layer.locked {
+                            ui.label(RichText::new("Mask is locked. Unlock Lock mask to change it.").size(11.0).color(AMBER));
+                        }
+                        ui.add_enabled_ui(!layer.locked, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                let mask_lock_reason = "Mask is locked. Unlock Lock mask to change it.";
+                                if secondary_button(ui, "All LEDs").on_disabled_hover_text(mask_lock_reason).clicked() {
+                                    fill_all = true;
+                                }
+                                if secondary_button(ui, "No LEDs").on_disabled_hover_text(mask_lock_reason).clicked() {
+                                    fill_none = true;
+                                }
+                                if secondary_button(ui, "Invert").on_disabled_hover_text(mask_lock_reason).clicked() {
+                                    fill_invert = true;
+                                }
+                            });
+                        });
+                        ui.label(note(ui, "The mask controls where this layer draws. Select tool toggles LEDs one by one. Bucket and Pen paint over the whole stack."));
+                        ui.add_space(6.0);
+                        if danger_button(ui, "Delete layer").clicked() {
+                            delete = true;
+                        }
+                    });
+                if fill_all {
+                    if layer.locked {
+                        app.err("Layer mask is locked. Unlock it to change the mask.");
+                    } else {
+                        layer.fill_mask(zones, true);
+                        ch = true;
+                    }
+                }
+                if fill_none {
+                    if layer.locked {
+                        app.err("Layer mask is locked. Unlock it to change the mask.");
+                    } else {
+                        layer.fill_mask(zones, false);
+                        ch = true;
+                    }
+                }
+                if fill_invert {
+                    if layer.locked {
+                        app.err("Layer mask is locked. Unlock it to change the mask.");
+                    } else {
+                        layer.invert_mask(zones);
+                        ch = true;
+                    }
+                }
+                if ch {
+                    if let Some(slot) = app.data.studio.layers.get_mut(idx) {
+                        *slot = layer;
+                    }
+                    app.dirty();
+                }
+                if delete {
+                    app.data.studio.layers.remove(idx);
+                    app.studio_selected_layer = app.data.studio.layers.first().map(|l| l.id.clone());
+                    app.dirty();
+                    app.info("Layer deleted.");
+                }
+            }
         });
     });
 

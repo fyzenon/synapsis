@@ -6,14 +6,14 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Stroke, TextStyle, Visuals,
 };
 
-pub const BG: Color32 = Color32::from_rgb(27, 27, 27);
+pub const BG: Color32 = Color32::from_rgb(28, 28, 28);
 pub const SIDEBAR: Color32 = Color32::from_rgb(21, 21, 21);
 pub const TOPBAR: Color32 = Color32::from_rgb(5, 5, 5);
 pub const SURFACE: Color32 = Color32::from_rgb(16, 16, 16);
-pub const SURFACE_2: Color32 = Color32::from_rgb(32, 32, 32);
+pub const SURFACE_2: Color32 = Color32::from_rgb(36, 36, 36);
 pub const SURFACE_3: Color32 = Color32::from_rgb(42, 42, 42);
-pub const BORDER: Color32 = Color32::from_rgb(43, 43, 43);
-pub const BORDER_SOFT: Color32 = Color32::from_rgb(34, 34, 34);
+pub const BORDER: Color32 = Color32::from_rgb(38, 38, 38);
+pub const BORDER_SOFT: Color32 = Color32::from_rgb(30, 30, 30);
 pub const ACCENT: Color32 = Color32::from_rgb(68, 214, 44);
 pub const ACCENT_DIM: Color32 = Color32::from_rgb(30, 58, 24);
 pub const CYAN: Color32 = Color32::from_rgb(0, 168, 255);
@@ -23,7 +23,7 @@ pub const RED: Color32 = Color32::from_rgb(255, 92, 108);
 pub const PURPLE: Color32 = Color32::from_rgb(162, 104, 255);
 pub const TEXT: Color32 = Color32::from_rgb(242, 242, 242);
 pub const TEXT_DIM: Color32 = Color32::from_rgb(184, 184, 184);
-pub const MUTED: Color32 = Color32::from_rgb(138, 138, 138);
+pub const MUTED: Color32 = Color32::from_rgb(154, 154, 154);
 pub const DARK_TEXT: Color32 = Color32::from_rgb(8, 18, 10);
 
 pub fn setup(ctx: &egui::Context) {
@@ -117,9 +117,9 @@ pub fn accent_text(text: impl Into<String>) -> RichText {
 pub fn card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, BORDER))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 32)))
         .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(16))
+        .inner_margin(Margin::same(20))
 }
 
 pub fn soft_frame() -> egui::Frame {

@@ -1,12 +1,31 @@
 //! Chroma Effects: gallery of quick effects with animated previews and per-device settings.
 
-use eframe::egui::{self, Align2, Color32, ComboBox, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Stroke};
+use eframe::egui::{self, Align, Align2, Color32, ComboBox, CornerRadius, FontId, Frame, Layout, Margin, RichText, Sense, Stroke};
 
 use super::theme::*;
 use super::widgets::*;
 use super::{Page, SynapsisApp};
 use crate::core::lighting::{quick_frame, render_effect};
 use crate::core::model::*;
+
+/// Chroma page strip: DASHBOARD selected green pill, other page names plain grey text.
+fn chroma_strip(ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(10.0, 4.0);
+        ui.add(
+            egui::Button::new(RichText::new("DASHBOARD").size(11.5).strong().color(DARK_TEXT))
+                .fill(ACCENT)
+                .stroke(Stroke::NONE)
+                .corner_radius(14)
+                .min_size(egui::vec2(96.0, 28.0)),
+        );
+        ui.label(RichText::new("DEVICES & MODULES").size(11.5).strong().color(Color32::from_rgb(175, 175, 175)));
+        ui.label(RichText::new("CHROMA APPS").size(11.5).strong().color(Color32::from_rgb(175, 175, 175)));
+    });
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, BORDER_SOFT);
+    ui.add_space(8.0);
+}
 
 fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
@@ -21,8 +40,10 @@ fn truncate(s: &str, max: usize) -> String {
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let targets = app.lighting_devices();
     if targets.is_empty() {
-        page_header(ui, "Quick lighting", "Chroma Effects", "No Razer lighting device found.", |_ui| {});
-        Frame::new().fill(SURFACE).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(18)).show(ui, |ui| {
+        chroma_strip(ui);
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "Apply lighting effects", "Pick a quick effect, tune it and push it to a detected device.");
             empty_state(
                 ui,
                 "No Razer lighting device found",
@@ -39,13 +60,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         .iter()
         .map(|d| (d.key.clone(), app.data.device_display_name(&d.key, &d.spec)))
         .collect();
-    page_header(
-        ui,
-        "Quick lighting",
-        "Chroma Effects",
-        "Pick an effect, tune it live in the preview, then push it to a device or the whole lighting fleet.",
-        |ui| {
-            ui.label(RichText::new("TARGET DEVICE").size(10.0).strong().color(MUTED));
+    chroma_strip(ui);
+    ui.horizontal(|ui| {
+        card_heading(ui, "Apply lighting effects");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let names: Vec<(String, String)> = target_names.clone();
             let sel_name = names.iter().find(|(k, _)| *k == app.effects_target).map(|(_, n)| n.clone()).unwrap_or_default();
             let mut sel = app.effects_target.clone();
@@ -62,8 +80,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     app.engine.stop_kraken_stream_for(pid, prev_path.as_deref(), "target device changed");
                 }
             }
-        },
-    );
+            ui.label(RichText::new("TARGET DEVICE").size(10.0).strong().color(MUTED));
+        });
+    });
+    ui.add_space(8.0);
 
     let target_key = app.effects_target.clone();
     let Some(dev) = app.device(&target_key).cloned() else { return };
@@ -88,58 +108,67 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         // --- Effect gallery ---------------------------------------------------
         ui.vertical(|ui| {
             ui.set_width(left_w);
-            let gap = 10.0;
-            let card_w = ((left_w - gap * 2.0) / 3.0).floor();
-            let kinds = EffectKind::all_quick();
-            for row in kinds.chunks(3) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-                    for kind in row {
-                        let selected = settings.lighting.effect.kind == *kind;
-                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, 100.0), Sense::click());
-                        let painter = ui.painter();
-                        let bg = if selected {
-                            Color32::from_rgb(16, 34, 34)
-                        } else if resp.hovered() {
-                            Color32::from_rgb(21, 32, 50)
-                        } else {
-                            SURFACE
-                        };
-                        painter.rect_filled(rect, CornerRadius::same(12), bg);
-                        painter.rect_stroke(
-                            rect,
-                            CornerRadius::same(12),
-                            Stroke::new(if selected { 1.5 } else { 1.0_f32 }, if selected { ACCENT } else if resp.hovered() { Color32::from_rgb(58, 84, 112) } else { BORDER }),
-                            egui::StrokeKind::Inside,
-                        );
-                        let preview_fx = EffectSpec::preset(*kind);
-                        let colors: Vec<Rgb> = (0..12).map(|z| render_effect(&preview_fx, z, 12, time)).collect();
-                        let strip = Rect::from_min_size(rect.min + egui::vec2(12.0, 12.0), egui::vec2(rect.width() - 24.0, 34.0));
-                        draw_strip(painter, strip, &colors, 7);
-                        // What makes the light on this target: Static is one direct frame; every
-                        // animated effect, including Wave, is streamed by the app on the wired Kraken V4.
-                        let k64_target = crate::driver::k64_pid_supported(spec.pid);
-                        let (tag, tag_col) = if k64_target {
-                            if *kind == EffectKind::Static { ("DEVICE", CYAN) } else { ("APP STREAM", AMBER) }
-                        } else if kind.is_software_rendered() {
-                            ("APP", AMBER)
-                        } else {
-                            ("HARDWARE", CYAN)
-                        };
-                        let tag_w = if tag.len() > 4 { 78.0 } else { 40.0 };
-                        let tag_rect = Rect::from_min_size(rect.min + egui::vec2(12.0, 50.0), egui::vec2(tag_w, 14.0));
-                        painter.text(tag_rect.left_center(), Align2::LEFT_CENTER, tag, FontId::monospace(9.0), tag_col);
-                        painter.text(rect.min + egui::vec2(12.0, 67.0), Align2::LEFT_CENTER, kind.label(), FontId::proportional(14.0), TEXT);
-                        let tagline_chars = (((card_w - 24.0) / 4.7).floor() as usize).max(12);
-                        painter.text(rect.min + egui::vec2(12.0, 85.0), Align2::LEFT_CENTER, truncate(kind.tagline(), tagline_chars), FontId::proportional(10.5), MUTED);
-                        // Long taglines end with an ellipsis at narrow widths; hover shows the full text.
-                        if resp.on_hover_text(kind.tagline()).clicked() && !selected {
-                            pick_effect = Some(*kind);
+            card_frame().show(ui, |ui| {
+                ui.set_width(left_w - 40.0);
+                card_heading_row(ui, "Quick effects", "Pick an effect for the target device. Tune it in the panel on the right, then push it.");
+                ui.add_space(8.0);
+                let gap = 10.0;
+                let per_row = 4usize;
+                let card_w = ((left_w - 40.0 - gap * (per_row as f32 - 1.0)) / per_row as f32).floor();
+                let kinds = EffectKind::all_quick();
+                for row in kinds.chunks(per_row) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                        for kind in row {
+                            let selected = settings.lighting.effect.kind == *kind;
+                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, 104.0), Sense::click());
+                            let painter = ui.painter();
+                            let bg = if selected {
+                                Color32::from_rgb(22, 38, 24)
+                            } else if resp.hovered() {
+                                Color32::from_rgb(26, 26, 26)
+                            } else {
+                                Color32::from_rgb(16, 16, 16)
+                            };
+                            painter.rect_filled(rect, CornerRadius::same(6), bg);
+                            painter.rect_stroke(
+                                rect,
+                                CornerRadius::same(6),
+                                Stroke::new(if selected { 1.4 } else { 1.0_f32 }, if selected { ACCENT } else if resp.hovered() { Color32::from_rgb(70, 70, 70) } else { Color32::from_rgb(32, 32, 32) }),
+                                egui::StrokeKind::Inside,
+                            );
+                            let preview_fx = EffectSpec::preset(*kind);
+                            let colors: Vec<Rgb> = (0..12).map(|z| render_effect(&preview_fx, z, 12, time)).collect();
+                            // Round effect icon: dark disc with a ring of the effect colours.
+                            let center = egui::pos2(rect.center().x, rect.top() + 32.0);
+                            painter.circle_filled(center, 21.0, Color32::from_rgb(8, 8, 8));
+                            let ring = colors.iter().find(|c| c[0] + c[1] + c[2] > 30).copied().unwrap_or([68, 214, 44]);
+                            painter.circle_stroke(center, 21.0, Stroke::new(2.0_f32, if selected { ACCENT } else { rgb_color(ring) }));
+                            let inner = colors.get(4).copied().unwrap_or(ring);
+                            painter.circle_filled(center, 9.0, Color32::from_rgba_unmultiplied(inner[0], inner[1], inner[2], 210));
+                            // What makes the light on this target: Static is one direct frame; every
+                            // animated effect, including Wave, is streamed by the app on the wired Kraken V4.
+                            let k64_target = crate::driver::k64_pid_supported(spec.pid);
+                            let (tag, tag_col) = if k64_target {
+                                if *kind == EffectKind::Static { ("DEVICE", CYAN) } else { ("APP STREAM", AMBER) }
+                            } else if kind.is_software_rendered() {
+                                ("APP", AMBER)
+                            } else {
+                                ("HARDWARE", CYAN)
+                            };
+                            let label = kind.label().to_ascii_uppercase();
+                            let label_chars = (((card_w - 10.0) / 6.2).floor() as usize).max(8);
+                            painter.text(egui::pos2(rect.center().x, rect.top() + 66.0), Align2::CENTER_CENTER, truncate(&label, label_chars), FontId::proportional(10.0), if selected { TEXT } else { Color32::from_rgb(200, 200, 200) });
+                            painter.text(egui::pos2(rect.center().x, rect.top() + 84.0), Align2::CENTER_CENTER, tag, FontId::monospace(8.0), tag_col);
+                            // Long taglines end with an ellipsis at narrow widths; hover shows the full text.
+                            if resp.on_hover_text(format!("{} · {}", kind.label(), kind.tagline())).clicked() && !selected {
+                                pick_effect = Some(*kind);
+                            }
                         }
-                    }
-                });
-                ui.add_space(2.0);
-            }
+                    });
+                    ui.add_space(2.0);
+                }
+            });
             ui.add_space(8.0);
             ui.label(note(ui, "Static sends one frame. Every animated effect, including Wave, is rendered by the app and streamed at 25 fps on the held wired Kraken V4 session while this page stays open."));
             ui.add_space(4.0);
@@ -155,24 +184,21 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         // --- Tuning panel ------------------------------------------------------
         ui.vertical(|ui| {
             ui.set_width(right_w);
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(16))
+            card_frame()
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 32.0);
+                    ui.set_width(right_w - 40.0);
+                    card_heading(ui, settings.lighting.effect.kind.label());
                     ui.horizontal(|ui| {
-                        ui.label(h2(settings.lighting.effect.kind.label()));
+                        ui.add(egui::Label::new(body(settings.lighting.effect.kind.tagline())).wrap());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let mut enabled = settings.lighting.enabled;
-                            if toggle_chip(ui, &mut enabled, "LIGHTING ON", "OFF") {
+                            let enabled_label = if enabled { "ON" } else { "OFF" };
+                            if razer_toggle(ui, &mut enabled, enabled_label) {
                                 settings.lighting.enabled = enabled;
                                 changed = true;
                             }
                         });
                     });
-                    ui.label(body(settings.lighting.effect.kind.tagline()));
                     ui.add_space(4.0);
 
                     // Live preview strip on the target device
@@ -305,10 +331,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         });
                     }
                     ui.add_space(6.0);
-                    ui.label(label("BRIGHTNESS"));
-                    let mut brightness = settings.lighting.brightness as u32;
-                    if ui.add(egui::Slider::new(&mut brightness, 0..=100).suffix("%")).changed() {
-                        settings.lighting.brightness = brightness as u8;
+                    card_heading(ui, "Brightness");
+                    let mut brightness = settings.lighting.brightness as i32;
+                    if razer_slider_i32(ui, &mut brightness, 0, 100, ui.available_width().min(320.0), "0", "100") {
+                        settings.lighting.brightness = brightness.clamp(0, 100) as u8;
                         local_changed = true;
                     }
                     if local_changed {
@@ -342,6 +368,47 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.label(note(ui, note_text));
                 });
         });
+    });
+
+    // --- Razer Chroma devices card ----------------------------------------
+    ui.add_space(14.0);
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_heading_row(ui, "Razer Chroma devices", "Detected Razer lighting devices with the active effect brightness and battery.");
+        ui.add_space(6.0);
+        for d in &targets {
+            let d_name = app.data.device_display_name(&d.key, &d.spec);
+            let d_set = app.data.settings_for_device_ref(&d.key, &d.spec).clone();
+            let battery = app.device(&d.key).and_then(|r| r.battery);
+            Frame::new()
+                .fill(Color32::from_rgb(16, 16, 16))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 32)))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
+                        ui.painter().circle_filled(dot.center(), 4.0, ACCENT);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(d_name.to_ascii_uppercase()).size(13.0).strong().color(TEXT));
+                            ui.label(RichText::new(format!("{} · {}% brightness", d_set.lighting.effect.kind.label(), d_set.lighting.brightness)).size(11.5).color(MUTED));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if secondary_button(ui, "Open device").clicked() {
+                                app.open_device(&d.key);
+                            }
+                            if let Some((pct, charging)) = battery {
+                                ui.label(RichText::new(format!("{pct}%{}", if charging { " · charging" } else { "" })).size(12.0).strong().color(if pct < 20 { RED } else { ACCENT }));
+                                let (prect, _) = ui.allocate_exact_size(egui::vec2(22.0, 12.0), Sense::hover());
+                                ui.painter().rect_stroke(prect, CornerRadius::same(2), Stroke::new(1.0_f32, if pct < 20 { RED } else { ACCENT }), egui::StrokeKind::Inside);
+                                ui.painter().rect_filled(egui::Rect::from_min_size(prect.min + egui::vec2(2.0, 2.0), egui::vec2((prect.width() - 4.0) * pct as f32 / 100.0, prect.height() - 4.0)), 1.0, if pct < 20 { RED } else { ACCENT });
+                            }
+                        });
+                    });
+                });
+            ui.add_space(6.0);
+        }
     });
 
     let picked_card = pick_effect.is_some();

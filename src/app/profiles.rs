@@ -25,7 +25,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let mut create_new = false;
     page_header(
         ui,
-        "Workspace",
+        "Profiles",
         "Profiles",
         "Each profile holds per-device lighting, performance, audio settings and bindings. Programs listed on a profile switch to it automatically.",
         |ui| {
@@ -136,15 +136,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         // --- Detail ---------------------------------------------------------
         ui.vertical(|ui| {
             ui.set_width(right_w);
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(18))
+            card_frame()
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 36.0);
+                    ui.set_width(right_w - 40.0);
                     ui.horizontal(|ui| {
-                        ui.label(h2("Profile settings"));
+                        card_heading(ui, "Profile settings");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if p.id == app.data.active_profile_id {
                                 badge(ui, "ACTIVE PROFILE", ACCENT);
@@ -186,7 +182,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.add_space(10.0);
                     divider(ui);
 
-                    ui.label(h3("Devices in this profile"));
+                    card_heading(ui, "Devices in this profile");
                     let device_keys: Vec<String> = p.device_settings.keys().cloned().collect();
                     let app_devices = app.devices.clone();
                     for key in device_keys.iter().take(8) {
@@ -255,7 +251,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     }
                     ui.add_space(4.0);
                     let mut restore = p.restore_on_exit;
-                    if toggle_chip(ui, &mut restore, "RESTORE PREVIOUS PROFILE ON EXIT: ON", "RESTORE PREVIOUS PROFILE ON EXIT: OFF") {
+                    if razer_toggle(ui, &mut restore, "Restore previous profile on exit") {
                         p.restore_on_exit = restore;
                         p_changed = true;
                     }
@@ -307,14 +303,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
             if let Some(report) = app.profile_report.clone() {
                 ui.add_space(12.0);
-                Frame::new()
-                    .fill(SURFACE)
-                    .stroke(Stroke::new(1.0_f32, BORDER))
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(Margin::same(18))
+                card_frame()
                     .show(ui, |ui| {
-                        ui.set_width(right_w - 36.0);
-                        ui.label(h3("Last profile load report"));
+                        ui.set_width(right_w - 40.0);
+                        card_heading(ui, "Last profile load report");
                         ui.label(note(ui, "Only commands confirmed by the OpenRazer facts table (or the Kraken V4 64-byte protocol for 0x056B/0x056C) are sent. Skipped items show why. A failure on one device does not stop the others."));
                         ui.add_space(6.0);
                         apply_report_lines(ui, &report);
@@ -322,14 +314,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }
 
             ui.add_space(12.0);
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(18))
+            card_frame()
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 36.0);
-                    ui.label(h3("Export, import, backup"));
+                    ui.set_width(right_w - 40.0);
+                    card_heading(ui, "Export, import, backup");
                     ui.label(note(ui, &format!("Files are written to {}.", exports.display())));
                     ui.label(note(ui, &format!("Profiles, per-device settings and linked games are saved in {}.", app.store.path.display())));
                     ui.add_space(6.0);

@@ -2,7 +2,7 @@
 //! Shared cards, chips, buttons and the LED mesh painter.
 
 use eframe::egui::{
-    self, Align2, Button, Color32, CornerRadius, FontId, Frame, Layout, Margin, Rect, Response,
+    self, Align, Align2, Button, Color32, CornerRadius, FontId, Frame, Layout, Margin, Rect, Response,
     RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
@@ -225,6 +225,148 @@ pub fn selectable_card<R>(
     let inner = frame.show(ui, add);
     let resp = ui.interact(inner.response.rect, ui.id().with(id), Sense::click());
     (resp, inner.inner)
+}
+
+// ---------------------------------------------------------------------------
+// Razer-style controls (Round 14 layout spec)
+// ---------------------------------------------------------------------------
+
+/// Green uppercase card heading (e.g. BRIGHTNESS, AUDIO EQUALIZER).
+pub fn card_heading(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text.to_ascii_uppercase()).size(12.5).strong().color(ACCENT));
+}
+
+/// Small circled help mark with a hover tip.
+pub fn help_dot(ui: &mut Ui, tip: &str) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
+    ui.painter().circle_stroke(rect.center(), 6.5, Stroke::new(1.0_f32, Color32::from_rgb(90, 90, 90)));
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "?", FontId::proportional(9.5), MUTED);
+    let _ = resp.on_hover_text(tip);
+}
+
+/// Card heading row: green heading at the left, help mark at the right.
+pub fn card_heading_row(ui: &mut Ui, text: &str, tip: &str) {
+    ui.horizontal(|ui| {
+        card_heading(ui, text);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            help_dot(ui, tip);
+        });
+    });
+}
+
+/// Uppercase grey section label used in Settings and list stacks.
+pub fn section_label(ui: &mut Ui, text: &str) {
+    ui.add_space(8.0);
+    ui.label(RichText::new(text.to_ascii_uppercase()).size(10.5).strong().color(MUTED));
+}
+
+/// Razer-style pill toggle: 34x16 track, grey off, green on, round white knob.
+pub fn razer_toggle(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(34.0, 16.0), Sense::click());
+        let on = *value;
+        let track = if on { ACCENT } else { Color32::from_rgb(74, 74, 74) };
+        ui.painter().rect_filled(rect, CornerRadius::same(8), track);
+        let knob_x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
+        ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 6.0, Color32::from_rgb(245, 245, 245));
+        if resp.clicked() {
+            *value = !on;
+            changed = true;
+        }
+        if !label.is_empty() {
+            ui.label(RichText::new(label).size(12.5).color(TEXT));
+        }
+    });
+    changed
+}
+
+/// Green solid pill tabs (device strip / page strip). Selected = green pill, dark text.
+pub fn razer_tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+        for (opt, text) in options {
+            let selected = *value == *opt;
+            let (fill, fg) = if selected {
+                (ACCENT, DARK_TEXT)
+            } else {
+                (Color32::TRANSPARENT, Color32::from_rgb(175, 175, 175))
+            };
+            let resp = ui.add(
+                Button::new(RichText::new(text.to_ascii_uppercase()).size(11.5).strong().color(fg))
+                    .fill(fill)
+                    .stroke(Stroke::NONE)
+                    .corner_radius(14)
+                    .min_size(Vec2::new(88.0, 28.0)),
+            );
+            if resp.clicked() && !selected {
+                *value = *opt;
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+/// Razer-style horizontal slider: thin green track, round green thumb, value box above the
+/// thumb and min/max labels at the ends. Returns true when the value changed.
+pub fn razer_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32, min_label: &str, max_label: &str, decimals: usize) -> bool {
+    let width = width.max(80.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 50.0), Sense::hover());
+    let id = ui.next_auto_id();
+    let resp = ui.interact(rect, id, Sense::click_and_drag());
+    let track_x0 = rect.left() + 8.0;
+    let track_x1 = rect.right() - 8.0;
+    let track_y = rect.top() + 30.0;
+    let span = (max - min).max(0.0001);
+    let mut changed = false;
+    if resp.dragged() || resp.clicked() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let t = ((pos.x - track_x0) / (track_x1 - track_x0)).clamp(0.0, 1.0);
+            let mut nv = min + t * span;
+            if decimals == 0 {
+                nv = nv.round();
+            } else {
+                let f = 10f32.powi(decimals as i32);
+                nv = (nv * f).round() / f;
+            }
+            if (nv - *value).abs() > 0.0001 {
+                *value = nv.clamp(min, max);
+                changed = true;
+            }
+        }
+    }
+    let t = ((*value - min) / span).clamp(0.0, 1.0);
+    let thumb_x = track_x0 + t * (track_x1 - track_x0);
+    let painter = ui.painter();
+    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 2.0), egui::pos2(track_x1, track_y + 2.0)), 2.0, Color32::from_rgb(70, 70, 70));
+    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 2.0), egui::pos2(thumb_x, track_y + 2.0)), 2.0, ACCENT);
+    painter.circle_filled(egui::pos2(thumb_x, track_y), 6.0, ACCENT);
+    // Value box above the thumb.
+    let value_text = if decimals == 0 { format!("{:.0}", *value) } else { format!("{:.*}", decimals, *value) };
+    let box_w = (value_text.len() as f32 * 7.0 + 12.0).max(26.0);
+    let bx = (thumb_x - box_w / 2.0).clamp(rect.left(), rect.right() - box_w);
+    let brect = egui::Rect::from_min_size(egui::pos2(bx, rect.top() + 2.0), Vec2::new(box_w, 17.0));
+    painter.rect_filled(brect, CornerRadius::same(3), Color32::from_rgb(18, 18, 18));
+    painter.rect_stroke(brect, CornerRadius::same(3), Stroke::new(1.0_f32, Color32::from_rgb(60, 120, 48)), egui::StrokeKind::Inside);
+    painter.text(brect.center(), Align2::CENTER_CENTER, value_text, FontId::proportional(9.5), ACCENT);
+    painter.text(egui::pos2(track_x0, track_y + 8.0), Align2::LEFT_TOP, min_label, FontId::proportional(9.5), MUTED);
+    painter.text(egui::pos2(track_x1, track_y + 8.0), Align2::RIGHT_TOP, max_label, FontId::proportional(9.5), MUTED);
+    changed
+}
+
+/// Integer wrapper for `razer_slider`.
+pub fn razer_slider_i32(ui: &mut Ui, value: &mut i32, min: i32, max: i32, width: f32, min_label: &str, max_label: &str) -> bool {
+    let mut v = *value as f32;
+    let _ = razer_slider(ui, &mut v, min as f32, max as f32, width, min_label, max_label, 0);
+    let nv = v.round() as i32;
+    if nv != *value {
+        *value = nv;
+        true
+    } else {
+        false
+    }
 }
 
 // ---------------------------------------------------------------------------

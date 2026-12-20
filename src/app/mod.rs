@@ -2766,9 +2766,71 @@ impl SynapsisApp {
 
     fn render_toolbar(&mut self, ctx: &egui::Context) {
         let mut go: Option<Page> = None;
+        let mut open_device: Option<String> = None;
         let mut refresh = false;
-        // Toolbar only (the redundant black top app bar was removed on request):
-        // back/forward/refresh left, centred page title, status and app/gear/avatar right.
+        // Razer app bar (34 px, #050505): app tabs with a small glyph and green underline.
+        TopBottomPanel::top("appbar")
+            .exact_height(34.0)
+            .frame(Frame::new().fill(TOPBAR).inner_margin(Margin::symmetric(12, 0)))
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+                    let first_device = self.devices.first().map(|d| (d.key.clone(), self.data.device_display_name(&d.key, &d.spec)));
+                    let mut tabs: Vec<(String, bool, Option<Page>, Option<String>)> = vec![
+                        ("SYNAPSE".into(), matches!(self.page, Page::Dashboard | Page::Profiles | Page::Macros), Some(Page::Dashboard), None),
+                        ("LINKED GAMES".into(), self.page == Page::Linked, Some(Page::Linked), None),
+                    ];
+                    if let Some((key, name)) = &first_device {
+                        let device_selected = self.page == Page::Devices && self.device_detail;
+                        let short = name.strip_prefix("Razer ").unwrap_or(name).to_ascii_uppercase();
+                        tabs.push((short, device_selected, Some(Page::Devices), Some(key.clone())));
+                    }
+                    tabs.push(("CHROMA".into(), self.page == Page::Effects, Some(Page::Effects), None));
+                    tabs.push(("STUDIO".into(), self.page == Page::Studio, Some(Page::Studio), None));
+                    tabs.push(("PERFORMANCE".into(), self.page == Page::Performance, Some(Page::Performance), None));
+                    tabs.push(("SETTINGS".into(), self.page == Page::Settings, Some(Page::Settings), None));
+                    for (text, selected, target, dev_key) in tabs {
+                        let fg = if selected { ACCENT } else { Color32::from_rgb(175, 175, 175) };
+                        let resp = ui.add(
+                            Button::new(RichText::new(text.as_str()).size(10.5).strong().color(fg))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(4)
+                                .min_size(egui::vec2(0.0, 30.0)),
+                        );
+                        if selected {
+                            let r = resp.rect;
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_max(egui::pos2(r.left() + 8.0, r.bottom() - 2.0), egui::pos2(r.right() - 8.0, r.bottom())),
+                                0.0,
+                                ACCENT,
+                            );
+                        }
+                        if resp.clicked() {
+                            if let Some(k) = dev_key {
+                                open_device = Some(k);
+                            }
+                            if let Some(p) = target {
+                                go = Some(p);
+                            }
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let live = driver::platform::live_transport_supported();
+                        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { ACCENT } else { TEXT_DIM });
+                        status_dot(
+                            ui,
+                            self.engine.game_running().is_none(),
+                            match self.engine.game_running() {
+                                Some(g) => g,
+                                None => "No game",
+                            },
+                        );
+                        ui.label(RichText::new(if self.engine.synapse_running() { "Synapse running" } else { "Synapse closed" }).size(10.5).color(MUTED));
+                    });
+                });
+            });
+        // Razer second header (42 px, #1c1c1c): back/forward/refresh, centred title, right icons.
         TopBottomPanel::top("headerbar")
             .exact_height(42.0)
             .frame(Frame::new().fill(Color32::from_rgb(28, 28, 28)).inner_margin(Margin::symmetric(12, 0)))
@@ -2778,8 +2840,9 @@ impl SynapsisApp {
                     Page::Dashboard => "RAZER SYNAPSIS".to_string(),
                     Page::Devices => self
                         .selected_runtime()
+                        .filter(|_| self.device_detail)
                         .map(|d| self.data.device_display_name(&d.key, &d.spec).to_ascii_uppercase())
-                        .unwrap_or_else(|| "RAZER SYNAPSIS".into()),
+                        .unwrap_or_else(|| "RAZER SYNAPSE".into()),
                     Page::Effects | Page::Connect => "RAZER CHROMA".into(),
                     Page::Studio => "RAZER CHROMA STUDIO".into(),
                     Page::Performance => "RAZER CORTEX".into(),
@@ -2816,18 +2879,6 @@ impl SynapsisApp {
                             go = Some(Page::Settings);
                         }
                         ui.add(Button::new(RichText::new("▦").size(14.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0))).on_hover_text("Apps: Synapse, Chroma, Performance");
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(if self.engine.synapse_running() { "Synapse running" } else { "Synapse closed" }).size(10.5).color(MUTED));
-                        status_dot(
-                            ui,
-                            self.engine.game_running().is_none(),
-                            match self.engine.game_running() {
-                                Some(g) => g,
-                                None => "No game",
-                            },
-                        );
-                        let live = driver::platform::live_transport_supported();
-                        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { ACCENT } else { TEXT_DIM });
                     });
                 });
             });
@@ -2837,6 +2888,11 @@ impl SynapsisApp {
         }
         if let Some(page) = go {
             self.navigate(page);
+        }
+        if let Some(key) = open_device {
+            self.selected_device = Some(key);
+            self.device_detail = true;
+            self.navigate(Page::Devices);
         }
     }
 
@@ -3230,13 +3286,9 @@ impl SynapsisApp {
                                     Page::Effects | Page::Studio | Page::Devices => true,
                                     _ => false,
                                 };
-                                let controls_locked = lighting_page
-                                    && takeover.is_some()
-                                    && match self.page {
-                                        Page::Effects | Page::Studio => true,
-                                        Page::Devices => self.device_detail && self.device_tab == DeviceDetailTab::Lighting,
-                                        _ => false,
-                                    };
+                                // On the device page only the lighting tab body is disabled (inside
+                                // devices.rs), so the device tab strip stays clickable during takeover.
+                                let controls_locked = takeover.is_some() && matches!(self.page, Page::Effects | Page::Studio);
                                 if let Some(app) = takeover.as_ref() {
                                     if lighting_page {
                                         banner(

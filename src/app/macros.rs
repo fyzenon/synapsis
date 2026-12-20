@@ -64,7 +64,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let mut create_new = false;
     page_header(
         ui,
-        "Automation",
+        "Macros",
         "Macros",
         "Build keystroke, mouse and text sequences. A macro created here is a note until a real key binding exists; Play live sends real input to Windows.",
         |ui| {
@@ -90,7 +90,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.add_space(10.0);
 
     if app.data.macros.is_empty() {
-        Frame::new().fill(SURFACE).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(18)).show(ui, |ui| {
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
             empty_state(ui, "No macros yet", "Create a macro, then add key taps, delays, mouse actions or text steps.");
         });
         return;
@@ -156,15 +157,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.set_width(right_w);
 
             // Header card: name, description, repeat, colours
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(16))
+            card_frame()
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 32.0);
+                    ui.set_width(right_w - 40.0);
                     ui.horizontal(|ui| {
-                        ui.label(h2("Macro editor"));
+                        card_heading(ui, "Macro editor");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(RichText::new(format!("{} · {}", m.summary(), m.repeat.label())).size(11.5).color(MUTED));
                         });
@@ -230,15 +227,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             let looped = elapsed % total_ms;
             let active = if app.macro_play_started.is_some() { m.active_event(looped) } else { None };
 
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(16))
+            card_frame()
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 32.0);
+                    ui.set_width(right_w - 40.0);
                     ui.horizontal(|ui| {
-                        ui.label(h3("Timeline preview"));
+                        card_heading(ui, "Timeline preview");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.label(RichText::new(format!("{} / {}", format_ms(looped), format_ms(total_ms))).size(11.5).color(MUTED).monospace());
                         });
@@ -246,7 +239,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.add_space(2.0);
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 54.0), Sense::hover());
                     let painter = ui.painter_at(rect);
-                    painter.rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(8, 12, 19));
+                    painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(10, 10, 10));
                     painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, BORDER_SOFT), egui::StrokeKind::Inside);
                     let inner = rect.shrink2(egui::vec2(8.0, 10.0));
                     if m.events.is_empty() {
@@ -258,7 +251,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             let w = (ev.delay_ms as f32 * scale).max(3.0);
                             let seg = Rect::from_min_size(egui::pos2(x, inner.top()), egui::vec2((w - 1.0).max(2.0), inner.height()));
                             let base = rgb_color(m.color);
-                            let col = if active == Some(i) { Color32::WHITE } else { alpha(base, 130) };
+                            let col = if active == Some(i) { ACCENT } else { alpha(base, 130) };
                             painter.rect_filled(seg, CornerRadius::same(3), col);
                             if w > 26.0 {
                                 painter.text(seg.left_top() + egui::vec2(4.0, 3.0), Align2::LEFT_TOP, ev.kind.short_kind(), FontId::monospace(8.0), if active == Some(i) { DARK_TEXT } else { Color32::from_rgb(10, 16, 24) });
@@ -267,7 +260,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         }
                         if app.macro_play_started.is_some() {
                             let px = inner.left() + inner.width() * (looped as f32 / total_ms as f32);
-                            painter.line_segment([egui::pos2(px, rect.top() + 4.0), egui::pos2(px, rect.bottom() - 4.0)], Stroke::new(2.0_f32, CYAN));
+                            painter.line_segment([egui::pos2(px, rect.top() + 4.0), egui::pos2(px, rect.bottom() - 4.0)], Stroke::new(2.0_f32, ACCENT));
                         }
                     }
                     ui.add_space(6.0);
@@ -324,15 +317,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.add_space(10.0);
 
             // Events list
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(16))
+            card_frame()
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 32.0);
+                    ui.set_width(right_w - 40.0);
                     ui.horizontal(|ui| {
-                        ui.label(h3("Events"));
+                        card_heading(ui, "Events");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if danger_button(ui, "Delete macro").clicked() {
                                 delete_macro = true;
@@ -349,12 +338,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     let events_len = m.events.len();
                     for (i, ev) in m.events.iter_mut().enumerate() {
                         Frame::new()
-                            .fill(Color32::from_rgb(11, 17, 27))
-                            .stroke(Stroke::new(1.0_f32, if active == Some(i) { CYAN } else { BORDER_SOFT }))
-                            .corner_radius(CornerRadius::same(8))
+                            .fill(Color32::from_rgb(20, 20, 20))
+                            .stroke(Stroke::new(1.0_f32, if active == Some(i) { ACCENT } else { BORDER_SOFT }))
+                            .corner_radius(CornerRadius::same(6))
                             .inner_margin(Margin::symmetric(10, 6))
                             .show(ui, |ui| {
-                                ui.set_width(right_w - 56.0);
+                                ui.set_width(right_w - 60.0);
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(format!("{:02}", i + 1)).size(11.0).color(MUTED).monospace());
                                     let mut delay = ev.delay_ms;

@@ -160,7 +160,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     page_header(
         ui,
-        "Protocol and safety",
+        "Driver Lab",
         "Driver Lab",
         "Inspect the guard, review scanned HID interfaces, run guarded commands and read every report byte.",
         |ui| {
@@ -183,15 +183,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     // --- Guard summary ---------------------------------------------------------
     let live = app.engine.safety.mode() == driver::EngineMode::LiveArmed;
     let rows = driver::safety_summary(&app.engine, &app.data);
-    Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(16))
+    card_frame()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(h2("Connection and guard"));
+                card_heading(ui, "Connection and guard");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     badge(ui, if live { "LIVE MODE" } else { "OFFLINE" }, if live { ACCENT } else { AMBER });
                 });
@@ -224,10 +220,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         }
     }
     Frame::new()
-        .fill(Color32::from_rgb(12, 18, 28))
+        .fill(Color32::from_rgb(20, 20, 20))
         .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::symmetric(12, 8))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
@@ -274,14 +270,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         // --- Quick commands -----------------------------------------------------
         ui.vertical(|ui| {
             ui.set_width(left_w);
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(16))
+            card_frame()
                 .show(ui, |ui| {
-                    ui.set_width(left_w - 32.0);
-                    ui.label(h3("Quick commands"));
+                    ui.set_width(left_w - 40.0);
+                    card_heading(ui, "Quick commands");
                     ui.label(note(ui, if k64_target { "Kraken V4 target: each button sends a real 64-byte frame or query to the selected interface." } else { "Each button builds one real report and sends it to the target device's HID interface." }));
                     ui.add_space(6.0);
                     let buttons: Vec<(&str, LabAction)> = if k64_target {
@@ -320,9 +312,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.add_space(6.0);
                     ui.label(label("LAST COMMAND RESULT"));
                     Frame::new()
-                        .fill(Color32::from_rgb(8, 12, 19))
+                        .fill(Color32::from_rgb(10, 10, 10))
                         .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                        .corner_radius(CornerRadius::same(8))
+                        .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -336,18 +328,14 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         // --- Raw report builder ---------------------------------------------------
         ui.vertical(|ui| {
             ui.set_width(right_w);
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(16))
+            card_frame()
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 32.0);
+                    ui.set_width(right_w - 40.0);
                     if k64_target {
-                        ui.label(h3("Raw report builder"));
+                        card_heading(ui, "Raw report builder");
                         banner(ui, AMBER, "Legacy 90-byte builder is not used on Kraken V4.", "Kraken V4 lighting, queries and audio use 64-byte report-0x02 frames (class, command, data size, value, XOR checksum). No 90-byte report is built or sent to this target. Use the quick commands here, or the Lighting and Audio tabs, for real frames.");
                     } else {
-                    ui.label(h3("Raw report builder"));
+                    card_heading(ui, "Raw report builder");
                     ui.label(note(ui, "90-byte USB HID feature report: status, transaction ID, remaining packets, protocol, data size, class, command, 80 argument bytes, CRC."));
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
@@ -392,9 +380,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     })();
                     ui.label(label("PREVIEW"));
                     Frame::new()
-                        .fill(Color32::from_rgb(8, 12, 19))
+                        .fill(Color32::from_rgb(10, 10, 10))
                         .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                        .corner_radius(CornerRadius::same(8))
+                        .corner_radius(CornerRadius::same(6))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -425,14 +413,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.add_space(10.0);
 
             // --- BLE framing tools -------------------------------------------------
-            Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(Margin::same(16))
+            card_frame()
                 .show(ui, |ui| {
-                    ui.set_width(right_w - 32.0);
-                    ui.label(h3("BLE v3.0 V2 frames"));
+                    ui.set_width(right_w - 40.0);
+                    card_heading(ui, "BLE v3.0 V2 frames");
                     ui.label(note(ui, "Header (8 bytes): transaction ID, 24-bit little-endian payload length, three reserved bytes, status. Frames larger than the packet limit are split with the header repeated."));
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
@@ -504,15 +488,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.add_space(12.0);
 
     // --- HID interfaces -----------------------------------------------------------
-    Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(16))
+    card_frame()
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(h3("HID interfaces (read-only scan)"));
+                card_heading(ui, "HID interfaces (read-only scan)");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     badge(ui, &format!("{} INTERFACE(S)", app.engine.interfaces.len()), MUTED);
                     badge(ui, &format!("{} RAZER", app.engine.interfaces.iter().filter(|i| i.vendor_id == 0x1532).count()), ACCENT);
@@ -556,14 +536,14 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     // --- Log console ----------------------------------------------------------------
     Frame::new()
-        .fill(Color32::from_rgb(10, 15, 24))
+        .fill(Color32::from_rgb(12, 12, 12))
         .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(16))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(h3("Report log"));
+                card_heading(ui, "Report log");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ghost_button(ui, "Clear log").clicked() {
                         app.engine.clear_logs();
@@ -590,8 +570,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     if app.lab_show_hex {
                         if let Some(hex) = &entry.hex {
                             Frame::new()
-                                .fill(Color32::from_rgb(7, 11, 18))
-                                .corner_radius(CornerRadius::same(6))
+                                .fill(Color32::from_rgb(8, 8, 8))
+                                .corner_radius(CornerRadius::same(4))
                                 .inner_margin(Margin::same(8))
                                 .show(ui, |ui| {
                                     ui.add(egui::Label::new(RichText::new(hex.trim_end()).size(10.5).color(MUTED).monospace()).selectable(true));
