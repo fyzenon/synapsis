@@ -1,0 +1,3102 @@
+//! Synapsis desktop UI: application state, shell (top bar, sidebar, status bar),
+//! overlays, and page dispatch.
+
+mod connect;
+mod dashboard;
+mod devices;
+mod driver_lab;
+mod effects;
+mod linked;
+mod macros;
+mod profiles;
+mod settings;
+mod studio;
+mod theme;
+mod widgets;
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Align, Align2, Button, Color32, ComboBox, CornerRadius, FontFamily, Frame, Id, Layout,
+    Margin, Order, RichText, ScrollArea, Sense, Stroke, TopBottomPanel,
+};
+
+use crate::core::catalog;
+use crate::core::macro_engine::{MacroEvent, MacroEventKind};
+use crate::core::model::*;
+use crate::core::state::*;
+use crate::driver::{
+    self, device_facts, effect_bit, is_keyboard_or_mouse, k64_pid_supported, openrazer_facts, DriverEngine,
+    HidInterface, LogLevel,
+};
+
+use theme::*;
+use widgets::*;
+
+// ---------------------------------------------------------------------------
+// Navigation and UI-only state
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Dashboard,
+    Devices,
+    Effects,
+    Studio,
+    Macros,
+    Linked,
+    Profiles,
+    Connect,
+    DriverLab,
+    Settings,
+}
+
+impl Page {
+    pub const GROUPS: [(&'static str, &'static [Page]); 4] = [
+        (
+            "CONTROL",
+            &[Page::Dashboard, Page::Devices, Page::Effects, Page::Studio],
+        ),
+        ("AUTOMATION", &[Page::Macros, Page::Linked, Page::Profiles]),
+        ("ECOSYSTEM", &[Page::Connect]),
+        ("SYSTEM", &[Page::DriverLab, Page::Settings]),
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Dashboard",
+            Self::Devices => "Devices",
+            Self::Effects => "Chroma Effects",
+            Self::Studio => "Chroma Studio",
+            Self::Macros => "Macros",
+            Self::Linked => "Linked Games",
+            Self::Profiles => "Profiles",
+            Self::Connect => "Chroma Connect",
+            Self::DriverLab => "Driver Lab",
+            Self::Settings => "Settings",
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Dashboard => "DB",
+            Self::Devices => "DV",
+            Self::Effects => "FX",
+            Self::Studio => "ST",
+            Self::Macros => "MC",
+            Self::Linked => "LG",
+            Self::Profiles => "PR",
+            Self::Connect => "CN",
+            Self::DriverLab => "DL",
+            Self::Settings => "SE",
+        }
+    }
+
+    pub fn kicker(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Overview",
+            Self::Devices => "Hardware",
+            Self::Effects => "Quick lighting",
+            Self::Studio => "Layered lighting",
+            Self::Macros => "Automation",
+            Self::Linked => "Automation",
+            Self::Profiles => "Workspace",
+            Self::Connect => "Chroma ecosystem",
+            Self::DriverLab => "Protocol and safety",
+            Self::Settings => "Application",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StudioTool {
+    Select,
+    Pen,
+    Bucket,
+}
+
+impl StudioTool {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Select => "Select",
+            Self::Pen => "Pen",
+            Self::Bucket => "Bucket",
+        }
+    }
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Select => "Click an LED to toggle it on the active layer mask.",
+            Self::Pen => "Click or drag LEDs to paint the brush colour. Right-click erases.",
+            Self::Bucket => "Click to fill the whole canvas with the brush colour.",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DevicesTab {
+    Mine,
+    Catalog,
+}
+
+impl DevicesTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mine => "My Devices",
+            Self::Catalog => "Device Catalog",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RuntimeDevice {
+    pub key: String,
+    pub spec: DeviceSpec,
+    pub origin: DeviceOrigin,
+    /// Live HID interface paths from the read-only HID scan.
+    pub interfaces: Vec<String>,
+    pub selected_interface: usize,
+    pub firmware: Option<(u8, u8, u8, u8)>,
+    pub serial: Option<String>,
+    pub device_mode: Option<u8>,
+    pub battery: Option<(u8, bool)>,
+}
+
+impl RuntimeDevice {
+    pub fn interface_path(&self) -> Option<&str> {
+        self.interfaces.get(self.selected_interface).map(|s| s.as_str())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Success,
+    Error,
+}
+
+/// Link state of the Kraken V4 wireless headset behind the 0x056C dongle, from the read-only
+/// dongle link-check probe. Values come from the real dongle only and are never simulated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DongleLinkState {
+    /// No detected 0x056C dongle, so there is no wireless link to report.
+    NoDongle,
+    /// A read-only link probe is running right now.
+    Checking,
+    /// The dongle returned a reply to the link check, so a linked headset answered.
+    Linked,
+    /// The dongle link check got no answer, so no headset is linked (or it is powered off).
+    NotLinked,
+    /// A safety guard or app state blocked the read-only check; the text says why.
+    Blocked(String),
+    /// The probe could not get a usable answer; the text says why.
+    Unknown(String),
+}
+
+/// Compact Dashboard status line built from the real detected device list (one PID per detected
+/// Razer device family) and the read-only dongle link state. `detected_pids` contains only
+/// devices from the live HID scan.
+pub fn machine_status_line(detected_pids: &[u16], link: &DongleLinkState) -> String {
+    let count = detected_pids.len();
+    let count_text = match count {
+        0 => "0 Razer devices connected".to_string(),
+        1 => "1 Razer device connected".to_string(),
+        n => format!("{n} Razer devices connected"),
+    };
+    let base = detected_pids.contains(&0x056B);
+    let dongle = detected_pids.contains(&0x056C);
+    let headset = match (base, dongle) {
+        (true, true) => "Kraken V4 headset: base 0x056B present, dongle 0x056C present".to_string(),
+        (true, false) => "Kraken V4 headset: base 0x056B present, dongle 0x056C not present".to_string(),
+        (false, true) => "Kraken V4 headset: base 0x056B not present, dongle 0x056C present".to_string(),
+        (false, false) => "no Kraken V4 headset (no base 0x056B, no dongle 0x056C)".to_string(),
+    };
+    let link_text = if dongle {
+        Some(match link {
+            DongleLinkState::NoDongle => "wireless headset linked to dongle: not checked yet".to_string(),
+            DongleLinkState::Checking => "wireless headset linked to dongle: checking...".to_string(),
+            DongleLinkState::Linked => "wireless headset linked to dongle: yes (link check got a reply)".to_string(),
+            DongleLinkState::NotLinked => "wireless headset linked to dongle: no (link check got no answer)".to_string(),
+            DongleLinkState::Blocked(why) => format!("wireless headset linked to dongle: not checked ({why})"),
+            DongleLinkState::Unknown(why) => format!("wireless headset linked to dongle: not checked ({why})"),
+        })
+    } else {
+        None
+    };
+    match link_text {
+        Some(link) => format!("{count_text} · {headset} · {link}"),
+        None => format!("{count_text} · {headset}"),
+    }
+}
+
+/// Short guard text for the compact Dashboard status line (the full sentence stays in toast
+/// errors and Driver Lab).
+fn short_link_block_reason(reason: &driver::BlockReason) -> String {
+    use driver::BlockReason::*;
+    match reason {
+        SimulationOnly | NotArmed => "live HID is not armed".into(),
+        TransportUnavailable => "live HID transport is unavailable".into(),
+        SynapseRunning => "Razer Synapse is running".into(),
+        GameRunning(_) => "a game is running and Pause writes in games is ON".into(),
+        AudioGuard => "Audio Guard is ON".into(),
+        MissingInterface => "no live HID interface is selected".into(),
+    }
+}
+
+/// Short probe error text for the compact status line.
+fn short_probe_error(why: &str) -> String {
+    if why.contains("Wrong HID collection selected") {
+        "wrong HID collection selected".into()
+    } else {
+        why.to_string()
+    }
+}
+
+/// Apply a finished dongle probe message to the displayed link state. Returns false and changes
+/// nothing when the message belongs to an older generation (stale device list or interface).
+fn apply_dongle_probe_result(
+    link: &mut DongleLinkState,
+    current_gen: u64,
+    msg: (u64, driver::WirelessLinkState),
+) -> bool {
+    let (generation, state) = msg;
+    if generation != current_gen {
+        return false;
+    }
+    *link = match state {
+        driver::WirelessLinkState::Linked => DongleLinkState::Linked,
+        driver::WirelessLinkState::NotLinked => DongleLinkState::NotLinked,
+        driver::WirelessLinkState::Unknown(why) => DongleLinkState::Unknown(short_probe_error(&why)),
+    };
+    true
+}
+
+/// Classify an error from a Studio lighting push with the same rule as the rest
+/// of the app: a refused frame (keyboards and mice refuse per-key frames), a missing lighting
+/// capability or a safety-guard block means SKIPPED with nothing sent; any other error (a
+/// transport, timeout or device rejection) is FAILED.
+pub fn push_error_status(err: &str) -> ApplyStatus {
+    let skipped = err.contains("Per-key custom frames are not sent")
+        || err.contains("no Chroma lighting capability")
+        || err.contains("Audio Guard is ON")
+        || err.contains("Pause writes in games is ON")
+        || err.contains("A game process is running")
+        || err.contains("Razer Synapse is running")
+        || err.contains("Live HID writes are off")
+        || err.contains("Live HID transport is available on Windows only")
+        || err.contains("No live HID interface is selected");
+    if skipped {
+        ApplyStatus::Skipped
+    } else {
+        ApplyStatus::Failed
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Toast {
+    pub kind: ToastKind,
+    pub text: String,
+    pub at: Instant,
+}
+
+/// Outcome of one device/category step in a profile load or Chroma Sync report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyStatus {
+    Sent,
+    Skipped,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct ApplyLine {
+    pub device: String,
+    pub category: &'static str,
+    pub status: ApplyStatus,
+    pub text: String,
+}
+
+impl ApplyLine {
+    fn new(device: &str, category: &'static str, status: ApplyStatus, text: impl Into<String>) -> Self {
+        Self {
+            device: device.to_string(),
+            category,
+            status,
+            text: text.into(),
+        }
+    }
+}
+
+/// Per-device result list shown on the Profiles and Chroma Effects pages.
+#[derive(Clone, Debug)]
+pub struct ApplyReport {
+    pub title: String,
+    pub lines: Vec<ApplyLine>,
+}
+
+impl ApplyReport {
+    /// (sent, skipped, failed) line counts.
+    pub fn counts(&self) -> (usize, usize, usize) {
+        let mut sent = 0usize;
+        let mut skipped = 0usize;
+        let mut failed = 0usize;
+        for line in &self.lines {
+            match line.status {
+                ApplyStatus::Sent => sent += 1,
+                ApplyStatus::Skipped => skipped += 1,
+                ApplyStatus::Failed => failed += 1,
+            }
+        }
+        (sent, skipped, failed)
+    }
+}
+
+/// Runtime state of an automatic per-app profile switch. `previous_profile` is the manual
+/// profile to restore when the program exits and the profile's restore option is ON.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutoSwitchState {
+    pub program: String,
+    pub label: String,
+    pub profile_id: String,
+    pub previous_profile: String,
+    pub restore_on_exit: bool,
+}
+
+/// Result of one automatic-switch evaluation. Pure data so the state machine can be unit
+/// tested without an egui context.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AutoSwitchDecision {
+    /// New runtime state (None clears it).
+    pub state: Option<AutoSwitchState>,
+    /// Profile to load; the flag is true when this load restores the previous profile.
+    pub load: Option<(String, bool)>,
+    /// New Profiles page reason when Some.
+    pub reason: Option<String>,
+    /// Log text; empty when nothing happened.
+    pub note: String,
+    /// Toast prefix when a profile is loaded (names the program and the loaded profile).
+    pub toast: String,
+}
+
+fn auto_stay(state: Option<AutoSwitchState>) -> AutoSwitchDecision {
+    AutoSwitchDecision { state, load: None, reason: None, note: String::new(), toast: String::new() }
+}
+
+/// Decide what automatic profile switching does on one process scan. Rules: when auto-switch
+/// is OFF nothing loads and stale state is cleared (so a later re-enable cannot restore a
+/// profile for a program that exited long ago); a running rule program loads its profile once
+/// and remembers the profile that was active before; a rule that matches the profile that is
+/// already active loads nothing and says so; when the program exits the previous profile
+/// loads again if the restore option is ON and it still exists.
+pub fn decide_auto_switch(
+    enabled: bool,
+    state: Option<AutoSwitchState>,
+    rule: Option<ProfileRuleMatch>,
+    active_profile: &str,
+    profile_name: &dyn Fn(&str) -> Option<String>,
+) -> AutoSwitchDecision {
+    if !enabled {
+        return match state {
+            Some(prev) if prev.profile_id == active_profile => AutoSwitchDecision {
+                state: None,
+                load: None,
+                reason: Some(format!(
+                    "Loaded automatically for {}; auto-switch was turned off before it exited, so this profile stays active.",
+                    prev.program
+                )),
+                note: format!("auto-switch is OFF. Cleared the automatic switch for '{}'.", prev.program),
+                toast: String::new(),
+            },
+            _ => auto_stay(None),
+        };
+    }
+    match rule {
+        Some(r) => {
+            if state
+                .as_ref()
+                .map(|a| a.program == r.program && a.profile_id == r.profile_id)
+                == Some(true)
+            {
+                return auto_stay(state);
+            }
+            // Keep the original manual profile across chained switches. When the tracked
+            // switch had no previous profile (its rule matched a profile that was already
+            // active), the profile that is active now becomes the previous profile for the
+            // new target, so exiting restores it instead of keeping the auto-loaded profile.
+            let previous = state
+                .as_ref()
+                .map(|a| {
+                    if a.previous_profile.is_empty() {
+                        active_profile.to_string()
+                    } else {
+                        a.previous_profile.clone()
+                    }
+                })
+                .unwrap_or_else(|| active_profile.to_string());
+            let previous_profile = if previous == r.profile_id { String::new() } else { previous };
+            let already_active = active_profile == r.profile_id;
+            let new_state = AutoSwitchState {
+                program: r.program.clone(),
+                label: r.label.clone(),
+                profile_id: r.profile_id.clone(),
+                previous_profile: previous_profile.clone(),
+                restore_on_exit: r.restore_on_exit,
+            };
+            let pname = profile_name(&r.profile_id).unwrap_or_else(|| r.profile_id.clone());
+            if already_active {
+                let keep_note = if r.restore_on_exit {
+                    " The profile stays as it is after it exits (it was already active before the program started)."
+                } else {
+                    ""
+                };
+                return AutoSwitchDecision {
+                    state: Some(new_state),
+                    load: None,
+                    reason: Some(format!(
+                        "Already active: auto-switch rule for {} matches this profile (nothing was loaded).{keep_note}",
+                        r.program
+                    )),
+                    note: format!(
+                        "'{}' ({}) is running; profile '{}' is already active, so nothing was loaded.",
+                        r.label, r.program, pname
+                    ),
+                    toast: String::new(),
+                };
+            }
+            let restore_note = if r.restore_on_exit && !previous_profile.is_empty() {
+                " The previous profile returns when it exits."
+            } else if !r.restore_on_exit {
+                " Restore previous profile on exit is OFF for this profile."
+            } else {
+                ""
+            };
+            AutoSwitchDecision {
+                state: Some(new_state),
+                load: Some((r.profile_id.clone(), false)),
+                reason: Some(format!(
+                    "Loaded automatically because {} is running (auto-switch rule).{restore_note}",
+                    r.program
+                )),
+                note: format!("'{}' ({}) is running. Loading profile '{}' by itself.", r.label, r.program, pname),
+                toast: format!("{} is running: switched to profile '{}'", r.program, pname),
+            }
+        }
+        None => {
+            let Some(prev) = state else { return auto_stay(None); };
+            if prev.profile_id != active_profile {
+                return AutoSwitchDecision {
+                    state: None,
+                    load: None,
+                    reason: Some(format!("{} exited; another profile was selected by hand.", prev.program)),
+                    note: format!("{} exited; another profile was selected by hand.", prev.program),
+                    toast: String::new(),
+                };
+            }
+            let restore_ok = prev.restore_on_exit
+                && !prev.previous_profile.is_empty()
+                && profile_name(&prev.previous_profile).is_some();
+            if restore_ok {
+                let prev_name = profile_name(&prev.previous_profile).unwrap_or_default();
+                return AutoSwitchDecision {
+                    state: None,
+                    load: Some((prev.previous_profile.clone(), true)),
+                    reason: Some(format!("Restored after {} exited (restore previous profile is ON).", prev.program)),
+                    note: format!("'{}' exited. Restoring the previous profile '{}'.", prev.program, prev_name),
+                    toast: format!("{} exited: restored profile '{}'", prev.program, prev_name),
+                };
+            }
+            let kept_reason = if prev.restore_on_exit && prev.previous_profile.is_empty() {
+                format!("{} exited; profile kept (it was already active before the program started).", prev.program)
+            } else if prev.restore_on_exit {
+                format!("{} exited; profile kept because the previous profile is missing.", prev.program)
+            } else {
+                format!("{} exited; profile kept (restore previous profile is OFF for this profile).", prev.program)
+            };
+            AutoSwitchDecision {
+                state: None,
+                load: None,
+                reason: Some(kept_reason.clone()),
+                note: format!("{} exited. {}", prev.program, kept_reason),
+                toast: String::new(),
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Application
+// ---------------------------------------------------------------------------
+
+pub struct SynapsisApp {
+    pub data: AppData,
+    pub store: Store,
+    pub engine: DriverEngine,
+    pub devices: Vec<RuntimeDevice>,
+    pub page: Page,
+
+    // Devices
+    pub selected_device: Option<String>,
+    pub device_detail: bool,
+    pub devices_tab: DevicesTab,
+    pub catalog_search: String,
+    pub catalog_category: Option<DeviceCategory>,
+    pub device_tab: DeviceDetailTab,
+    /// Last audio action result for a device key: (key, ok, message). Shown in the Audio tab.
+    pub audio_status: Option<(String, bool, String)>,
+
+    // Effects
+    pub effects_selected: EffectKind,
+    pub effects_target: String,
+    pub effects_search: String,
+
+    // Studio
+    pub studio_tool: StudioTool,
+    pub studio_target: String,
+    pub studio_selected_layer: Option<String>,
+    pub studio_brush: Rgb,
+    pub studio_show_mask: bool,
+
+    // Profiles / macros / linked games
+    pub profiles_selected: String,
+    /// Why the active profile is active, shown on the Profiles page.
+    pub profile_reason: String,
+    /// Current automatic per-app profile switch, if one is active.
+    pub auto_switch: Option<AutoSwitchState>,
+    /// Input for adding a program rule on the selected profile.
+    pub profile_new_app: String,
+    pub macros_selected: Option<String>,
+    pub macro_new_kind: usize,
+    pub macro_new_key: String,
+    pub macro_new_text: String,
+    pub macro_new_delay: u32,
+    pub macro_new_x: i32,
+    pub macro_new_y: i32,
+    pub macro_new_button: usize,
+    pub macro_play_started: Option<Instant>,
+    pub macro_recording: bool,
+    pub macro_record_last: Instant,
+    pub linked_name: String,
+    pub linked_exe: String,
+    pub linked_profile: String,
+
+    // Driver Lab
+    pub lab_target: String,
+    pub lab_class: String,
+    pub lab_cmd: String,
+    pub lab_args: String,
+    pub lab_tx: Option<u8>,
+    pub lab_show_hex: bool,
+    pub lab_result: String,
+    pub lab_ble_payload: String,
+
+    // Overlays and clocks
+    pub confirm_reset: bool,
+    pub toast: Option<Toast>,
+    last_frame: Instant,
+    pub anim_time: f32,
+    /// Last pointer or keyboard activity: live previews animate for a short boost after input.
+    last_input_at: Instant,
+    /// Startup warm-up: continuous frames for a few seconds let the AMD Vulkan driver worker
+    /// thread settle, after which on-demand rendering idles at near-zero CPU on this driver.
+    warmup_until: Instant,
+    last_process_scan: Instant,
+    /// Live hotplug: Windows device-interface watch for HID attach/detach events.
+    pub watcher: crate::driver::platform::DeviceWatcher,
+    last_hid_fallback_scan: Instant,
+    /// Result of the last explicit profile load, shown on the Profiles page.
+    pub profile_report: Option<ApplyReport>,
+    /// Result of the last Chroma Sync action, shown on the Chroma Effects page.
+    pub chroma_sync_report: Option<ApplyReport>,
+    /// Real-time wireless link state behind the detected 0x056C dongle (Dashboard status line).
+    pub dongle_link: DongleLinkState,
+    dongle_probe_rx: Option<Receiver<(u64, driver::WirelessLinkState)>>,
+    dongle_probe_gen: u64,
+    last_dongle_check: Instant,
+    /// Last known window geometry, saved to window.json between runs.
+    window_state: WindowState,
+    window_dirty: bool,
+    window_last_save: Instant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceDetailTab {
+    Lighting,
+    Performance,
+    Controls,
+    Audio,
+    Mic,
+    Info,
+}
+
+impl DeviceDetailTab {
+    pub const ALL: [Self; 6] = [Self::Lighting, Self::Performance, Self::Controls, Self::Audio, Self::Mic, Self::Info];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Lighting => "Lighting",
+            Self::Performance => "Performance",
+            Self::Controls => "Controls",
+            Self::Audio => "Audio",
+            Self::Mic => "Mic",
+            Self::Info => "Info",
+        }
+    }
+}
+
+/// Tabs that have real content for this device. Empty tabs are hidden:
+/// - Kraken V4 (0x056B / 0x056C) has no Performance or Controls command, so those tabs are hidden.
+///   It gets the separate Mic tab because it has confirmed microphone controls.
+/// - Performance and Controls show only for keyboards, keypads and mice.
+/// - Audio and Mic show only for the Kraken V4 family, the only models with confirmed audio and
+///   microphone commands in this build. Other audio-category models would get an empty Audio page,
+///   so that tab is hidden for them.
+/// Lighting and Info always show. The first tab (Lighting) is always present, so a hidden
+/// selection always has a valid fallback page and never leaves a blank view.
+pub fn visible_detail_tabs(spec: &DeviceSpec) -> Vec<DeviceDetailTab> {
+    let k64 = k64_pid_supported(spec.pid);
+    // Only the Kraken V4 family has confirmed audio controls; other audio models have nothing to show.
+    let audio = k64;
+    let keyboard_or_mouse = is_keyboard_or_mouse(spec);
+    let performance = !k64 && (keyboard_or_mouse || spec.capabilities.dpi || !spec.capabilities.polling_rates.is_empty());
+    let controls = !k64 && keyboard_or_mouse;
+    let mic = k64;
+    DeviceDetailTab::ALL
+        .iter()
+        .copied()
+        .filter(|tab| match tab {
+            DeviceDetailTab::Lighting | DeviceDetailTab::Info => true,
+            DeviceDetailTab::Performance => performance,
+            DeviceDetailTab::Controls => controls,
+            DeviceDetailTab::Audio => audio,
+            DeviceDetailTab::Mic => mic,
+        })
+        .collect()
+}
+
+impl SynapsisApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, saved_window: Option<WindowState>) -> Self {
+        theme::setup(&cc.egui_ctx);
+        let mut store = Store::new(data_dir);
+        let data = store.load();
+        // `saved_window` is already clamped to the desktop by main.rs, so the startup log line
+        // and the restored window geometry always agree.
+        let window_state = saved_window.unwrap_or_default();
+        let mut engine = DriverEngine::new();
+        engine.set_log_file(store.dir.join("synapsis.log"));
+        if driver::platform::live_transport_supported() {
+            engine.log(LogLevel::Info, "Synapsis started. Scans are read-only; selected actions send HID reports to detected devices.");
+        } else {
+            engine.log(LogLevel::Warn, "Synapsis started, but live HID transport is not available on this OS.");
+        }
+        if let Some(ws) = saved_window {
+            engine.log(
+                LogLevel::Info,
+                format!("Window: restored saved size {}x{} at ({}, {}).", ws.width as i32, ws.height as i32, ws.x as i32, ws.y as i32),
+            );
+        } else {
+            engine.log(
+                LogLevel::Info,
+                format!("Window: first run, default size {}x{} (size and position are saved between runs).", DEFAULT_WINDOW_WIDTH as i32, DEFAULT_WINDOW_HEIGHT as i32),
+            );
+        }
+        if let Some(render_state) = &cc.wgpu_render_state {
+            let info = render_state.adapter.get_info();
+            engine.log(
+                LogLevel::Info,
+                format!("Renderer: wgpu {:?} on {} ({:?}).", info.backend, info.name, info.device_type),
+            );
+        } else {
+            engine.log(LogLevel::Info, "Renderer: OpenGL (glow).");
+        }
+        engine.rescan_interfaces();
+        engine.describe_interfaces();
+        engine.refresh_processes(&data);
+        let watcher = driver::platform::DeviceWatcher::start();
+        if watcher.is_armed() {
+            engine.log(
+                LogLevel::Info,
+                "Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).",
+            );
+        } else {
+            engine.log(
+                LogLevel::Warn,
+                format!(
+                    "Hotplug watch is not armed ({}). The device list falls back to a periodic HID re-scan every 5 seconds.",
+                    watcher.error().unwrap_or_else(|| "watcher thread did not start".into())
+                ),
+            );
+        }
+        if let Ok(snapshot) = std::env::var("SYNAPSIS_HID_SNAPSHOT") {
+            if !snapshot.trim().is_empty() {
+                engine.log(
+                    LogLevel::Warn,
+                    format!(
+                        "HID snapshot check override is active: {}. HID scans read this file instead of SetupAPI (documented check hook, not live hardware).",
+                        snapshot.trim()
+                    ),
+                );
+            }
+        }
+
+        let first_device = data
+            .profiles
+            .first()
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| data.active_profile_id.clone());
+
+        let mut app = Self {
+            data,
+            store,
+            engine,
+            devices: Vec::new(),
+            page: Page::Dashboard,
+            selected_device: None,
+            device_detail: false,
+            devices_tab: DevicesTab::Mine,
+            catalog_search: String::new(),
+            catalog_category: None,
+            device_tab: DeviceDetailTab::Lighting,
+            audio_status: None,
+            effects_selected: EffectKind::Wave,
+            effects_target: String::new(),
+            effects_search: String::new(),
+            studio_tool: StudioTool::Select,
+            studio_target: String::new(),
+            studio_selected_layer: None,
+            studio_brush: [255, 92, 108],
+            studio_show_mask: true,
+            profiles_selected: first_device,
+            profile_reason: "Active at startup (last saved active profile).".into(),
+            auto_switch: None,
+            profile_new_app: String::new(),
+            macros_selected: None,
+            macro_new_kind: 0,
+            macro_new_key: "A".into(),
+            macro_new_text: String::new(),
+            macro_new_delay: 120,
+            macro_new_x: 0,
+            macro_new_y: 0,
+            macro_new_button: 0,
+            macro_play_started: None,
+            macro_recording: false,
+            macro_record_last: Instant::now(),
+            linked_name: String::new(),
+            linked_exe: String::new(),
+            linked_profile: String::new(),
+            lab_target: String::new(),
+            lab_class: "00".into(),
+            lab_cmd: "81".into(),
+            lab_args: "00 00".into(),
+            lab_tx: None,
+            lab_show_hex: false,
+            lab_result: "No command sent yet.".into(),
+            lab_ble_payload: "00 81 00 00".into(),
+            confirm_reset: false,
+            toast: None,
+            last_frame: Instant::now(),
+            anim_time: 1.5,
+            last_input_at: Instant::now() - Duration::from_secs(10),
+            warmup_until: Instant::now() + Duration::from_secs(STARTUP_WARMUP_SECS),
+            last_process_scan: Instant::now(),
+            watcher,
+            last_hid_fallback_scan: Instant::now(),
+            profile_report: None,
+            chroma_sync_report: None,
+            dongle_link: DongleLinkState::NoDongle,
+            dongle_probe_rx: None,
+            dongle_probe_gen: 0,
+            last_dongle_check: Instant::now(),
+            window_state,
+            window_dirty: false,
+            window_last_save: Instant::now(),
+        };
+        app.profiles_selected = app.data.active_profile_id.clone();
+        app.linked_profile = app.data.active_profile_id.clone();
+        app.macros_selected = app.data.macros.first().map(|m| m.id.clone());
+        app.rebuild_devices();
+        app.studio_selected_layer = app.data.studio.layers.first().map(|l| l.id.clone());
+        if let Ok(page) = std::env::var("SYNAPSIS_START_PAGE") {
+            let page = match page.to_ascii_lowercase().as_str() {
+                "dashboard" => Some(Page::Dashboard),
+                "devices" => Some(Page::Devices),
+                "effects" => Some(Page::Effects),
+                "studio" => Some(Page::Studio),
+                "macros" => Some(Page::Macros),
+                "linked" => Some(Page::Linked),
+                "profiles" => Some(Page::Profiles),
+                "connect" => Some(Page::Connect),
+                "driver-lab" | "driverlab" | "lab" => Some(Page::DriverLab),
+                "settings" => Some(Page::Settings),
+                _ => None,
+            };
+            if let Some(p) = page {
+                app.navigate(p);
+            }
+        }
+        app
+    }
+
+    // -----------------------------------------------------------------------
+    // Toasts, logging, persistence helpers
+    // -----------------------------------------------------------------------
+
+    pub fn toast(&mut self, kind: ToastKind, text: impl Into<String>) {
+        self.toast = Some(Toast { kind, text: text.into(), at: Instant::now() });
+    }
+
+    pub fn ok(&mut self, text: impl Into<String>) {
+        self.toast(ToastKind::Success, text);
+    }
+
+    pub fn info(&mut self, text: impl Into<String>) {
+        self.toast(ToastKind::Info, text);
+    }
+
+    pub fn err(&mut self, text: impl Into<String>) {
+        self.toast(ToastKind::Error, text);
+    }
+
+    pub fn dirty(&mut self) {
+        self.store.dirty = true;
+    }
+
+    /// Replace all app data (reset or backup import) and reset every runtime-only field that
+    /// refers to the old data set, so no stale profile reason, auto-switch rule, input draft
+    /// or report survives the replacement. Saves the new data immediately.
+    pub fn replace_data(&mut self, mut new_data: AppData, reason: &str) {
+        new_data.sanitize();
+        self.data = new_data;
+        self.store.dirty = true;
+        let _ = self.store.save_now(&self.data);
+        self.auto_switch = None;
+        self.profile_reason = reason.to_string();
+        self.profiles_selected = self.data.active_profile_id.clone();
+        self.linked_profile = self.data.active_profile_id.clone();
+        self.macros_selected = self.data.macros.first().map(|m| m.id.clone());
+        self.studio_selected_layer = self.data.studio.layers.first().map(|l| l.id.clone());
+        self.macro_play_started = None;
+        self.macro_recording = false;
+        self.profile_new_app.clear();
+        self.profile_report = None;
+        self.chroma_sync_report = None;
+        self.audio_status = None;
+        self.engine.stop_kraken_stream("app data was replaced");
+        self.confirm_reset = false;
+        self.rebuild_devices();
+    }
+
+    pub fn navigate(&mut self, page: Page) {
+        if page != Page::Macros {
+            self.macro_recording = false;
+        }
+        if page != self.page {
+            self.page = page;
+        }
+        // Animated Kraken frames stream only while the lighting pages are open.
+        if !matches!(page, Page::Devices | Page::Effects) {
+            self.engine.stop_kraken_stream("left the lighting page");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Device registry
+    // -----------------------------------------------------------------------
+
+    pub fn device(&self, key: &str) -> Option<&RuntimeDevice> {
+        self.devices.iter().find(|d| d.key == key)
+    }
+
+    pub fn device_mut(&mut self, key: &str) -> Option<&mut RuntimeDevice> {
+        self.devices.iter_mut().find(|d| d.key == key)
+    }
+
+    pub fn selected_runtime(&self) -> Option<&RuntimeDevice> {
+        self.selected_device.as_deref().and_then(|k| self.device(k))
+    }
+
+    pub fn interface_for(&self, key: &str) -> Option<HidInterface> {
+        let dev = self.device(key)?;
+        let path = dev.interface_path()?;
+        self.engine.interfaces.iter().find(|i| i.device_path == path).cloned()
+    }
+
+    /// Plain-words reason a write action is unavailable on this OS or blocked by a guard, or
+    /// None when live writes are armed and no guard blocks this device right now.
+    fn live_write_disable_reason(&self, key: &str, spec: &DeviceSpec) -> Option<String> {
+        if self.interface_for(key).is_none() {
+            return Some("No live HID interface is selected for this device; nothing can be sent.".into());
+        }
+        if self.engine.safety.mode() != driver::EngineMode::LiveArmed {
+            return Some("Live HID writes are not available on this OS.".into());
+        }
+        if let Some(reason) = self.engine.block_reason(Some(spec), &self.data) {
+            return Some(reason.label());
+        }
+        None
+    }
+
+    /// Reason the lighting Push action is disabled for this device and state, or None when it
+    /// sends real reports.
+    pub fn lighting_push_disable_reason(&self, key: &str, spec: &DeviceSpec, effect: &EffectSpec, enabled: bool) -> Option<String> {
+        if let Some(reason) = lighting_push_capability_reason(spec, effect, enabled) {
+            return Some(reason);
+        }
+        self.live_write_disable_reason(key, spec)
+    }
+
+    /// Reason the Chroma Studio frame push is disabled for this device, or None when it can send.
+    pub fn studio_push_disable_reason(&self, key: &str, spec: &DeviceSpec) -> Option<String> {
+        if !spec.capabilities.lighting {
+            return Some(format!("{} has no Chroma lighting capability in the catalog.", spec.name));
+        }
+        if is_keyboard_or_mouse(spec) && !k64_pid_supported(spec.pid) {
+            return Some(format!(
+                "Per-key custom frames are not sent to {} in this build: the preview grid is not the model's real key map.",
+                spec.name
+            ));
+        }
+        self.live_write_disable_reason(key, spec)
+    }
+
+    /// Reason the performance Push action is disabled for this device, or None when it sends
+    /// at least one DPI, polling or power report.
+    pub fn performance_push_disable_reason(&self, key: &str, spec: &DeviceSpec) -> Option<String> {
+        if k64_pid_supported(spec.pid) {
+            return Some("Kraken V4 has no published DPI, polling or power command in this build.".into());
+        }
+        if let Some(reason) = performance_capability_reason(spec) {
+            return Some(reason);
+        }
+        self.live_write_disable_reason(key, spec)
+    }
+
+    pub fn lighting_devices(&self) -> Vec<RuntimeDevice> {
+        self.devices.iter().filter(|d| d.spec.capabilities.lighting).cloned().collect()
+    }
+
+    pub fn rebuild_devices(&mut self) {
+        let present: Vec<String> = self
+            .engine
+            .interfaces
+            .iter()
+            .filter(|i| i.vendor_id == 0x1532)
+            .map(|i| i.device_path.clone())
+            .collect();
+        self.engine.k64_prune_session(&present);
+        let mut out: Vec<RuntimeDevice> = Vec::new();
+        let mut detected_pids: HashSet<u16> = HashSet::new();
+
+        // Detected Razer HID interfaces (read-only enumeration results).
+        let mut pids: Vec<u16> = self
+            .engine
+            .interfaces
+            .iter()
+            .filter(|i| i.vendor_id == 0x1532 && i.product_id != 0)
+            .map(|i| i.product_id)
+            .collect();
+        pids.sort_unstable();
+        pids.dedup();
+        for pid in pids {
+            let matching: Vec<HidInterface> = self
+                .engine
+                .interfaces
+                .iter()
+                .filter(|i| i.vendor_id == 0x1532 && i.product_id == pid)
+                .cloned()
+                .collect();
+            let paths: Vec<String> = matching.iter().map(|i| i.device_path.clone()).collect();
+            let key = format!("det-{pid:04X}");
+            // Keep a manual HID collection choice while that collection is still present (hotplug
+            // refreshes rebuild every device). Otherwise pick the best default: Kraken 64-byte
+            // vendor collection first, then a collection with 90-byte feature reports, then any
+            // feature collection.
+            let prior_path = self
+                .devices
+                .iter()
+                .find(|d| d.key == key)
+                .and_then(|d| d.interface_path())
+                .map(|p| p.to_string());
+            let prior_index = prior_path.as_ref().and_then(|path| paths.iter().position(|p| p == path));
+            let mut selected_interface = prior_index.unwrap_or(0);
+            if prior_index.is_none() {
+                let mut best_score = 0u8;
+                for (idx, iface) in matching.iter().enumerate() {
+                    let score = if iface.usage_page == crate::driver::protocol::K64_VENDOR_USAGE_PAGE && iface.usage == crate::driver::protocol::K64_VENDOR_USAGE {
+                        3
+                    } else if iface.feature_report_len >= 90 {
+                        2
+                    } else if iface.feature_report_len > 0 {
+                        1
+                    } else {
+                        0
+                    };
+                    if score > best_score {
+                        best_score = score;
+                        selected_interface = idx;
+                    }
+                }
+            }
+            let first = matching.first();
+            let mut spec = match catalog::spec_for_pid(pid) {
+                Some(s) => s,
+                None => {
+                    let mut s = catalog::generic_spec(pid, DeviceCategory::Other);
+                    if let Some(iface) = first {
+                        let name = iface.product.trim();
+                        if name.to_ascii_lowercase().starts_with("razer") {
+                            s.name = name.to_string();
+                        }
+                    }
+                    s.catalog_source = "Unknown Razer HID - generic controls".into();
+                    s
+                }
+            };
+            if spec.category == DeviceCategory::Other {
+                if let Some(iface) = first {
+                    let n = iface.product.to_ascii_lowercase();
+                    if n.contains("keyboard") {
+                        spec.category = DeviceCategory::Keyboard;
+                    } else if n.contains("mouse") {
+                        spec.category = DeviceCategory::Mouse;
+                    } else if n.contains("headset") || n.contains("kraken") || n.contains("blackshark")
+                        || n.contains("thresher") || n.contains("barracuda") || n.contains("nari")
+                        || n.contains("headphone")
+                    {
+                        spec.category = DeviceCategory::Headset;
+                        spec.capabilities.audio = true;
+                    } else if n.contains("seiren") || n.contains("microphone") || n.contains("mic ") {
+                        spec.category = DeviceCategory::Microphone;
+                        spec.capabilities.audio = true;
+                        spec.capabilities.microphone = true;
+                    } else if n.contains("nommo") || n.contains("leviathan") || n.contains("speaker") {
+                        spec.category = DeviceCategory::Speaker;
+                        spec.capabilities.audio = true;
+                    }
+                }
+            }
+            detected_pids.insert(pid);
+            out.push(RuntimeDevice {
+                key,
+                spec,
+                origin: DeviceOrigin::Detected,
+                interfaces: paths,
+                selected_interface,
+                firmware: None,
+                serial: None,
+                device_mode: None,
+                battery: None,
+            });
+        }
+
+        // Refresh detection metadata for devices that persist across a rescan.
+        for dev in &mut out {
+            if let Some(old) = self.devices.iter().find(|d| d.key == dev.key) {
+                dev.firmware = old.firmware;
+                dev.serial = old.serial.clone();
+                dev.device_mode = old.device_mode;
+                dev.battery = old.battery;
+            }
+        }
+        self.devices = out;
+
+        // Ensure every device has settings and controls in the active profile.
+        let mut updates: Vec<(String, DeviceSpec)> = Vec::new();
+        for d in &self.devices {
+            updates.push((d.key.clone(), d.spec.clone()));
+        }
+        for (key, spec) in updates {
+            self.data.settings_for_device(&key, &spec);
+        }
+
+        // Repair selections.
+        let keys: Vec<String> = self.devices.iter().map(|d| d.key.clone()).collect();
+        if self.selected_device.as_ref().map(|k| !keys.contains(k)).unwrap_or(true) {
+            self.selected_device = keys.first().cloned();
+            self.device_detail = false;
+        }
+        let first_light = self
+            .devices
+            .iter()
+            .find(|d| d.spec.capabilities.lighting)
+            .map(|d| d.key.clone())
+            .or_else(|| keys.first().cloned())
+            .unwrap_or_default();
+        for slot in [&mut self.effects_target, &mut self.studio_target, &mut self.lab_target] {
+            if slot.is_empty() || !keys.contains(slot) {
+                *slot = first_light.clone();
+            }
+        }
+        if self.linked_profile.is_empty() || !self.data.profiles.iter().any(|p| p.id == self.linked_profile) {
+            self.linked_profile = self.data.active_profile_id.clone();
+        }
+        if let Some((key, _, _)) = &self.audio_status {
+            if !keys.contains(key) {
+                self.audio_status = None;
+            }
+        }
+        self.start_dongle_link_probe();
+    }
+
+    /// Start a read-only dongle link probe for the detected 0x056C dongle when none is in flight.
+    /// Guard checks run on the UI thread; the HID exchange runs on a worker thread so a missing
+    /// reply (about one second) never freezes the window. Nothing is simulated: a probe starts
+    /// only in live mode and only for a detected device with a selected live interface.
+    fn start_dongle_link_probe(&mut self) {
+        let dongle = self
+            .devices
+            .iter()
+            .find(|d| d.origin == DeviceOrigin::Detected && d.spec.pid == 0x056C && !d.interfaces.is_empty())
+            .cloned();
+        let Some(dev) = dongle else {
+            self.dongle_probe_gen = self.dongle_probe_gen.wrapping_add(1);
+            self.dongle_probe_rx = None;
+            self.dongle_link = DongleLinkState::NoDongle;
+            return;
+        };
+        self.last_dongle_check = Instant::now();
+        // Invalidate any probe still running for an older device list or interface selection.
+        self.dongle_probe_gen = self.dongle_probe_gen.wrapping_add(1);
+        self.dongle_probe_rx = None;
+        let generation = self.dongle_probe_gen;
+        if self.engine.safety.mode() != driver::EngineMode::LiveArmed {
+            self.dongle_link = DongleLinkState::Blocked("live HID is not armed".into());
+            return;
+        }
+        if let Some(reason) = self.engine.block_reason(Some(&dev.spec), &self.data) {
+            self.dongle_link = DongleLinkState::Blocked(short_link_block_reason(&reason));
+            return;
+        }
+        let Some(iface) = self.interface_for(&dev.key) else {
+            self.dongle_link = DongleLinkState::Blocked(short_link_block_reason(&driver::BlockReason::MissingInterface));
+            return;
+        };
+        if self.dongle_link == DongleLinkState::NoDongle {
+            self.dongle_link = DongleLinkState::Checking;
+        }
+        let seq = (generation & 0x1F) as u8;
+        let spec = dev.spec.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let state = driver::k64_probe_wireless_link(&iface, &spec, seq);
+            let _ = tx.send((generation, state));
+        });
+        self.dongle_probe_rx = Some(rx);
+    }
+
+    /// Apply a finished dongle link probe when its generation is still current.
+    fn poll_dongle_link_probe(&mut self) {
+        let mut done = false;
+        if let Some(rx) = &self.dongle_probe_rx {
+            match rx.try_recv() {
+                Ok(msg) => {
+                    apply_dongle_probe_result(&mut self.dongle_link, self.dongle_probe_gen, msg);
+                    done = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => done = true,
+            }
+        }
+        if done {
+            self.dongle_probe_rx = None;
+        }
+    }
+
+    pub fn rescan(&mut self) {
+        self.engine.rescan_interfaces();
+        self.engine.describe_interfaces();
+        self.engine.refresh_processes(&self.data);
+        self.rebuild_devices();
+        let razer = self.devices.iter().filter(|d| d.origin == DeviceOrigin::Detected).count();
+        self.ok(format!("Scan finished: {razer} Razer device family group(s) detected (read-only)."));
+    }
+
+    /// Live hotplug handler. Called when the Windows device watch reports a device-interface
+    /// change (or from the fallback poll when the watch is not armed). Re-enumerates HID
+    /// interfaces read-only, rebuilds the device list without a restart, repairs selections,
+    /// and reports which Razer device families arrived or left.
+    pub fn hotplug_refresh(&mut self, trigger: &str) {
+        let razer_ifaces = |ifaces: &[HidInterface]| -> Vec<(u16, u16, String)> {
+            ifaces
+                .iter()
+                .filter(|i| i.vendor_id == 0x1532)
+                .map(|i| (i.vendor_id, i.product_id, i.device_path.clone()))
+                .collect()
+        };
+        let old_ifaces = razer_ifaces(&self.engine.interfaces);
+        let before: Vec<(String, String)> = self
+            .devices
+            .iter()
+            .filter(|d| d.origin == DeviceOrigin::Detected)
+            .map(|d| (d.key.clone(), d.spec.name.clone()))
+            .collect();
+        if trigger == "periodic re-scan" {
+            self.engine.scan_interfaces_silent();
+        } else {
+            self.engine.rescan_interfaces();
+        }
+        let new_ifaces = razer_ifaces(&self.engine.interfaces);
+        if old_ifaces == new_ifaces {
+            if trigger == "USB device event" {
+                self.engine.log(
+                    LogLevel::Info,
+                    "Hotplug (USB device event): device-change event handled; no Razer HID interface change.",
+                );
+            }
+            return;
+        }
+        self.engine.describe_interfaces();
+        self.rebuild_devices();
+        let after: Vec<(String, String)> = self
+            .devices
+            .iter()
+            .filter(|d| d.origin == DeviceOrigin::Detected)
+            .map(|d| (d.key.clone(), d.spec.name.clone()))
+            .collect();
+        let added: Vec<&(String, String)> = after.iter().filter(|(k, _)| !before.iter().any(|(bk, _)| bk == k)).collect();
+        let removed: Vec<&(String, String)> = before.iter().filter(|(k, _)| !after.iter().any(|(ak, _)| ak == k)).collect();
+        let pid_of = |key: &str| key.strip_prefix("det-").unwrap_or(key).to_string();
+        for (key, name) in &removed {
+            self.engine.log(
+                LogLevel::Warn,
+                format!(
+                    "Hotplug ({trigger}): {name} (0x{}) detached. Device list refreshed without restart.",
+                    pid_of(key)
+                ),
+            );
+        }
+        for (key, name) in &added {
+            self.engine.log(
+                LogLevel::Info,
+                format!(
+                    "Hotplug ({trigger}): {name} (0x{}) attached. Device list refreshed without restart.",
+                    pid_of(key)
+                ),
+            );
+        }
+        if added.is_empty() && removed.is_empty() {
+            self.engine.log(
+                LogLevel::Info,
+                format!("Hotplug ({trigger}): HID interface paths changed; device list refreshed."),
+            );
+            return;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if !added.is_empty() {
+            parts.push(format!(
+                "attached: {}",
+                added.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        if !removed.is_empty() {
+            parts.push(format!(
+                "detached: {}",
+                removed.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        let msg = format!("Device change ({}): {}.", trigger, parts.join("; "));
+        self.toast(ToastKind::Info, msg);
+    }
+
+    pub fn open_device(&mut self, key: &str) {
+        self.selected_device = Some(key.to_string());
+        self.device_detail = true;
+        self.device_tab = DeviceDetailTab::Lighting;
+        self.navigate(Page::Devices);
+    }
+
+    // -----------------------------------------------------------------------
+    // Guarded push helpers
+    // -----------------------------------------------------------------------
+
+    pub fn push_lighting_key_result(&mut self, key: &str) -> Result<String, String> {
+        let Some(dev) = self.device(key).cloned() else {
+            return Err("Device no longer exists.".into());
+        };
+        let settings = self.data.settings_for_device(key, &dev.spec).clone();
+        let iface = self.interface_for(key);
+        self.engine
+            .apply_lighting(&dev.spec, &settings, iface.as_ref(), &self.data)
+            .map(|msg| format!("{}: {msg}", dev.spec.name))
+    }
+
+    pub fn push_lighting_key(&mut self, key: &str) {
+        match self.push_lighting_key_result(key) {
+            Ok(msg) => self.ok(msg),
+            Err(err) => self.err(err),
+        }
+    }
+
+    /// Apply real Kraken V4 audio settings: HID commands for EQ, microphone EQ, sidetone and
+    /// wireless timeout; THX V3 native API for THX Spatial Audio and microphone noise
+    /// cancellation, sensitivity and volume normalization; HID 0x9E/0x1E firmware speaker EQ
+    /// status kept inverse to THX like Synapse; plus Windows endpoint volume/mute when no game
+    /// runs and Audio Guard is off.
+    pub fn push_audio_key_result(&mut self, key: &str) -> Result<String, String> {
+        let Some(dev) = self.device(key).cloned() else {
+            return Err("Device no longer exists.".into());
+        };
+        if !crate::driver::k64_pid_supported(dev.spec.pid) {
+            return Err("This model has no audio control protocol in this build.".into());
+        }
+        let audio = self.data.settings_for_device(key, &dev.spec).clone().audio;
+        let iface = self.interface_for(key);
+        if self.data.settings.audio_guard {
+            return Err(format!(
+                "{}: Audio Guard is ON. Apply stopped: no HID audio commands were sent, THX V3 controls were not changed, and Windows volume/mute were not changed. Turn Audio Guard off in Settings to apply.",
+                dev.spec.name
+            ));
+        }
+        let hid_msg = self
+            .engine
+            .apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?;
+        let mut parts = vec![hid_msg];
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), &mut parts) {
+            return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
+        }
+        if let Some(reason) = self.engine.audio_endpoint_block(&self.data) {
+            parts.push(format!("HID audio settings were sent. Windows volume/mute were not changed: {reason}"));
+        } else if !crate::driver::audio_endpoints::endpoint_pid_supported(dev.spec.pid) {
+            parts.push("Windows audio endpoints are not mapped for this model.".into());
+        } else {
+            match crate::driver::audio_endpoints::apply_kraken(
+                dev.spec.pid,
+                audio.master_volume,
+                audio.master_muted,
+                audio.mic_volume,
+                audio.mic_muted,
+            ) {
+                Ok(msg) => {
+                    self.engine.log(LogLevel::Info, format!("{}: {msg}", dev.spec.name));
+                    parts.push(msg);
+                }
+                Err(err) => {
+                    self.engine.log(LogLevel::Warn, format!("{}: Windows audio endpoint write failed: {err}", dev.spec.name));
+                    return Err(format!("{}: {} Endpoint error: {err}", dev.spec.name, parts.join(" ")));
+                }
+            }
+        }
+        Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
+    }
+
+    /// THX V3 render/capture controls plus HID 0x9E/0x1E firmware speaker EQ status sync for
+    /// Kraken V4 base models. Used by Devices Apply, profile load and Driver Lab audio apply.
+    fn apply_kraken_thx_and_speaker_eq(
+        &mut self,
+        spec: &crate::core::DeviceSpec,
+        audio: &crate::core::model::AudioSettings,
+        iface: Option<&crate::driver::HidInterface>,
+        parts: &mut Vec<String>,
+    ) -> Result<(), String> {
+        if !crate::driver::thx::thx_supported_pid(spec.pid) {
+            return Ok(());
+        }
+        let simulated = self.engine.safety.mode() == driver::EngineMode::Simulated;
+        if simulated {
+            parts.push("THX V3 native API controls simulated without hardware access.".into());
+        } else {
+            match crate::driver::thx::apply_kraken_thx(spec.pid, audio) {
+                Ok(msg) => {
+                    self.engine.log(LogLevel::Info, format!("{}: {msg}", spec.name));
+                    parts.push(msg);
+                }
+                Err(err) => {
+                    self.engine.log(LogLevel::Warn, format!("{}: THX V3 native API write failed: {err}", spec.name));
+                    return Err(format!("THX V3 native API failed: {err}"));
+                }
+            }
+        }
+        match self.engine.set_kraken64_speaker_eq_status(spec, !audio.spatial_audio, iface, &self.data) {
+            Ok(msg) => {
+                self.engine.log(LogLevel::Info, format!("{}: {msg}", spec.name));
+                parts.push(msg);
+                Ok(())
+            }
+            Err(err) => Err(format!("Firmware speaker EQ status (HID 0x9E/0x1E) failed: {err}")),
+        }
+    }
+
+    /// Apply Kraken V4 audio to the headset only: HID audio commands, THX V3 render/capture
+    /// controls and HID 0x9E/0x1E firmware speaker EQ sync. Windows volume and mute endpoints
+    /// are never written here: loading a profile must not change Windows audio levels outside
+    /// the Audio tab's Apply to headset / Read Windows levels buttons.
+    pub fn push_audio_hid_only_result(&mut self, key: &str) -> Result<String, String> {
+        let Some(dev) = self.device(key).cloned() else {
+            return Err("Device no longer exists.".into());
+        };
+        if !k64_pid_supported(dev.spec.pid) {
+            return Err("This model has no audio control protocol in this build.".into());
+        }
+        let audio = self.data.settings_for_device(key, &dev.spec).clone().audio;
+        let iface = self.interface_for(key);
+        if self.data.settings.audio_guard {
+            return Err(format!(
+                "{}: Audio Guard is ON. Apply stopped: no HID audio commands were sent and THX V3 controls were not changed.",
+                dev.spec.name
+            ));
+        }
+        let hid_msg = self
+            .engine
+            .apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?;
+        let mut parts = vec![hid_msg];
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), &mut parts) {
+            return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
+        }
+        Ok(format!(
+            "{}: {} Windows volume and mute were not changed: profile load and Driver Lab send the headset HID audio commands and THX V3 controls only (use Devices > Audio > Apply to headset for Windows levels).",
+            dev.spec.name, parts.join(" ")
+        ))
+    }
+
+    /// Apply a profile's Kraken V4 audio settings to the headset (HID + THX V3), then also
+    /// restore the profile's Windows playback/microphone volume and mute with endpoint
+    /// read-back. The endpoint write is skipped with the guard reason when Audio Guard is ON or
+    /// a game/fullscreen process pauses endpoint writes; HID and THX controls still apply.
+    pub fn push_audio_profile_result(&mut self, key: &str) -> Result<String, String> {
+        let Some(dev) = self.device(key).cloned() else {
+            return Err("Device no longer exists.".into());
+        };
+        if !k64_pid_supported(dev.spec.pid) {
+            return Err("This model has no audio control protocol in this build.".into());
+        }
+        let audio = self.data.settings_for_device(key, &dev.spec).clone().audio;
+        let iface = self.interface_for(key);
+        if self.data.settings.audio_guard {
+            return Err(format!(
+                "{}: Audio Guard is ON. Profile audio apply stopped: no HID audio commands were sent, THX V3 controls were not changed, and Windows volume/mute were not changed. Turn Audio Guard off in Settings to apply.",
+                dev.spec.name
+            ));
+        }
+        let hid_msg = self
+            .engine
+            .apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?;
+        let mut parts = vec![hid_msg];
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), &mut parts) {
+            return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
+        }
+        if let Some(reason) = self.engine.audio_endpoint_block(&self.data) {
+            parts.push(format!("HID and THX audio settings were sent. Windows volume/mute were not changed: {reason}"));
+        } else if !crate::driver::audio_endpoints::endpoint_pid_supported(dev.spec.pid) {
+            parts.push("Windows audio endpoints are not mapped for this model.".into());
+        } else {
+            match crate::driver::audio_endpoints::apply_kraken(
+                dev.spec.pid,
+                audio.master_volume,
+                audio.master_muted,
+                audio.mic_volume,
+                audio.mic_muted,
+            ) {
+                Ok(msg) => {
+                    self.engine.log(LogLevel::Info, format!("{}: {msg}", dev.spec.name));
+                    parts.push(msg);
+                }
+                Err(err) => {
+                    self.engine.log(LogLevel::Warn, format!("{}: Windows audio endpoint write failed: {err}", dev.spec.name));
+                    return Err(format!("{}: {} Endpoint error: {err}", dev.spec.name, parts.join(" ")));
+                }
+            }
+        }
+        Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
+    }
+
+    pub fn push_audio_key(&mut self, key: &str) {
+        let endpoint_paused = self
+            .device(key)
+            .map(|d| crate::driver::audio_endpoints::endpoint_pid_supported(d.spec.pid))
+            .unwrap_or(false)
+            && self.engine.audio_endpoint_block(&self.data).is_some();
+        match self.push_audio_key_result(key) {
+            Ok(msg) => {
+                self.audio_status = Some((key.to_string(), true, msg.clone()));
+                if endpoint_paused {
+                    self.toast(ToastKind::Info, msg);
+                } else {
+                    self.toast(ToastKind::Success, msg);
+                }
+            }
+            Err(err) => {
+                self.audio_status = Some((key.to_string(), false, err.clone()));
+                self.err(err);
+            }
+        }
+    }
+
+    /// Read headset audio and microphone values with GET queries only and copy the answered
+    /// values into this device's settings. No SET command and no Windows endpoint is touched.
+    pub fn read_audio_hid_key(&mut self, key: &str) {
+        let result = (|| -> Result<String, String> {
+            let Some(dev) = self.device(key).cloned() else {
+                return Err("Device no longer exists.".into());
+            };
+            if !k64_pid_supported(dev.spec.pid) {
+                return Err("This model has no Kraken 64-byte audio protocol.".into());
+            }
+            if self.data.settings.audio_guard {
+                return Err("Audio Guard is ON. Read stopped: no HID audio query was sent. Turn Audio Guard off in Settings to read headset values.".into());
+            }
+            let iface = self.interface_for(key);
+            let rb = self.engine.read_kraken64_audio(&dev.spec, iface.as_ref(), &self.data)?;
+            let simulated = self.engine.safety.mode() == driver::EngineMode::Simulated;
+            let thx_read = if crate::driver::thx::thx_supported_pid(dev.spec.pid) && !simulated {
+                Some(crate::driver::thx::read_kraken_thx(dev.spec.pid))
+            } else {
+                None
+            };
+            let slot = self.data.settings_for_device(key, &dev.spec);
+            let a = &mut slot.audio;
+            if let Some(raw) = rb.eq_preset {
+                a.eq_preset = match raw {
+                    0x07 => EqPreset::Game,
+                    0x08 => EqPreset::Music,
+                    0x09 => EqPreset::Movie,
+                    0xFF => EqPreset::Custom,
+                    _ => a.eq_preset,
+                };
+            }
+            if let Some(bands) = rb.eq_bands {
+                a.eq_bands = bands;
+            }
+            if let Some(raw) = rb.mic_eq_preset {
+                a.mic_eq_mode = match raw {
+                    0x01 => MicEqMode::MicBoost,
+                    0x02 => MicEqMode::Broadcast,
+                    0x03 => MicEqMode::Conference,
+                    _ => a.mic_eq_mode,
+                };
+            }
+            if let Some(muted) = rb.mic_mute {
+                a.mic_muted_hw = muted;
+            }
+            if let Some(on) = rb.sidetone_enabled {
+                a.mic_sidetone = on;
+            }
+            if let Some(level) = rb.sidetone_level {
+                a.mic_sidetone_level = ((level as u16 * 100 + 7) / 15).min(100) as u8;
+            }
+            if let Some(balance) = rb.game_chat {
+                a.game_chat_hw = balance;
+            }
+            if let Some(timeout) = rb.wireless_timeout {
+                a.wireless_timeout_min = timeout;
+            }
+            let mut thx_note = String::new();
+            let mut thx_error: Option<String> = None;
+            match thx_read {
+                Some(Ok(state)) => {
+                    a.spatial_audio = state.spatial_enabled;
+                    a.bass_boost = state.render_bass_boost_enabled;
+                    a.bass_boost_level = state.render_bass_boost_level.clamp(0, 100) as u8;
+                    a.sound_normalization = state.render_normalization_enabled;
+                    a.sound_normalization_level = state.render_normalization_level.clamp(0, 100) as u8;
+                    a.voice_clarity = state.render_voice_clarity_enabled;
+                    a.voice_clarity_level = state.render_voice_clarity_level.clamp(0, 100) as u8;
+                    a.mic_voice_clarity = state.mic_voice_clarity_enabled;
+                    a.mic_voice_clarity_level = state.mic_voice_clarity_level.clamp(0, 100) as u8;
+                    a.mic_highpass_filter = state.mic_highpass_enabled;
+                    a.mic_highpass_hz = state.mic_highpass_hz.round().clamp(20.0, 400.0) as u16;
+                    a.mic_preview = state.mic_preview_enabled;
+                    a.mic_ambient_noise_reduction = state.noise_reduction_enabled;
+                    a.mic_anr_level = state.noise_reduction_ui();
+                    a.mic_volume_normalization = state.normalization_enabled;
+                    a.mic_volume_normalization_level = state.normalization_ui();
+                    a.mic_sensitivity_enabled = state.voice_gate_enabled;
+                    a.mic_sensitivity = state.sensitivity();
+                    thx_note = format!(" {}", state.summary());
+                }
+                Some(Err(err)) => {
+                    thx_note = format!(" THX V3 native API read failed: {err}");
+                    thx_error = Some(err);
+                }
+                None => {
+                    if crate::driver::thx::thx_supported_pid(dev.spec.pid) {
+                        thx_note = " THX V3 native API read simulated without hardware access.".into();
+                    }
+                }
+            }
+            a.clamp();
+            self.dirty();
+            let msg = format!("{}: Headset read (GET only, no value written): {}.{}", dev.spec.name, rb.summary(), thx_note);
+            if let Some(err) = thx_error {
+                self.engine.log(LogLevel::Warn, format!("{}: THX V3 native API read failed: {err}", dev.spec.name));
+                return Err(format!(
+                    "{}: HID audio values were read and saved, but the THX V3 native API read failed: {err}. THX controls were not updated; nothing was written to the headset.",
+                    dev.spec.name
+                ));
+            }
+            self.engine.log(LogLevel::Info, msg.clone());
+            Ok(msg)
+        })();
+        match result {
+            Ok(msg) => {
+                self.audio_status = Some((key.to_string(), true, msg.clone()));
+                self.ok(msg);
+            }
+            Err(err) => {
+                self.audio_status = Some((key.to_string(), false, err.clone()));
+                self.err(err);
+            }
+        }
+    }
+
+    /// Read Windows playback/microphone volume and mute for the connected Kraken V4 endpoint.
+    pub fn read_audio_endpoints_key(&mut self, key: &str) {
+        let result = (|| -> Result<String, String> {
+            let Some(dev) = self.device(key).cloned() else {
+                return Err("Device no longer exists.".into());
+            };
+            if !crate::driver::audio_endpoints::endpoint_pid_supported(dev.spec.pid) {
+                return Err("This model has no Windows endpoint mapping in this build.".into());
+            }
+            if let Some(reason) = self.engine.audio_endpoint_block(&self.data) {
+                if self.data.settings.audio_guard {
+                    return Err("Audio Guard is ON. Read stopped: Windows audio endpoints were not opened or read. Turn Audio Guard off in Settings to read Windows levels.".into());
+                }
+                return Err(format!("Read stopped: Windows audio endpoints were not opened or read. {reason}"));
+            }
+            let info = crate::driver::audio_endpoints::read_kraken(dev.spec.pid)?;
+            let slot = self.data.settings_for_device(key, &dev.spec);
+            if info.render_found {
+                slot.audio.master_volume = info.render_volume;
+                slot.audio.master_muted = info.render_muted;
+            }
+            if info.capture_found {
+                slot.audio.mic_volume = info.capture_volume;
+                slot.audio.mic_muted = info.capture_muted;
+            }
+            self.dirty();
+            let msg = format!(
+                "Windows audio read: playback {}%{} ({}{}), microphone {}%{} ({}{}).",
+                info.render_volume,
+                if info.render_muted { ", muted" } else { "" },
+                info.render_name,
+                if info.render_found { "" } else { "not found" },
+                info.capture_volume,
+                if info.capture_muted { ", muted" } else { "" },
+                info.capture_name,
+                if info.capture_found { "" } else { "not found" },
+            );
+            self.engine.log(LogLevel::Info, msg.clone());
+            Ok(msg)
+        })();
+        match result {
+            Ok(msg) => {
+                self.audio_status = Some((key.to_string(), true, msg.clone()));
+                self.ok(msg);
+            }
+            Err(err) => {
+                self.audio_status = Some((key.to_string(), false, err.clone()));
+                self.err(err);
+            }
+        }
+    }
+
+    pub fn push_performance_key_result(&mut self, key: &str) -> Result<String, String> {
+        let Some(dev) = self.device(key).cloned() else {
+            return Err("Device no longer exists.".into());
+        };
+        let settings = self.data.settings_for_device(key, &dev.spec).clone();
+        let iface = self.interface_for(key);
+        self.engine
+            .apply_performance(&dev.spec, &settings, iface.as_ref(), &self.data)
+            .map(|msg| format!("{}: {msg}", dev.spec.name))
+    }
+
+    pub fn push_performance_key(&mut self, key: &str) {
+        match self.push_performance_key_result(key) {
+            Ok(msg) => self.ok(msg),
+            Err(err) => self.err(err),
+        }
+    }
+
+    /// Read-only DPI query.
+    pub fn read_dpi_key(&mut self, key: &str) -> Result<(u16, u16), String> {
+        let Some(dev) = self.device(key).cloned() else { return Err("Device no longer exists.".into()) };
+        let iface = self.interface_for(key);
+        self.engine.read_dpi(&dev.spec, iface.as_ref(), &self.data)
+    }
+
+    /// Read-only DPI stage query.
+    pub fn read_dpi_stages_key(&mut self, key: &str) -> Result<(Vec<u32>, usize), String> {
+        let Some(dev) = self.device(key).cloned() else { return Err("Device no longer exists.".into()) };
+        let iface = self.interface_for(key);
+        self.engine.read_dpi_stages(&dev.spec, iface.as_ref(), &self.data)
+    }
+
+    /// Read-only polling-rate query.
+    pub fn read_polling_rate_key(&mut self, key: &str) -> Result<u16, String> {
+        let Some(dev) = self.device(key).cloned() else { return Err("Device no longer exists.".into()) };
+        let iface = self.interface_for(key);
+        self.engine.read_polling_rate(&dev.spec, iface.as_ref(), &self.data)
+    }
+
+    /// Read-only firmware/serial/mode query.
+    pub fn query_info_key(&mut self, key: &str) -> Result<crate::driver::DeviceInfo, String> {
+        let Some(dev) = self.device(key).cloned() else { return Err("Device no longer exists.".into()) };
+        let iface = self.interface_for(key);
+        self.engine.query_info(&dev.spec, iface.as_ref(), &self.data)
+    }
+
+    /// Read-only battery query.
+    pub fn query_battery_key(&mut self, key: &str) -> Result<(u8, bool), String> {
+        let Some(dev) = self.device(key).cloned() else { return Err("Device no longer exists.".into()) };
+        let iface = self.interface_for(key);
+        self.engine.query_battery(&dev.spec, iface.as_ref(), &self.data)
+    }
+
+    pub fn push_studio_key(&mut self, key: &str) {
+        let Some(dev) = self.device(key).cloned() else { return };
+        let studio = self.data.studio.clone();
+        let iface = self.interface_for(key);
+        let result = self
+            .engine
+            .apply_studio(&dev.spec, &studio, iface.as_ref(), &self.data)
+            .map(|msg| format!("{}: {msg}", dev.spec.name));
+        match result {
+            Ok(msg) => self.ok(msg),
+            Err(err) => self.err(err),
+        }
+    }
+
+    pub fn push_colors_key_result(&mut self, key: &str, colors: &[Rgb]) -> Result<String, String> {
+        let Some(dev) = self.device(key).cloned() else {
+            return Err("Device no longer exists.".into());
+        };
+        let iface = self.interface_for(key);
+        self.engine
+            .apply_custom_colors(&dev.spec, colors, iface.as_ref(), &self.data)
+            .map(|msg| format!("{}: {msg}", dev.spec.name))
+    }
+
+    pub fn push_colors_key(&mut self, key: &str, colors: &[Rgb]) {
+        match self.push_colors_key_result(key, colors) {
+            Ok(msg) => self.ok(msg),
+            Err(err) => self.err(err),
+        }
+    }
+
+    pub fn apply_effect_to_key(&mut self, key: &str, effect: EffectSpec) {
+        let Some(dev) = self.device(key).cloned() else { return };
+        {
+            let settings = self.data.settings_for_device(key, &dev.spec);
+            settings.lighting.enabled = true;
+            settings.lighting.effect = effect;
+        }
+        self.dirty();
+        self.push_lighting_key(key);
+    }
+
+    // -----------------------------------------------------------------------
+    // Profile / process helpers
+    // -----------------------------------------------------------------------
+
+    /// Make a profile active and push its lighting. Returns (devices pushed, devices tried).
+    pub fn activate_profile(&mut self, id: &str) -> (usize, usize) {
+        if self.data.profile_index(id).is_none() {
+            return (0, 0);
+        }
+        self.data.active_profile_id = id.to_string();
+        self.profiles_selected = id.to_string();
+        self.profile_new_app.clear();
+        self.profile_reason = "Selected by hand from the top bar.".into();
+        self.dirty();
+        self.engine.log(LogLevel::Info, format!("Active profile switched to '{}'.", self.data.active_profile().name));
+        self.rebuild_devices();
+        self.push_active_profile_lighting()
+    }
+
+    /// Push the active profile's lighting to every detected lighting-capable Razer device.
+    fn push_active_profile_lighting(&mut self) -> (usize, usize) {
+        let keys: Vec<String> = self
+            .devices
+            .iter()
+            .filter(|d| d.origin == DeviceOrigin::Detected && d.spec.capabilities.lighting && !d.interfaces.is_empty())
+            .map(|d| d.key.clone())
+            .collect();
+        let mut pushed = 0usize;
+        let total = keys.len();
+        for key in keys {
+            match self.push_lighting_key_result(&key) {
+                Ok(msg) => {
+                    pushed += 1;
+                    self.engine.log(LogLevel::Info, format!("Profile lighting applied: {msg}"));
+                }
+                Err(err) => self.engine.log(LogLevel::Warn, format!("Profile lighting not applied: {err}")),
+            }
+        }
+        (pushed, total)
+    }
+
+    /// Make a profile active and apply its saved per-device settings: lighting effect and
+    /// brightness, DPI stages and polling rate, and audio settings. Only commands confirmed
+    /// by the OpenRazer facts table (or the confirmed Kraken V4 64-byte protocol for
+    /// 0x056B/0x056C) are sent. Every device and category gets a result line; skipped items
+    /// state the reason, and a failure on one device does not stop the others.
+    pub fn load_profile(&mut self, id: &str) -> Option<ApplyReport> {
+        let idx = self.data.profile_index(id)?;
+        let profile = self.data.profiles[idx].clone();
+        self.data.active_profile_id = id.to_string();
+        self.profiles_selected = id.to_string();
+        self.profile_new_app.clear();
+        self.dirty();
+        self.engine.log(
+            LogLevel::Info,
+            format!(
+                "Profile '{}' load started: confirmed commands only; skipped items are reported with their reason.",
+                profile.name
+            ),
+        );
+        self.rebuild_devices();
+
+        let mut lines: Vec<ApplyLine> = Vec::new();
+        let present: Vec<(String, DeviceSpec)> = self
+            .devices
+            .iter()
+            .map(|d| (d.key.clone(), d.spec.clone()))
+            .collect();
+
+        for (key, spec) in &present {
+            let Some(saved) = profile.device_settings.get(key) else {
+                lines.push(ApplyLine::new(
+                    &spec.name,
+                    "Profile",
+                    ApplyStatus::Skipped,
+                    "no saved settings for this device in this profile; nothing was sent.",
+                ));
+                continue;
+            };
+
+            // --- Lighting: effect and brightness ---
+            let light = &saved.lighting;
+            match lighting_facts_skip_reason(spec, &light.effect, light.enabled) {
+                None => match self.push_lighting_key_result(key) {
+                    Ok(msg) => {
+                        lines.push(ApplyLine::new(&spec.name, "Lighting", ApplyStatus::Sent, msg));
+                    }
+                    Err(err) => {
+                        lines.push(ApplyLine::new(&spec.name, "Lighting", ApplyStatus::Failed, err));
+                    }
+                },
+                Some(reason) => {
+                    let text = format!(
+                        "'{}' at {}% not sent: {}",
+                        light.effect.kind.label(),
+                        light.brightness,
+                        reason
+                    );
+                    lines.push(ApplyLine::new(&spec.name, "Lighting", ApplyStatus::Skipped, text));
+                }
+            }
+
+            // --- Performance: DPI stages and polling rate ---
+            let perf = &saved.performance;
+            if k64_pid_supported(spec.pid) {
+                lines.push(ApplyLine::new(
+                    &spec.name,
+                    "Performance",
+                    ApplyStatus::Skipped,
+                    "Kraken V4 has no confirmed DPI or polling-rate command; DPI stages and polling rate stay in the profile.",
+                ));
+            } else if is_keyboard_or_mouse(spec) {
+                match device_facts(spec) {
+                    None => lines.push(ApplyLine::new(
+                        &spec.name,
+                        "Performance",
+                        ApplyStatus::Skipped,
+                        "OpenRazer facts list no performance command for this model; DPI stages and polling rate stay in the profile.",
+                    )),
+                    Some(f) if !f.dpi && f.poll.is_none() => lines.push(ApplyLine::new(
+                        &spec.name,
+                        "Performance",
+                        ApplyStatus::Skipped,
+                        "OpenRazer lists no DPI or polling-rate command for this model; DPI stages and polling rate stay in the profile.",
+                    )),
+                    Some(f) => {
+                        let bad_poll = if f.poll.is_some() && !f.poll_rates.contains(&perf.polling_rate) {
+                            Some(f.poll_rates.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(", "))
+                        } else {
+                            None
+                        };
+                        if let Some(rates) = bad_poll {
+                            let text = format!(
+                                "{} Hz is not a polling rate OpenRazer lists for this model (listed: {} Hz); DPI stages and polling rate were not sent.",
+                                perf.polling_rate, rates
+                            );
+                            lines.push(ApplyLine::new(&spec.name, "Performance", ApplyStatus::Skipped, text));
+                        } else {
+                            match self.push_performance_key_result(key) {
+                                Ok(mut msg) => {
+                                    if f.dpi && !f.dpi_stages {
+                                        msg.push_str(" DPI stages not sent: OpenRazer lists no DPI-stage command for this model; active DPI only.");
+                                    }
+                                    if f.poll.is_none() {
+                                        msg.push_str(" Polling rate not sent: OpenRazer lists no polling-rate command for this model.");
+                                    }
+                                    if !f.dpi {
+                                        msg.push_str(" DPI not sent: OpenRazer lists no DPI command for this model.");
+                                    }
+                                    lines.push(ApplyLine::new(&spec.name, "Performance", ApplyStatus::Sent, msg));
+                                }
+                                Err(err) => {
+                                    lines.push(ApplyLine::new(&spec.name, "Performance", ApplyStatus::Failed, err));
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                lines.push(ApplyLine::new(
+                    &spec.name,
+                    "Performance",
+                    ApplyStatus::Skipped,
+                    "no confirmed DPI or polling-rate command in OpenRazer facts for this model; performance settings stay in the profile.",
+                ));
+            }
+
+            // --- Audio: HID + THX V3 + Windows endpoint volume/mute with read-back ---
+            if k64_pid_supported(spec.pid) {
+                match self.push_audio_profile_result(key) {
+                    Ok(msg) => {
+                        lines.push(ApplyLine::new(&spec.name, "Audio", ApplyStatus::Sent, msg));
+                    }
+                    Err(err) => {
+                        let status = if err.contains("Audio Guard is ON") || err.contains("no linked headset") {
+                            ApplyStatus::Skipped
+                        } else {
+                            ApplyStatus::Failed
+                        };
+                        lines.push(ApplyLine::new(&spec.name, "Audio", status, err));
+                    }
+                }
+            } else {
+                lines.push(ApplyLine::new(
+                    &spec.name,
+                    "Audio",
+                    ApplyStatus::Skipped,
+                    "no confirmed audio control protocol in OpenRazer facts for this model; audio settings stay in the profile.",
+                ));
+            }
+        }
+
+        // Saved settings for devices that are not connected are listed as skipped.
+        for key in profile.device_settings.keys() {
+            if present.iter().any(|(k, _)| k == key) {
+                continue;
+            }
+            lines.push(ApplyLine::new(
+                &profile_device_name(key),
+                "Profile",
+                ApplyStatus::Skipped,
+                format!("device is not connected; saved settings for '{key}' were not sent."),
+            ));
+        }
+
+        for line in &lines {
+            let (level, tag) = match line.status {
+                ApplyStatus::Sent => (LogLevel::Info, "sent"),
+                ApplyStatus::Skipped => (LogLevel::Info, "skipped"),
+                ApplyStatus::Failed => (LogLevel::Warn, "failed"),
+            };
+            self.engine.log(
+                level,
+                format!(
+                    "Profile '{}' load - {} [{}] {}: {}",
+                    profile.name, line.device, line.category, tag, line.text
+                ),
+            );
+        }
+        let report = ApplyReport {
+            title: format!("Profile '{}' loaded", profile.name),
+            lines,
+        };
+        self.profile_report = Some(report.clone());
+        Some(report)
+    }
+
+    /// Copy the active profile's current per-device settings for connected devices into
+    /// another profile (for a newly created profile that should start from the current setup).
+    pub fn copy_active_settings_into(&mut self, target_profile_id: &str) -> Result<usize, String> {
+        if self.data.active_profile_id == target_profile_id {
+            return Err("This profile is already active; device edits are saved into it directly.".into());
+        }
+        if self.data.profile_index(target_profile_id).is_none() {
+            return Err("Profile not found.".into());
+        }
+        let keys: Vec<(String, DeviceSpec)> = self.devices.iter().map(|d| (d.key.clone(), d.spec.clone())).collect();
+        if keys.is_empty() {
+            return Err("No devices are present to copy settings from.".into());
+        }
+        let entries: Vec<(String, DeviceSettings)> = keys
+            .iter()
+            .map(|(key, spec)| (key.clone(), self.data.settings_for_device(key, spec).clone()))
+            .collect();
+        let count = entries.len();
+        let target = self
+            .data
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == target_profile_id)
+            .ok_or_else(|| "Profile not found.".to_string())?;
+        for (key, settings) in entries {
+            target.device_settings.insert(key, settings);
+        }
+        self.dirty();
+        Ok(count)
+    }
+
+    /// Chroma Sync: apply one effect (with on/off state and brightness) to every device that
+    /// has a confirmed lighting command. Each device is pushed separately, and the result is
+    /// recorded per device; a failure on one device does not stop the others.
+    pub fn chroma_sync_apply(&mut self, effect: &EffectSpec, enabled: bool, brightness: u8) -> ApplyReport {
+        let devices: Vec<RuntimeDevice> = self.devices.clone();
+        let mut lines: Vec<ApplyLine> = Vec::new();
+        for dev in &devices {
+            let confirmed = k64_pid_supported(dev.spec.pid)
+                || (is_keyboard_or_mouse(&dev.spec)
+                    && device_facts(&dev.spec).map(|f| f.lighting.is_some()).unwrap_or(false));
+            if !confirmed {
+                let text = "no confirmed lighting command in OpenRazer facts for this model; skipped.";
+                self.engine.log(LogLevel::Info, format!("Chroma Sync skipped {}: {text}", dev.spec.name));
+                lines.push(ApplyLine::new(&dev.spec.name, "Lighting", ApplyStatus::Skipped, text));
+                continue;
+            }
+            // A confirmed lighting command exists, but the selected effect or the off state
+            // may not be listed for this PID: report that as skipped (nothing is sent) with
+            // the same wording as a profile load.
+            if let Some(reason) = lighting_facts_skip_reason(&dev.spec, effect, enabled) {
+                let text = format!("'{}' not sent: {}", effect.kind.label(), reason);
+                self.engine.log(LogLevel::Info, format!("Chroma Sync skipped {}: {text}", dev.spec.name));
+                lines.push(ApplyLine::new(&dev.spec.name, "Lighting", ApplyStatus::Skipped, text));
+                continue;
+            }
+            {
+                let settings = self.data.settings_for_device(&dev.key, &dev.spec);
+                settings.lighting.enabled = enabled;
+                settings.lighting.effect = effect.clone();
+                settings.lighting.brightness = brightness;
+            }
+            self.dirty();
+            match self.push_lighting_key_result(&dev.key) {
+                Ok(msg) => {
+                    self.engine.log(LogLevel::Info, format!("Chroma Sync sent: {msg}"));
+                    lines.push(ApplyLine::new(&dev.spec.name, "Lighting", ApplyStatus::Sent, msg));
+                }
+                Err(err) => {
+                    self.engine.log(LogLevel::Warn, format!("Chroma Sync failed for {}: {err}", dev.spec.name));
+                    lines.push(ApplyLine::new(&dev.spec.name, "Lighting", ApplyStatus::Failed, err));
+                }
+            }
+        }
+        let report = ApplyReport {
+            title: format!("Chroma Sync: {} at {}%", effect.kind.label(), brightness),
+            lines,
+        };
+        self.chroma_sync_report = Some(report.clone());
+        report
+    }
+
+    /// Automatic per-app profile switching. Uses the same read-only process snapshot as the
+    /// fullscreen/game detection. When a program listed on a profile (or an enabled linked
+    /// game) starts, the matching profile loads by itself through `load_profile`, so only
+    /// facts-confirmed commands are sent and the per-device report is the same. When the
+    /// program exits, the profile that was active before the switch is loaded again if the
+    /// profile's restore option is ON. All decisions come from the pure `decide_auto_switch`.
+    fn handle_auto_switch(&mut self) {
+        let running = self.engine.processes.clone();
+        let rule = resolve_profile_rule(&self.data.linked_games, &self.data.profiles, &running);
+        let active = self.data.active_profile_id.clone();
+        let decision = {
+            let profiles = &self.data.profiles;
+            decide_auto_switch(
+                self.data.settings.auto_switch_games,
+                self.auto_switch.take(),
+                rule,
+                &active,
+                &|id| profiles.iter().find(|p| p.id == id).map(|p| p.name.clone()),
+            )
+        };
+        self.auto_switch = decision.state;
+        if let Some(reason) = decision.reason {
+            self.profile_reason = reason;
+        }
+        if !decision.note.is_empty() {
+            self.engine.log(LogLevel::Info, format!("Auto-switch: {}", decision.note));
+        }
+        if let Some((profile_id, restore)) = decision.load {
+            if let Some(report) = self.load_profile(&profile_id) {
+                let (sent, skipped, failed) = report.counts();
+                let tail = if restore { " Report on Profiles." } else { "" };
+                self.toast(
+                    ToastKind::Info,
+                    format!("{} ({sent} sent, {skipped} skipped, {failed} failed).{tail}", decision.toast),
+                );
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Keyboard shortcuts and in-window macro capture
+    // -----------------------------------------------------------------------
+
+    fn handle_input(&mut self, ctx: &egui::Context) {
+        if self.page == Page::Studio && !ctx.wants_keyboard_input() {
+            let (s, p, b) = ctx.input(|i| {
+                (
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::S),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::P),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::B),
+                )
+            });
+            if s {
+                self.studio_tool = StudioTool::Select;
+            }
+            if p {
+                self.studio_tool = StudioTool::Pen;
+            }
+            if b {
+                self.studio_tool = StudioTool::Bucket;
+            }
+        }
+
+        if !self.macro_recording {
+            return;
+        }
+        if self.page != Page::Macros {
+            self.macro_recording = false;
+            return;
+        }
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let events = ctx.input(|i| i.events.clone());
+        let mut captured: Vec<String> = Vec::new();
+        for ev in events {
+            if let egui::Event::Key { key, pressed: true, modifiers, .. } = ev {
+                let mut parts: Vec<&str> = Vec::new();
+                if modifiers.ctrl {
+                    parts.push("Ctrl");
+                }
+                if modifiers.alt {
+                    parts.push("Alt");
+                }
+                if modifiers.shift {
+                    parts.push("Shift");
+                }
+                if modifiers.mac_cmd || modifiers.command {
+                    parts.push("Win");
+                }
+                let name = key.name();
+                parts.push(name);
+                captured.push(parts.join("+"));
+            }
+        }
+        if captured.is_empty() {
+            return;
+        }
+        let Some(sel) = self.macros_selected.clone() else { return };
+        let now = Instant::now();
+        let delay = (now.duration_since(self.macro_record_last).as_millis() as u32).clamp(25, 3000);
+        self.macro_record_last = now;
+        if let Some(m) = self.data.macros.iter_mut().find(|m| m.id == sel) {
+            for chord in captured {
+                m.events.push(MacroEvent::new(delay, MacroEventKind::KeyTap(chord)));
+            }
+        }
+        self.dirty();
+    }
+
+    // -----------------------------------------------------------------------
+    // Shell: top bar, sidebar, status bar
+    // -----------------------------------------------------------------------
+
+    fn capture_window_geometry(&mut self, ctx: &egui::Context) {
+        let (outer, inner, maximized, minimized) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.outer_rect, v.inner_rect, v.maximized, v.minimized)
+        });
+        // Ignore minimized or maximized geometry so the restored size stays the normal window.
+        if minimized == Some(true) || maximized == Some(true) {
+            return;
+        }
+        let (Some(outer), Some(inner)) = (outer, inner) else { return };
+        if inner.width() < 200.0 || inner.height() < 200.0 {
+            return;
+        }
+        let next = WindowState { x: outer.min.x, y: outer.min.y, width: inner.width(), height: inner.height() };
+        let changed = (next.x - self.window_state.x).abs() > 0.5
+            || (next.y - self.window_state.y).abs() > 0.5
+            || (next.width - self.window_state.width).abs() > 0.5
+            || (next.height - self.window_state.height).abs() > 0.5;
+        if changed {
+            self.window_state = next;
+            self.window_dirty = true;
+        }
+    }
+
+    fn render_topbar(&mut self, ctx: &egui::Context) {
+        let mut switch_profile: Option<String> = None;
+        TopBottomPanel::top("topbar")
+            .exact_height(52.0)
+            .frame(Frame::new().fill(TOPBAR).inner_margin(Margin::symmetric(18, 8)))
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(RichText::new("SYNAPSIS").size(12.0).strong().color(MUTED).monospace());
+                    ui.label(RichText::new("/").size(13.0).color(BORDER));
+                    ui.label(h3(self.page.label()));
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // Connection status badge
+                        let live = driver::platform::live_transport_supported();
+                        // Status badge only: not a button, so nothing looks clickable without an action.
+                        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { ACCENT } else { TEXT_DIM })
+                            .on_hover_text(if live {
+                                "Live mode: writes go to detected Razer hardware."
+                            } else {
+                                "Live HID transport is not available on this OS."
+                            });
+
+                        ui.add_space(6.0);
+                        // Profile selector
+                        let old = self.data.active_profile_id.clone();
+                        let mut sel = old.clone();
+                        ComboBox::from_id_salt("top_profile")
+                            .selected_text(RichText::new(self.data.active_profile().name.clone()).size(12.5).color(TEXT))
+                            .width(150.0)
+                            .show_ui(ui, |ui| {
+                                for p in &self.data.profiles {
+                                    ui.selectable_value(&mut sel, p.id.clone(), p.name.clone());
+                                }
+                            });
+                        if sel != old {
+                            switch_profile = Some(sel);
+                        }
+
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new(if self.engine.synapse_running() { "Synapse running" } else { "Synapse closed" })
+                                .size(11.5)
+                                .color(MUTED),
+                        );
+                        status_dot(
+                            ui,
+                            self.engine.game_running().is_none(),
+                            match self.engine.game_running() {
+                                Some(g) => g,
+                                None => "No game",
+                            },
+                        );
+                    });
+                });
+            });
+        if let Some(id) = switch_profile {
+            self.activate_profile(&id);
+        }
+    }
+
+    fn render_sidebar(&mut self, ctx: &egui::Context) {
+        let mut go: Option<Page> = None;
+        egui::SidePanel::left("sidebar")
+            .exact_width(228.0)
+            .resizable(false)
+            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(14, 12)))
+            .show(ctx, |ui| {
+                // Compact spacing so all ten pages and the safety card fit at 1280x720 without clipping.
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                ui.horizontal(|ui| {
+                    draw_logo(ui);
+                    ui.vertical(|ui| {
+                        ui.add_space(1.0);
+                        ui.label(RichText::new("SYNAPSIS").size(18.0).strong().color(TEXT));
+                        ui.label(RichText::new("CLEAN-ROOM CONTROL STUDIO").size(8.5).strong().color(MUTED));
+                    });
+                });
+                ui.add_space(6.0);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().rect_filled(rect, 0.0, BORDER_SOFT);
+                ui.add_space(2.0);
+
+                for (group, pages) in Page::GROUPS {
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(group).size(9.5).strong().color(MUTED));
+                    for page in pages {
+                        let selected = self.page == *page;
+                        let (fill, stroke, fg) = if selected {
+                            (
+                                Color32::from_rgb(17, 37, 33),
+                                Stroke::new(1.0_f32, Color32::from_rgb(44, 108, 80)),
+                                ACCENT,
+                            )
+                        } else {
+                            (Color32::TRANSPARENT, Stroke::NONE, TEXT_DIM)
+                        };
+                        let text = format!("{}  {}", page.code(), page.label());
+                        let resp = ui.add_sized(
+                            [ui.available_width(), 27.0],
+                            Button::new(RichText::new(text).size(12.0).family(FontFamily::Monospace).color(fg))
+                                .fill(fill)
+                                .stroke(stroke)
+                                .corner_radius(7),
+                        );
+                        if selected {
+                            let r = resp.rect;
+                            ui.painter().rect_filled(
+                                egui::Rect::from_min_size(egui::pos2(r.left(), r.top() + 7.0), egui::vec2(3.0, r.height() - 14.0)),
+                                CornerRadius::same(2),
+                                ACCENT,
+                            );
+                        }
+                        if resp.clicked() && !selected {
+                            go = Some(*page);
+                        }
+                    }
+                }
+
+                let rest = ui.available_height();
+                if rest > 136.0 {
+                    ui.add_space(rest - 136.0);
+                }
+                // Bottom safety card
+                Frame::new()
+                    .fill(Color32::from_rgb(12, 18, 28))
+                    .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let (dot, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 4.0, ACCENT);
+                            ui.label(RichText::new("LIVE").size(10.5).strong().color(ACCENT).monospace());
+                        });
+                        ui.label(RichText::new("HID writes enabled").size(10.0).color(ACCENT));
+                        ui.add_space(2.0);
+                        ui.label(RichText::new(self.data.active_profile().name.clone()).size(13.0).strong().color(TEXT));
+                        if self.devices.is_empty() {
+                            ui.label(RichText::new("No Razer device found").size(10.5).color(AMBER));
+                        } else {
+                            let zones: usize = self.devices.iter().map(|d| d.spec.mesh_zones()).sum();
+                            ui.label(RichText::new(format!("{} device(s) · {} zone(s)", self.devices.len(), zones)).size(10.5).color(MUTED));
+                        }
+                        ui.add_space(4.0);
+                        if ghost_button(ui, "Open Driver Lab ->").clicked() {
+                            go = Some(Page::DriverLab);
+                        }
+                    });
+            });
+        if let Some(page) = go {
+            self.navigate(page);
+        }
+    }
+
+    fn render_statusbar(&mut self, ctx: &egui::Context) {
+        TopBottomPanel::bottom("statusbar")
+            .exact_height(26.0)
+            .frame(Frame::new().fill(TOPBAR).inner_margin(Margin::symmetric(16, 4)))
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let razer_ifaces = self.engine.interfaces.iter().filter(|i| i.vendor_id == 0x1532).count();
+                    ui.label(RichText::new(format!("READ-ONLY SCAN  {razer_ifaces} Razer HID interface(s)")).size(10.0).color(MUTED).monospace());
+                    ui.label(RichText::new("·").size(10.0).color(BORDER));
+                    let save = if self.store.dirty {
+                        "SAVING…".to_string()
+                    } else {
+                        "SAVED".to_string()
+                    };
+                    ui.label(RichText::new(format!("AUTOSAVE  {save}")).size(10.0).color(MUTED).monospace());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(format!("v{}", APP_VERSION)).size(10.0).color(MUTED).monospace());
+                        ui.label(RichText::new("·").size(10.0).color(BORDER));
+                        ui.label(RichText::new(self.store.dir.display().to_string()).size(10.0).color(MUTED).monospace());
+                    });
+                });
+            });
+    }
+
+    // -----------------------------------------------------------------------
+    // Overlays
+    // -----------------------------------------------------------------------
+
+    fn render_toast(&mut self, ctx: &egui::Context) {
+        let Some(toast) = self.toast.clone() else { return };
+        if toast.at.elapsed() > Duration::from_secs(5) {
+            self.toast = None;
+            return;
+        }
+        let (color, tag) = match toast.kind {
+            ToastKind::Info => (CYAN, "INFO"),
+            ToastKind::Success => (ACCENT, "OK"),
+            ToastKind::Error => (RED, "ERROR"),
+        };
+        egui::Area::new(Id::new("toast_area"))
+            .order(Order::Foreground)
+            .anchor(Align2::RIGHT_BOTTOM, [-22.0, -40.0])
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(Color32::from_rgb(18, 27, 41))
+                    .stroke(Stroke::new(1.0_f32, color))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(Margin::symmetric(14, 10))
+                    .show(ui, |ui| {
+                        ui.set_max_width(440.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(tag).size(10.5).strong().color(color).monospace());
+                            ui.add(egui::Label::new(RichText::new(&toast.text).size(12.5).color(TEXT)).wrap());
+                        });
+                    });
+            });
+    }
+
+    fn render_modals(&mut self, ctx: &egui::Context) {
+        if !self.confirm_reset {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        egui::Area::new(Id::new("modal_dim"))
+            .order(Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 200));
+            });
+
+        if self.confirm_reset {
+            let mut do_reset = false;
+            let mut cancel = false;
+            egui::Area::new(Id::new("reset_modal"))
+                .order(Order::Foreground)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(SURFACE)
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(110, 40, 52)))
+                        .corner_radius(CornerRadius::same(14))
+                        .inner_margin(Margin::same(22))
+                        .show(ui, |ui| {
+                            ui.set_width(460.0);
+                            ui.label(RichText::new("RESET APPLICATION DATA").size(10.5).strong().color(RED).monospace());
+                            ui.label(h2("Return Synapsis to factory defaults?"));
+                            ui.label(body(
+                                "This resets profiles, macros, Studio layers and linked games. A backup is written first to exports/pre-reset-backup.json. Razer files and drivers are never touched.",
+                            ));
+                            ui.add_space(10.0);
+                            ui.horizontal(|ui| {
+                                if danger_button(ui, "Back up and reset").clicked() {
+                                    do_reset = true;
+                                }
+                                if secondary_button(ui, "Cancel").clicked() {
+                                    cancel = true;
+                                }
+                            });
+                        });
+                });
+            if cancel {
+                self.confirm_reset = false;
+            }
+            if do_reset {
+                self.confirm_reset = false;
+                let backup = self.store.dir.join("exports").join("pre-reset-backup.json");
+                let backup_ok = export_all(&backup, &self.data).is_ok();
+                self.replace_data(AppData::default(), "Defaults restored after a reset.");
+                if backup_ok {
+                    self.ok("Defaults restored. Backup saved to exports/pre-reset-backup.json.");
+                } else {
+                    self.ok("Defaults restored. The backup file could not be written.");
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Content
+    // -----------------------------------------------------------------------
+
+    fn render_content(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(22, 18)))
+            .show(ctx, |ui| {
+                // The Devices list and each device detail use separate scroll ids, so opening a
+                // device from a scrolled list starts the detail at the top (header and Back visible).
+                let scroll_salt = match (&self.page, self.device_detail) {
+                    (Page::Devices, true) => format!("{}:detail:{}", self.page.label(), self.selected_device.clone().unwrap_or_default()),
+                    (Page::Devices, false) => format!("{}:list", self.page.label()),
+                    _ => self.page.label().to_string(),
+                };
+                ScrollArea::vertical()
+                    .id_salt(("page_scroll", scroll_salt))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        match self.page {
+                            Page::Dashboard => dashboard::ui(self, ui),
+                            Page::Devices => devices::ui(self, ui),
+                            Page::Effects => effects::ui(self, ui),
+                            Page::Studio => studio::ui(self, ui),
+                            Page::Macros => macros::ui(self, ui),
+                            Page::Linked => linked::ui(self, ui),
+                            Page::Profiles => profiles::ui(self, ui),
+                            Page::Connect => connect::ui(self, ui),
+                            Page::DriverLab => driver_lab::ui(self, ui),
+                            Page::Settings => settings::ui(self, ui),
+                        }
+                        ui.add_space(24.0);
+                    });
+            });
+    }
+}
+
+/// Capability-only reason the lighting Push action is off for this device and state. Mirrors what
+/// `apply_lighting` can send: keyboards and mice follow the OpenRazer facts table, Kraken V4 uses
+/// the 64-byte protocol, and other devices need the catalog lighting capability.
+fn lighting_push_capability_reason(spec: &DeviceSpec, effect: &EffectSpec, enabled: bool) -> Option<String> {
+    if k64_pid_supported(spec.pid) || is_keyboard_or_mouse(spec) {
+        lighting_facts_skip_reason(spec, effect, enabled)
+    } else if spec.capabilities.lighting {
+        None
+    } else {
+        Some(format!("{} has no Chroma lighting capability in the catalog.", spec.name))
+    }
+}
+
+/// Capability-only reason the performance Push action is off: no DPI, polling or power report can
+/// be sent for this model in this build.
+fn performance_capability_reason(spec: &DeviceSpec) -> Option<String> {
+    if k64_pid_supported(spec.pid) {
+        return Some("Kraken V4 has no published DPI, polling or power command in this build.".into());
+    }
+    let caps = &spec.capabilities;
+    let kb_mouse = is_keyboard_or_mouse(spec);
+    let facts = if kb_mouse {
+        match device_facts(spec) {
+            Some(f) => Some(f),
+            None => return Some(format!("No public OpenRazer performance facts for {} in this build.", spec.name)),
+        }
+    } else {
+        None
+    };
+    let dpi_ok = caps.dpi && (!kb_mouse || facts.map(|f| f.dpi).unwrap_or(false));
+    let poll_ok = facts.and_then(|f| f.poll).is_some() || (!kb_mouse && !caps.polling_rates.is_empty());
+    let idle_ok = if kb_mouse { facts.map(|f| f.idle_time).unwrap_or(false) } else { caps.wireless };
+    if !dpi_ok && !poll_ok && !idle_ok {
+        return Some("This device has no bus-writable performance fields in this build.".into());
+    }
+    None
+}
+
+/// Reason a saved or selected lighting state cannot be sent for this device, or None when a
+/// confirmed command exists for that state. Keyboards, keypads and mice follow the OpenRazer
+/// facts table (command family, LED, effect bit, lighting-off bit, static base for software
+/// effects); 0x056B/0x056C use the confirmed Kraken V4 64-byte protocol; every other model
+/// has no confirmed lighting command in this build.
+fn lighting_facts_skip_reason(spec: &DeviceSpec, effect: &EffectSpec, enabled: bool) -> Option<String> {
+    if k64_pid_supported(spec.pid) {
+        return None;
+    }
+    if is_keyboard_or_mouse(spec) {
+        let Some(f) = device_facts(spec) else {
+            return Some(format!("OpenRazer facts list no lighting command for {}.", spec.name));
+        };
+        if f.lighting.is_none() {
+            return Some(format!(
+                "OpenRazer facts list no whole-device lighting command for {}.",
+                spec.name
+            ));
+        }
+        let off = !enabled || effect.kind == EffectKind::Off;
+        let bit = if off { openrazer_facts::FX_OFF } else { effect_bit(effect.kind) };
+        if f.effects & bit == 0 {
+            return Some(if off {
+                format!("OpenRazer facts list no lighting-off command for {}.", spec.name)
+            } else if effect.kind.is_software_rendered() {
+                format!(
+                    "OpenRazer facts list no static base colour command for software effects on {}.",
+                    spec.name
+                )
+            } else {
+                format!(
+                    "OpenRazer facts list no {} effect command for {}.",
+                    effect.kind.label(),
+                    spec.name
+                )
+            });
+        }
+        return None;
+    }
+    Some(format!(
+        "no confirmed lighting command in OpenRazer facts for {} ({}).",
+        spec.name,
+        spec.category.tag()
+    ))
+}
+
+fn profile_device_name(key: &str) -> String {
+    let pid = key
+        .strip_prefix("det-")
+        .or_else(|| key.strip_prefix("user-"))
+        .and_then(|hex| u16::from_str_radix(hex, 16).ok());
+    pid.and_then(catalog::spec_for_pid)
+        .map(|s| s.name)
+        .unwrap_or_else(|| key.to_string())
+}
+
+fn draw_logo(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(10), Color32::from_rgb(16, 24, 36));
+    painter.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0_f32, Color32::from_rgb(38, 78, 64)), egui::StrokeKind::Inside);
+    let pts = [
+        egui::pos2(rect.left() + 10.0, rect.top() + 10.0),
+        egui::pos2(rect.right() - 11.0, rect.top() + 10.0),
+        egui::pos2(rect.right() - 11.0, rect.top() + 18.0),
+        egui::pos2(rect.left() + 10.0, rect.top() + 18.0),
+        egui::pos2(rect.left() + 10.0, rect.top() + 26.0),
+        egui::pos2(rect.right() - 11.0, rect.top() + 26.0),
+    ];
+    for pair in pts.windows(2) {
+        painter.line_segment([pair[0], pair[1]], Stroke::new(2.4_f32, ACCENT));
+    }
+    painter.circle_filled(egui::pos2(rect.right() - 8.0, rect.top() + 8.0), 2.2, CYAN);
+}
+
+/// Frame pacing: 60 Hz while a stream or preview animation runs, 1 Hz when idle.
+const ACTIVE_FRAME_MS: u64 = 16;
+const IDLE_TICK_MS: u64 = 1000;
+/// Continuous startup frames let the AMD Vulkan driver worker settle (AMD issue #106).
+const STARTUP_WARMUP_SECS: u64 = 3;
+/// Live previews animate smoothly for this long after real pointer or keyboard input.
+const INPUT_BOOST_MS: u64 = 1500;
+
+impl eframe::App for SynapsisApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.last_frame).as_secs_f32().min(2.0);
+        self.last_frame = now;
+        // Idle cost: full-rate preview animation runs while a stream or macro preview is active
+        // or for a short boost after real pointer or keyboard input. Otherwise the UI repaints at
+        // 1 Hz for process, hotplug and dongle-link checks; previews still advance on that tick,
+        // so idle CPU stays near zero without freezing them.
+        let input_active = ctx.input(|i| {
+            i.pointer.any_down()
+                || i.pointer.is_moving()
+                || i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::PointerMoved(_)
+                            | egui::Event::PointerButton { .. }
+                            | egui::Event::MouseWheel { .. }
+                            | egui::Event::Key { .. }
+                            | egui::Event::Text(_)
+                    )
+                })
+        });
+        if input_active {
+            self.last_input_at = now;
+        }
+        let animating = now < self.warmup_until
+            || self.engine.kraken_stream_active()
+            || self.macro_play_started.is_some()
+            || now.duration_since(self.last_input_at) < Duration::from_millis(INPUT_BOOST_MS);
+        self.anim_time += elapsed;
+        if now.duration_since(self.last_process_scan) >= Duration::from_secs(2) {
+            self.last_process_scan = now;
+            self.engine.refresh_processes(&self.data);
+            self.handle_auto_switch();
+        }
+        if self.watcher.take_change() {
+            self.hotplug_refresh("USB device event");
+        }
+        if !self.watcher.is_armed() && now.duration_since(self.last_hid_fallback_scan) >= Duration::from_secs(5) {
+            self.last_hid_fallback_scan = now;
+            self.hotplug_refresh("periodic re-scan");
+        }
+        self.poll_dongle_link_probe();
+        if self.engine.kraken_stream_active() && !matches!(self.page, Page::Devices | Page::Effects) {
+            self.engine.stop_kraken_stream("left the lighting page");
+        }
+        if let Some(err) = self.engine.poll_kraken_stream(&self.data) {
+            self.err(err);
+        }
+        self.engine.poll_kraken_lighting_retry(&self.data);
+        let dongle_present = self.devices.iter().any(|d| d.origin == DeviceOrigin::Detected && d.spec.pid == 0x056C && !d.interfaces.is_empty());
+        if dongle_present && now.duration_since(self.last_dongle_check) >= Duration::from_secs(10) {
+            self.start_dongle_link_probe();
+        }
+        self.store.maybe_autosave(&self.data);
+        self.handle_input(ctx);
+
+        self.render_topbar(ctx);
+        self.render_sidebar(ctx);
+        self.render_statusbar(ctx);
+        self.render_content(ctx);
+        self.render_toast(ctx);
+        self.render_modals(ctx);
+        self.capture_window_geometry(ctx);
+        if self.window_dirty && now.duration_since(self.window_last_save) >= Duration::from_millis(800) {
+            self.window_last_save = now;
+            self.window_dirty = false;
+            if let Err(err) = save_window_state(&self.store.dir, &self.window_state) {
+                self.engine.log(LogLevel::Warn, format!("Window state was not saved: {err}"));
+            }
+        }
+
+        let interval = if animating { ACTIVE_FRAME_MS } else { IDLE_TICK_MS };
+        ctx.request_repaint_after(Duration::from_millis(interval));
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Close every live path before the process ends: stop the Kraken frame stream, close the
+        // held Kraken HID session, release any keys held by a running live macro, save state and
+        // save the window geometry for the next run.
+        self.engine.stop_kraken_stream("application closed");
+        self.engine.k64_reset_session();
+        // Terminate the THX V3 binding and unload its native library while the process is still
+        // healthy; leaving it for process teardown raised 0xc000000d after any THX read/write.
+        crate::driver::thx::shutdown();
+        self.engine.cancel_macro();
+        self.window_dirty = false;
+        if let Err(err) = save_window_state(&self.store.dir, &self.window_state) {
+            self.engine.log(LogLevel::Warn, format!("Window state was not saved on exit: {err}"));
+        }
+        if let Err(err) = self.store.save_now(&self.data) {
+            self.engine.log(LogLevel::Warn, format!("State was not saved on exit: {err}"));
+        }
+        self.engine.log(
+            LogLevel::Info,
+            format!(
+                "Application closed: lighting streams stopped, held HID sessions closed, window {}x{} at ({}, {}) saved.",
+                self.window_state.width as i32, self.window_state.height as i32, self.window_state.x as i32, self.window_state.y as i32
+            ),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detail_tabs_hide_empty_pages_and_show_mic_only_for_kraken_v4() {
+        let wired = catalog::spec_for_pid(0x056B).expect("kraken wired");
+        let dongle = catalog::spec_for_pid(0x056C).expect("kraken dongle");
+        let expected = vec![DeviceDetailTab::Lighting, DeviceDetailTab::Audio, DeviceDetailTab::Mic, DeviceDetailTab::Info];
+        assert_eq!(visible_detail_tabs(&wired), expected);
+        assert_eq!(visible_detail_tabs(&dongle), expected);
+        assert!(!expected.contains(&DeviceDetailTab::Performance));
+        assert!(!expected.contains(&DeviceDetailTab::Controls));
+        // The Lighting tab is always first, so a hidden selection has a valid fallback.
+        assert_eq!(expected.first(), Some(&DeviceDetailTab::Lighting));
+        // A keyboard keeps Performance and Controls, and has no Mic tab.
+        let kb = catalog::spec_for_pid(0x028D).expect("blackwidow");
+        let kb_tabs = visible_detail_tabs(&kb);
+        assert!(kb_tabs.contains(&DeviceDetailTab::Performance), "{kb_tabs:?}");
+        assert!(kb_tabs.contains(&DeviceDetailTab::Controls), "{kb_tabs:?}");
+        assert!(!kb_tabs.contains(&DeviceDetailTab::Mic), "{kb_tabs:?}");
+        assert_eq!(kb_tabs.first(), Some(&DeviceDetailTab::Lighting));
+        // Another headset has no confirmed audio command, so its Audio tab is hidden (no empty page).
+        let other_headset = catalog::spec_for_pid(0x0510).expect("kraken 7.1 v2");
+        let hs_tabs = visible_detail_tabs(&other_headset);
+        assert_eq!(hs_tabs, vec![DeviceDetailTab::Lighting, DeviceDetailTab::Info], "{hs_tabs:?}");
+        assert!(!hs_tabs.contains(&DeviceDetailTab::Audio), "{hs_tabs:?}");
+        assert!(!hs_tabs.contains(&DeviceDetailTab::Mic), "{hs_tabs:?}");
+    }
+
+    #[test]
+    fn detail_tabs_hide_empty_pages_for_second_and_third_headset_models() {
+        // Two more headsets and a third model: all have no confirmed audio/mic, DPI or control
+        // commands in this build, so only Lighting and Info show (no empty tabs).
+        for (pid, label) in [(0x0504u16, "Kraken 7.1 Chroma"), (0x0520, "Kraken Tournament Edition"), (0x0F19, "Kraken Kitty Edition")] {
+            let spec = catalog::spec_for_pid(pid).unwrap_or_else(|| panic!("{label} {pid:#06x} in catalog"));
+            let tabs = visible_detail_tabs(&spec);
+            assert_eq!(tabs, vec![DeviceDetailTab::Lighting, DeviceDetailTab::Info], "{label} {pid:#06x}: {tabs:?}");
+            assert!(!tabs.contains(&DeviceDetailTab::Audio), "{label}: no empty Audio tab");
+            assert!(!tabs.contains(&DeviceDetailTab::Mic), "{label}: no empty Mic tab");
+            assert!(!tabs.contains(&DeviceDetailTab::Performance), "{label}: no empty Performance tab");
+            assert!(!tabs.contains(&DeviceDetailTab::Controls), "{label}: no empty Controls tab");
+            assert_eq!(tabs.first(), Some(&DeviceDetailTab::Lighting), "{label}: Lighting is the fallback");
+        }
+        // A non-Kraken mouse still gets Performance and Controls and hides Audio and Mic.
+        let mouse = catalog::spec_for_pid(0x00B2).expect("DeathAdder V3");
+        let mouse_tabs = visible_detail_tabs(&mouse);
+        assert!(mouse_tabs.contains(&DeviceDetailTab::Performance), "{mouse_tabs:?}");
+        assert!(mouse_tabs.contains(&DeviceDetailTab::Controls), "{mouse_tabs:?}");
+        assert!(!mouse_tabs.contains(&DeviceDetailTab::Audio), "{mouse_tabs:?}");
+        assert!(!mouse_tabs.contains(&DeviceDetailTab::Mic), "{mouse_tabs:?}");
+    }
+
+    #[test]
+    fn machine_status_line_reports_real_detected_headset_and_link_state() {
+        let both = [0x056B, 0x056C];
+        let linked = machine_status_line(&both, &DongleLinkState::Linked);
+        assert!(linked.contains("2 Razer devices connected"), "{linked}");
+        assert!(linked.contains("base 0x056B present, dongle 0x056C present"), "{linked}");
+        assert!(linked.contains("wireless headset linked to dongle: yes (link check got a reply)"), "{linked}");
+        let not_linked = machine_status_line(&both, &DongleLinkState::NotLinked);
+        assert!(not_linked.contains("wireless headset linked to dongle: no (link check got no answer)"), "{not_linked}");
+        // Base only: no dongle, so no wireless link statement.
+        let base_only = machine_status_line(&[0x056B], &DongleLinkState::NoDongle);
+        assert!(base_only.contains("1 Razer device connected"), "{base_only}");
+        assert!(base_only.contains("base 0x056B present, dongle 0x056C not present"), "{base_only}");
+        assert!(!base_only.contains("wireless headset"), "{base_only}");
+        // Dongle only: the link state names the headset or why it was not checked.
+        let dongle_only = machine_status_line(&[0x056C], &DongleLinkState::Blocked("Audio Guard is ON.".into()));
+        assert!(dongle_only.contains("base 0x056B not present, dongle 0x056C present"), "{dongle_only}");
+        assert!(dongle_only.contains("wireless headset linked to dongle: not checked (Audio Guard is ON.)"), "{dongle_only}");
+        let unknown = machine_status_line(&[0x056C], &DongleLinkState::Unknown("Wrong HID collection selected.".into()));
+        assert!(unknown.contains("not checked (Wrong HID collection selected.)"), "{unknown}");
+        let checking = machine_status_line(&[0x056C], &DongleLinkState::Checking);
+        assert!(checking.contains("wireless headset linked to dongle: checking..."), "{checking}");
+        // Empty state.
+        let empty = machine_status_line(&[], &DongleLinkState::NoDongle);
+        assert!(empty.contains("0 Razer devices connected"), "{empty}");
+        assert!(empty.contains("no Kraken V4 headset (no base 0x056B, no dongle 0x056C)"), "{empty}");
+        assert!(!empty.contains("wireless headset"), "{empty}");
+        // Another Razer model only: counted, but no Kraken V4 headset.
+        let other = machine_status_line(&[0x028D], &DongleLinkState::NoDongle);
+        assert!(other.contains("1 Razer device connected"), "{other}");
+        assert!(other.contains("no Kraken V4 headset (no base 0x056B, no dongle 0x056C)"), "{other}");
+    }
+
+    #[test]
+    fn dongle_probe_results_apply_only_to_the_current_generation() {
+        let (tx, rx) = mpsc::channel();
+        tx.send((4u64, driver::WirelessLinkState::NotLinked)).unwrap();
+        let mut link = DongleLinkState::Checking;
+        let stale = rx.try_recv().unwrap();
+        assert!(!apply_dongle_probe_result(&mut link, 5, stale), "stale generation must be ignored");
+        assert_eq!(link, DongleLinkState::Checking);
+        tx.send((5u64, driver::WirelessLinkState::Linked)).unwrap();
+        let current = rx.try_recv().unwrap();
+        assert!(apply_dongle_probe_result(&mut link, 5, current));
+        assert_eq!(link, DongleLinkState::Linked);
+        tx.send((5u64, driver::WirelessLinkState::NotLinked)).unwrap();
+        let current = rx.try_recv().unwrap();
+        assert!(apply_dongle_probe_result(&mut link, 5, current));
+        assert_eq!(link, DongleLinkState::NotLinked);
+        // A long HID collection error is shortened for the compact line.
+        tx.send((
+            5u64,
+            driver::WirelessLinkState::Unknown(
+                "Wrong HID collection selected (usage page 0x0001, usage 0x0006). Choose usage page 0xFF14, usage 1 in the device Info tab.".into(),
+            ),
+        ))
+        .unwrap();
+        let current = rx.try_recv().unwrap();
+        assert!(apply_dongle_probe_result(&mut link, 5, current));
+        assert_eq!(link, DongleLinkState::Unknown("wrong HID collection selected".into()));
+        // Guard reasons use short text on the strip.
+        assert_eq!(short_link_block_reason(&driver::BlockReason::AudioGuard), "Audio Guard is ON");
+        assert_eq!(short_link_block_reason(&driver::BlockReason::SynapseRunning), "Razer Synapse is running");
+        assert_eq!(
+            short_link_block_reason(&driver::BlockReason::GameRunning("cod.exe".into())),
+            "a game is running and Pause writes in games is ON"
+        );
+        assert_eq!(short_link_block_reason(&driver::BlockReason::MissingInterface), "no live HID interface is selected");
+        // A closed channel is detected (the next poll clears the receiver and lets a probe restart).
+        drop(tx);
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+    }
+
+    #[test]
+    fn lighting_gate_follows_openrazer_facts_and_reports_reason() {
+        // BlackWidow V4 Pro (0x028D): extended matrix with all hardware effects; software
+        // effects use the static base colour command, so they pass the gate.
+        let bw = catalog::spec_for_pid(0x028D).unwrap();
+        assert!(lighting_facts_skip_reason(&bw, &EffectSpec::preset(EffectKind::Wave), true).is_none());
+        assert!(lighting_facts_skip_reason(&bw, &EffectSpec::preset(EffectKind::Sweep), true).is_none());
+        assert!(lighting_facts_skip_reason(&bw, &EffectSpec::preset(EffectKind::Off), true).is_none());
+        // Orbweaver Chroma (0x0207): static only, no Wave and no lighting-off command.
+        let orb = catalog::spec_for_pid(0x0207).unwrap();
+        assert!(lighting_facts_skip_reason(&orb, &EffectSpec::preset(EffectKind::Static), true).is_none());
+        let wave = lighting_facts_skip_reason(&orb, &EffectSpec::preset(EffectKind::Wave), true).unwrap_or_default();
+        assert!(wave.contains("no Wave effect command"), "{wave}");
+        let off = lighting_facts_skip_reason(&orb, &EffectSpec::preset(EffectKind::Static), false).unwrap_or_default();
+        assert!(off.contains("no lighting-off command"), "{off}");
+        // DeathAdder V3 (0x00B2): facts list no whole-device lighting command.
+        let da = catalog::spec_for_pid(0x00B2).unwrap();
+        let da_reason = lighting_facts_skip_reason(&da, &EffectSpec::preset(EffectKind::Static), true).unwrap_or_default();
+        assert!(da_reason.contains("no whole-device lighting command"), "{da_reason}");
+        // Kraken V4 (0x056B): confirmed 64-byte protocol, never skipped.
+        let kraken = catalog::spec_for_pid(0x056B).unwrap();
+        assert!(lighting_facts_skip_reason(&kraken, &EffectSpec::preset(EffectKind::Wave), true).is_none());
+        assert!(lighting_facts_skip_reason(&kraken, &EffectSpec::preset(EffectKind::Off), false).is_none());
+    }
+
+    #[test]
+    fn push_disable_reasons_match_what_can_really_be_sent() {
+        // Lighting: a model without the selected effect command is disabled with the reason.
+        let bw = catalog::spec_for_pid(0x028D).unwrap();
+        assert!(lighting_push_capability_reason(&bw, &EffectSpec::preset(EffectKind::Wave), true).is_none());
+        let orb = catalog::spec_for_pid(0x0207).unwrap();
+        let orb_wave = lighting_push_capability_reason(&orb, &EffectSpec::preset(EffectKind::Wave), true).unwrap_or_default();
+        assert!(orb_wave.contains("no Wave effect command"), "{orb_wave}");
+        let da = catalog::spec_for_pid(0x00B2).unwrap();
+        let da_reason = lighting_push_capability_reason(&da, &EffectSpec::preset(EffectKind::Static), true).unwrap_or_default();
+        assert!(da_reason.contains("no whole-device lighting command"), "{da_reason}");
+        let kraken = catalog::spec_for_pid(0x056B).unwrap();
+        assert!(lighting_push_capability_reason(&kraken, &EffectSpec::preset(EffectKind::Wave), true).is_none());
+        // Performance: DeathAdder V3 has DPI and polling; Kraken V4 has no performance writes.
+        assert!(performance_capability_reason(&da).is_none());
+        let kraken_reason = performance_capability_reason(&kraken).unwrap_or_default();
+        assert!(kraken_reason.contains("no published DPI, polling or power command"), "{kraken_reason}");
+    }
+
+    fn rule(program: &str, profile_id: &str, restore: bool) -> ProfileRuleMatch {
+        ProfileRuleMatch {
+            program: program.into(),
+            label: program.into(),
+            profile_id: profile_id.into(),
+            restore_on_exit: restore,
+        }
+    }
+
+    fn names(id: &str) -> Option<String> {
+        match id {
+            "A" => Some("Default".into()),
+            "B" => Some("Late Night".into()),
+            "C" => Some("Work".into()),
+            _ => None,
+        }
+    }
+
+    fn state_after_load(program: &str, profile: &str, previous: &str, restore: bool) -> AutoSwitchState {
+        AutoSwitchState {
+            program: program.into(),
+            label: program.into(),
+            profile_id: profile.into(),
+            previous_profile: previous.into(),
+            restore_on_exit: restore,
+        }
+    }
+
+    #[test]
+    fn auto_switch_loads_on_start_and_restores_on_exit() {
+        let d = decide_auto_switch(true, None, Some(rule("notepad.exe", "B", true)), "A", &names);
+        assert_eq!(d.load, Some(("B".to_string(), false)));
+        let st = d.state.expect("state after load");
+        assert_eq!(st.previous_profile, "A");
+        assert_eq!(d.toast, "notepad.exe is running: switched to profile 'Late Night'");
+        let reason = d.reason.unwrap_or_default();
+        assert!(reason.contains("Loaded automatically because notepad.exe is running"), "{reason}");
+        assert!(reason.contains("previous profile returns"), "{reason}");
+
+        // Same rule on the next scan: nothing to do.
+        let same = decide_auto_switch(true, Some(st.clone()), Some(rule("notepad.exe", "B", true)), "B", &names);
+        assert!(same.load.is_none() && same.reason.is_none() && same.note.is_empty());
+        assert_eq!(same.state, Some(st.clone()));
+
+        // Program exits: previous profile loads again.
+        let ex = decide_auto_switch(true, Some(st), None, "B", &names);
+        assert_eq!(ex.load, Some(("A".to_string(), true)));
+        assert!(ex.state.is_none());
+        assert_eq!(ex.toast, "notepad.exe exited: restored profile 'Default'");
+        assert!(ex.reason.unwrap_or_default().contains("Restored after notepad.exe exited"));
+    }
+
+    #[test]
+    fn auto_switch_off_clears_state_and_prevents_phantom_restore() {
+        let st = state_after_load("notepad.exe", "B", "A", true);
+        let off = decide_auto_switch(false, Some(st), None, "B", &names);
+        assert!(off.state.is_none());
+        assert!(off.load.is_none());
+        let off_reason = off.reason.clone().unwrap_or_default();
+        assert!(off_reason.contains("auto-switch was turned off"), "{off_reason}");
+        // Turned on again after the program exited: no restore happens.
+        let later = decide_auto_switch(true, None, None, "B", &names);
+        assert!(later.load.is_none() && later.reason.is_none() && later.state.is_none());
+        // With auto-switch OFF a running rule never loads anything.
+        let running = decide_auto_switch(false, None, Some(rule("notepad.exe", "B", true)), "A", &names);
+        assert!(running.load.is_none() && running.state.is_none() && running.reason.is_none());
+    }
+
+    #[test]
+    fn auto_switch_already_active_profile_loads_nothing_and_says_so() {
+        let d = decide_auto_switch(true, None, Some(rule("notepad.exe", "B", true)), "B", &names);
+        assert!(d.load.is_none());
+        let reason = d.reason.unwrap_or_default();
+        assert!(reason.contains("Already active"), "{reason}");
+        assert!(reason.contains("nothing was loaded"), "{reason}");
+        assert!(!reason.contains("Loaded automatically"), "{reason}");
+        let st = d.state.expect("state");
+        assert_eq!(st.previous_profile, "");
+        let ex = decide_auto_switch(true, Some(st), None, "B", &names);
+        assert!(ex.load.is_none());
+        let reason = ex.reason.unwrap_or_default();
+        assert!(reason.contains("profile kept"), "{reason}");
+        assert!(reason.contains("already active before the program started"), "{reason}");
+    }
+
+    #[test]
+    fn auto_switch_without_restore_keeps_profile_and_chains_keep_original_previous() {
+        let first = decide_auto_switch(true, None, Some(rule("game.exe", "B", false)), "A", &names);
+        let st = first.state.expect("state");
+        assert!(first.reason.unwrap_or_default().contains("Restore previous profile on exit is OFF"));
+        // Second rule starts while the first auto profile is active: original manual profile A stays previous.
+        let second = decide_auto_switch(true, Some(st), Some(rule("notepad.exe", "C", true)), "B", &names);
+        assert_eq!(second.load, Some(("C".to_string(), false)));
+        let st2 = second.state.expect("state");
+        assert_eq!(st2.previous_profile, "A");
+        // Second program exits: restores A (the original manual profile).
+        let restored = decide_auto_switch(true, Some(st2), None, "C", &names);
+        assert_eq!(restored.load, Some(("A".to_string(), true)));
+        // Restore OFF: exit keeps the profile with a clear reason.
+        let st3 = state_after_load("game.exe", "B", "A", false);
+        let kept = decide_auto_switch(true, Some(st3), None, "B", &names);
+        assert!(kept.load.is_none() && kept.state.is_none());
+        assert!(kept.reason.unwrap_or_default().contains("restore previous profile is OFF"));
+        // Manual override while the program runs: exit does not restore over the manual choice.
+        let st4 = state_after_load("notepad.exe", "B", "A", true);
+        let manual = decide_auto_switch(true, Some(st4), None, "C", &names);
+        assert!(manual.load.is_none() && manual.state.is_none());
+        assert!(manual.reason.unwrap_or_default().contains("another profile was selected by hand"));
+        // Missing previous profile: keep the active profile and say why.
+        let st5 = state_after_load("notepad.exe", "B", "gone", true);
+        let missing = decide_auto_switch(true, Some(st5), None, "B", &names);
+        assert!(missing.load.is_none());
+        assert!(missing.reason.unwrap_or_default().contains("previous profile is missing"));
+    }
+
+    #[test]
+    fn auto_switch_retargeted_rule_uses_current_profile_as_previous() {
+        // Rule starts while its profile is already active: tracked state has no previous profile.
+        let already = decide_auto_switch(true, None, Some(rule("notepad.exe", "A", true)), "A", &names);
+        assert!(already.load.is_none());
+        let st = already.state.expect("already-active state");
+        assert_eq!(st.previous_profile, "");
+        // The rule is retargeted to another profile while the program keeps running (for
+        // example the Profile selector on the Linked Games row is changed): the profile that
+        // is active now (Default) must become the previous profile and return on exit.
+        let moved = decide_auto_switch(true, Some(st), Some(rule("notepad.exe", "B", true)), "A", &names);
+        assert_eq!(moved.load, Some(("B".to_string(), false)));
+        let st2 = moved.state.clone().expect("state after retarget");
+        assert_eq!(st2.previous_profile, "A");
+        let moved_reason = moved.reason.clone().unwrap_or_default();
+        assert!(moved_reason.contains("previous profile returns"), "{moved_reason}");
+        let exits = decide_auto_switch(true, Some(st2), None, "B", &names);
+        assert_eq!(exits.load, Some(("A".to_string(), true)));
+        assert!(exits.reason.unwrap_or_default().contains("Restored after notepad.exe exited"));
+        // Different rule starts while an already-active rule is tracked: same rule applies.
+        let tracked = state_after_load("game.exe", "B", "", true);
+        let swap = decide_auto_switch(true, Some(tracked), Some(rule("notepad.exe", "C", true)), "B", &names);
+        assert_eq!(swap.load, Some(("C".to_string(), false)));
+        assert_eq!(swap.state.expect("state after swap").previous_profile, "B");
+    }
+
+    #[test]
+    fn push_error_status_separates_refusals_from_failures() {
+        // Refused per-key frame on a keyboard or mouse: nothing sent, so SKIPPED.
+        let refused = "Per-key custom frames are not sent to Razer BlackWidow V4 Pro in this build: the preview grid is not the model's real key map. Nothing was sent.";
+        assert_eq!(push_error_status(refused), ApplyStatus::Skipped);
+        // Safety guards block the write before any report is sent: SKIPPED.
+        assert_eq!(push_error_status("Audio Guard is ON. Synapsis does not write to audio devices while it is enabled."), ApplyStatus::Skipped);
+        assert_eq!(push_error_status("A game process is running (cod.exe) and Pause writes in games is ON."), ApplyStatus::Skipped);
+        assert_eq!(push_error_status("Razer Synapse is running."), ApplyStatus::Skipped);
+        assert_eq!(push_error_status("No live HID interface is selected for this device."), ApplyStatus::Skipped);
+        assert_eq!(push_error_status("Razer X has no Chroma lighting capability in the catalog."), ApplyStatus::Skipped);
+        // A real transport, timeout or device error: FAILED.
+        assert_eq!(push_error_status("Kraken custom frame failed: the device did not answer within 200 ms."), ApplyStatus::Failed);
+        assert_eq!(push_error_status("WriteFile failed: The device is not connected."), ApplyStatus::Failed);
+        assert_eq!(push_error_status("HID write timed out."), ApplyStatus::Failed);
+        let refused_line = ApplyLine::new("Razer BlackWidow V4 Pro", "Studio frame", push_error_status(refused), refused);
+        let failed_line = ApplyLine::new("Razer Kraken V4 (Wired)", "Studio frame", push_error_status("HID write timed out."), "HID write timed out.");
+        let report = ApplyReport { title: "Last push result".into(), lines: vec![refused_line, failed_line] };
+        assert_eq!(report.counts(), (0, 1, 1));
+    }
+}

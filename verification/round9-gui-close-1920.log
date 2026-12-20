@@ -1,0 +1,4 @@
+[02:15.244] INFO Razer Kraken V4 (Wired): Firmware speaker EQ status off verified by GET 0x1E.
+[02:15.253] INFO Razer Kraken V4 (Wired): Windows audio updated (playback 'Speakers (Razer Kraken V4 USB - Game)', microphone 'Microphone (Razer Kraken V4 USB - Chat)').
+[02:25.373] INFO Kraken session: closed \\?\hid#vid_1532&pid_056b&mi_05&col04#9&3ff7c0e&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030}
+[02:25.375] INFO Application closed: lighting streams stopped, held HID sessions closed, window 1920x1080 at (20, 20) saved.

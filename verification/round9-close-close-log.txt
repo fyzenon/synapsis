@@ -1,0 +1,5 @@
+[00:48.169] INFO Razer Kraken V4 (Wired): THX V3 API applied and read back: THX V3 API (container {6B511AE0-A04A-5511-BA7E-069DF575B834}, capture {0.0.1.00000000}.{fe41fdda-e13e-4755-a0fe-0933bfdda385}): THX Spatial Audio off; bass boost on at 40/100; sound normalization off at 0/100; voice clarity off at 50/100; mic voice clarity off at 100/100; mic high-pass off at 200 Hz; mic preview off; mic noise cancellation on at THX 60 (UI 100/100); mic volume normalization off at 100/100; mic sensitivity 2/5 (voice gate off, -50.0 dB)..
+[00:48.198] INFO Razer Kraken V4 (Wired): Firmware speaker EQ status on verified by GET 0x1E.
+[00:48.207] INFO Razer Kraken V4 (Wired): Windows audio updated (playback 'Speakers (Razer Kraken V4 USB - Game)', microphone 'Microphone (Razer Kraken V4 USB - Chat)').
+[01:03.158] INFO Kraken session: closed \\?\hid#vid_1532&pid_056b&mi_05&col04#9&3ff7c0e&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030}
+[01:03.161] INFO Application closed: lighting streams stopped, held HID sessions closed, window 1360x880 at (104, 104) saved.

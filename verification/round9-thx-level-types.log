@@ -1,0 +1,34 @@
+   Compiling synapsis v0.1.0 (C:\Users\joema\Downloads\synapsis)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.83s
+     Running `target\debug\r9probe.exe`
+CoInitializeEx hr=HRESULT(0x00000000)
+=== PID 0x056B
+DeviceInitialize = true
+SetCaptureDevice = true
+RenderBassBoost: enabled=true level_i32=40 level_f32=1.0255998e-8
+RenderNormalization: enabled=false level_i32=0 level_f32=1.0255998e-8
+RenderVocalClarity: enabled=false level_i32=50 level_f32=1.0255998e-8
+CaptureNoiseReduction: enabled=true level_i32=60 level_f32=1.0255998e-8
+CaptureNormalization: enabled=false level_i32=100 level_f32=1.0255998e-8
+CaptureVoiceGate: enabled=false level_i32=1 level_f32=-50.0
+CaptureVocalClarity: enabled=false level_i32=100 level_f32=1.0255998e-8
+CaptureHighpass: enabled=false level_i32=1 level_f32=200.0
+CaptureSidetone: enabled=false level_i32=2500 level_f32=1.0255998e-8
+CapturePreview: enabled=false level_i32=0 level_f32=1.0255998e-8
+CaptureVolume: i32=1 f32=10.0
+RenderPresetList? i32=-860488832 f32=0.0
+=== PID 0x056C
+DeviceInitialize = true
+SetCaptureDevice = true
+RenderBassBoost: enabled=true level_i32=40 level_f32=1.0255998e-8
+RenderNormalization: enabled=false level_i32=0 level_f32=1.0255998e-8
+RenderVocalClarity: enabled=false level_i32=50 level_f32=1.0255998e-8
+CaptureNoiseReduction: enabled=true level_i32=60 level_f32=1.0255998e-8
+CaptureNormalization: enabled=false level_i32=100 level_f32=1.0255998e-8
+CaptureVoiceGate: enabled=false level_i32=1 level_f32=-50.0
+CaptureVocalClarity: enabled=false level_i32=100 level_f32=1.0255998e-8
+CaptureHighpass: enabled=false level_i32=1 level_f32=200.0
+CaptureSidetone: enabled=false level_i32=2500 level_f32=1.0255998e-8
+CapturePreview: enabled=false level_i32=0 level_f32=1.0255998e-8
+CaptureVolume: i32=1 f32=10.0
+RenderPresetList? i32=-860391280 f32=0.0

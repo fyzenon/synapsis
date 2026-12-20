@@ -1,0 +1,2 @@
+WIRED pid=0x056B endpoints: render 70% unmuted 'Speakers (Razer Kraken V4 USB - Game)' found=true | capture 75% unmuted 'Microphone (Razer Kraken V4 USB - Chat)' found=true
+DONGLE pid=0x056C endpoints: render 34% unmuted 'Speakers (Razer Kraken V4 - Game)' found=true | capture 75% unmuted 'Microphone (Razer Kraken V4 - Chat)' found=true

@@ -1,0 +1,109 @@
+{
+  "r2": {
+    "exit": 0,
+    "profiles_saved": [
+      "Default",
+      "Night Shift"
+    ],
+    "profile_ids_saved": [
+      "profile-9aa1014829dc-0",
+      "profile-9aa101483aa8-1"
+    ],
+    "profiles_ok": true,
+    "active_name": "Default",
+    "active_ok": true,
+    "macros_saved": [],
+    "layers_saved": [
+      [
+        "Starfield",
+        "Starlight"
+      ],
+      [
+        "Aurora Wash",
+        "Gradient"
+      ]
+    ],
+    "all_kinds": [
+      "Static",
+      "Breathing",
+      "Starlight",
+      "Gradient"
+    ],
+    "old_kind_count": 0,
+    "old_kind_strings_in_file": {
+      "AudioVisualizer": 0,
+      "Mood": 0,
+      "ScreenSync": 0
+    },
+    "old_fields_in_file": {
+      "visualizer": 0,
+      "chroma_apps": 0,
+      "extra_virtual_pids": 0,
+      "app_presets": 0,
+      "connect": 0
+    },
+    "log_errors": [],
+    "log_scans": [
+      "[00:00.012] INFO HID scan (read-only, no handles opened): 39 interfaces, 10 Razer."
+    ]
+  },
+  "r4": {
+    "exit": 0,
+    "profiles_saved": [
+      "Default",
+      "Night Shift",
+      "Round 4 Custom"
+    ],
+    "profile_ids_saved": [
+      "profile-bfb716332dc0-0",
+      "profile-bfb71633497c-1",
+      "round4-custom"
+    ],
+    "profiles_ok": true,
+    "active_name": "Round 4 Custom",
+    "active_ok": true,
+    "macros_saved": [
+      "Round 4 Macro"
+    ],
+    "layers_saved": [
+      [
+        "Synced Layer",
+        "Static"
+      ],
+      [
+        "Audio Layer",
+        "Static"
+      ],
+      [
+        "Star Layer",
+        "Starlight"
+      ]
+    ],
+    "all_kinds": [
+      "Breathing",
+      "Breathing",
+      "Static",
+      "Static",
+      "Static",
+      "Static",
+      "Starlight"
+    ],
+    "old_kind_count": 0,
+    "old_kind_strings_in_file": {
+      "AudioVisualizer": 0,
+      "Mood": 0,
+      "ScreenSync": 0
+    },
+    "old_fields_in_file": {
+      "visualizer": 0,
+      "chroma_apps": 0,
+      "extra_virtual_pids": 0,
+      "app_presets": 0,
+      "connect": 0
+    },
+    "log_errors": [],
+    "log_scans": [
+      "[00:00.011] INFO HID scan (read-only, no handles opened): 39 interfaces, 10 Razer."
+    ]
+  }
+}

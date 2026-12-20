@@ -1,0 +1,8 @@
+b'W' 1 init True setcap True nr True 60 preview True bass 40
+b'D' 1 init True setcap True nr True 60 preview True bass 40
+b'W' 2 init True setcap True nr True 60 preview True bass 40
+b'D' 2 init True setcap True nr True 60 preview True bass 40
+setpreview W false True get False
+setpreview W true True get True
+setpreview W false True get False
+setpreview D false True get False W get False

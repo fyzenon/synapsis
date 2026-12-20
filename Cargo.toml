@@ -1,0 +1,56 @@
+[package]
+name = "synapsis"
+version = "0.1.0"
+edition = "2021"
+description = "Clean-room Rust control studio for Razer devices, combining Synapse and Chroma workflows."
+license = "MIT"
+
+[lib]
+name = "synapsis"
+path = "src/lib.rs"
+
+[[bin]]
+name = "synapsis"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["glow", "wgpu", "default_fonts", "x11", "wayland"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows = { version = "0.58.0", features = [
+    "Win32_Foundation",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+strip = true
+
+# The GNU toolchain here has no assembler for raw-dylib import library generation.
+# This shim keeps the windows-link macro surface and links against rustlib import libs.
+[patch.crates-io]
+windows-link = { path = "vendor/windows-link" }
+webbrowser = { path = "vendor/webbrowser" }

@@ -1,0 +1,627 @@
+{
+  "exit": 0,
+  "duration_s": 30.63,
+  "source_writes": {
+    "data_dir_logs": [
+      "synapsis.log",
+      "synapsis.log.1",
+      "synapsis-frames.log",
+      "synapsis-frames.log.1"
+    ],
+    "data_dir_state": [
+      "state.json",
+      "state.json.tmp (renamed to state.json)",
+      "state.json.bak",
+      "window.json"
+    ],
+    "data_dir_exports": [
+      "exports/profile.json",
+      "exports/import-profile.json (read only)",
+      "exports/backup.json",
+      "exports/import-backup.json (read only)",
+      "exports/pre-reset-backup.json"
+    ],
+    "cli_check_paths": [
+      "--self-check: %TEMP%/synapsis-selfcheck-<pid>/ (+ data/state.json, profile.json; removed at end)",
+      "--hid-snapshot-capture <PATH>: the path given on the command line",
+      "unit tests: %TEMP%/synapsis-test-* (removed at end)"
+    ],
+    "overrides": [
+      "--data-dir <PATH> / SYNAPSIS_DATA_DIR: replaces the default data folder (%APPDATA%/Synapsis) for all data-dir files above"
+    ],
+    "source_files": [
+      "src/console.rs: log_handle (synapsis.log append)",
+      "src/core/state.rs: Store::save_now, save_window_state, export_profile, export_all",
+      "src/driver/mod.rs: append_rotated_log_line_with_cap (synapsis.log / synapsis-frames.log + .1)",
+      "src/app/profiles.rs: exports/profile.json, backup.json, import-profile.json, import-backup.json",
+      "src/app/settings.rs: exports/backup.json, import-backup.json",
+      "src/app/mod.rs: exports/pre-reset-backup.json",
+      "src/main.rs: self-check temp folder, --hid-snapshot-capture path"
+    ]
+  },
+  "test_data_files_after_close": [
+    {
+      "path": "state.json",
+      "size": 9961
+    },
+    {
+      "path": "state.json.bak",
+      "size": 9961
+    },
+    {
+      "path": "synapsis.log",
+      "size": 940
+    },
+    {
+      "path": "window.json",
+      "size": 67
+    },
+    {
+      "path": "exports\\profile.json",
+      "size": 6958
+    }
+  ],
+  "app_rw_handles_observed": {
+    "test data folder (allowed)": [
+      "\\\\?\\C:\\Users\\joema\\Downloads\\synapsis\\verification\\r6-tmp\\write-audit\\data\\synapsis.log"
+    ],
+    "outside allowed roots": [
+      "\\\\?\\C:\\Users\\joema\\AppData\\Local\\AMD\\DxcCache\\709ac74f.3c44a7db.71efbc0e.f38ae44d.3.parc",
+      "\\\\?\\C:\\Users\\joema\\AppData\\Local\\AMD\\DxcCache\\709ac74f.3c44a7db.a4a986a3.f38ae44d.3.parc",
+      "\\\\?\\C:\\Users\\joema\\AppData\\Local\\AMD\\VkCache\\C725FF4CCF1C28CBBE14397F3A97AA63.parc",
+      "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\6F75932F-7DFC-4FB0-B4B8-12DE1AC415DA_VEN_1002&DEV_7590&SUBSYS_5408&REV_C0.dxcache",
+      "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\6F75932F-7DFC-4FB0-B4B8-12DE1AC415DA_VEN_1002&DEV_7590&SUBSYS_5408&REV_C0.dxcache-shm",
+      "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\6F75932F-7DFC-4FB0-B4B8-12DE1AC415DA_VEN_1002&DEV_7590&SUBSYS_5408&REV_C0.dxcache-wal",
+      "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\F4EB2D6C-ED2B-4BDD-AD9D-F913287E6768.dxcache",
+      "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\F4EB2D6C-ED2B-4BDD-AD9D-F913287E6768.dxcache-shm",
+      "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\F4EB2D6C-ED2B-4BDD-AD9D-F913287E6768.dxcache-wal"
+    ]
+  },
+  "harness_files_written_in_project": [
+    "verification/_r6_audit.py (helper script, not app)",
+    "screenshots/round6-write-audit-effects.png (screenshot helper, not app)",
+    "verification/round6-write-audit.json (this report)"
+  ],
+  "app_ro_handles_observed_count": 9,
+  "app_rw_handle_details": {
+    "\\\\?\\C:\\Users\\joema\\Downloads\\synapsis\\verification\\r6-tmp\\write-audit\\data\\synapsis.log": {
+      "rw": true,
+      "access": [
+        "0x120194"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    },
+    "\\\\?\\C:\\Users\\joema\\AppData\\Local\\AMD\\VkCache\\C725FF4CCF1C28CBBE14397F3A97AA63.parc": {
+      "rw": true,
+      "access": [
+        "0x12019f"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    },
+    "\\\\?\\C:\\Users\\joema\\AppData\\Local\\AMD\\DxcCache\\709ac74f.3c44a7db.a4a986a3.f38ae44d.3.parc": {
+      "rw": true,
+      "access": [
+        "0x12019f"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    },
+    "\\\\?\\C:\\Users\\joema\\AppData\\Local\\AMD\\DxcCache\\709ac74f.3c44a7db.71efbc0e.f38ae44d.3.parc": {
+      "rw": true,
+      "access": [
+        "0x12019f"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    },
+    "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\6F75932F-7DFC-4FB0-B4B8-12DE1AC415DA_VEN_1002&DEV_7590&SUBSYS_5408&REV_C0.dxcache": {
+      "rw": true,
+      "access": [
+        "0x12019f"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    },
+    "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\6F75932F-7DFC-4FB0-B4B8-12DE1AC415DA_VEN_1002&DEV_7590&SUBSYS_5408&REV_C0.dxcache-wal": {
+      "rw": true,
+      "access": [
+        "0x12019f"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    },
+    "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\6F75932F-7DFC-4FB0-B4B8-12DE1AC415DA_VEN_1002&DEV_7590&SUBSYS_5408&REV_C0.dxcache-shm": {
+      "rw": true,
+      "access": [
+        "0x12019f"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    },
+    "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\F4EB2D6C-ED2B-4BDD-AD9D-F913287E6768.dxcache": {
+      "rw": true,
+      "access": [
+        "0x12019f"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    },
+    "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\F4EB2D6C-ED2B-4BDD-AD9D-F913287E6768.dxcache-wal": {
+      "rw": true,
+      "access": [
+        "0x12019f"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    },
+    "\\\\?\\C:\\Users\\joema\\AppData\\Local\\D3DSCache\\26ab9340026841a0\\F4EB2D6C-ED2B-4BDD-AD9D-F913287E6768.dxcache-shm": {
+      "rw": true,
+      "access": [
+        "0x12019f"
+      ],
+      "seen": [
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "startup",
+        "profile-save",
+        "effects-edit",
+        "profile-export",
+        "window-resize"
+      ]
+    }
+  },
+  "recent_modifications": {
+    "project_minus_data_folder": [
+      {
+        "path": "C:/Users/joema/Downloads/synapsis\\verification\\r6-tmp\\audit-output.txt",
+        "mtime": 1797710535.5840683,
+        "size": 0
+      },
+      {
+        "path": "C:/Users/joema/Downloads/synapsis\\screenshots\\round6-write-audit-effects.png",
+        "mtime": 1797710559.3039868,
+        "size": 206579
+      }
+    ],
+    "downloads_minus_project": [],
+    "program_files": [],
+    "program_files_x86": [
+      {
+        "path": "C:/Program Files (x86)\\Steam\\appcache\\avatarcache\\27\\27dbfa1981630f5bb29fdbf3a54bba1315ca0fcb_medium.jpg",
+        "mtime": 1797710560.0,
+        "size": 1921
+      },
+      {
+        "path": "C:/Program Files (x86)\\CyberPower PowerPanel Personal\\service_logger.txt",
+        "mtime": 1797710565.7887285,
+        "size": 4512833
+      },
+      {
+        "path": "C:/Program Files (x86)\\CyberPower PowerPanel Personal\\assets\\PPPE_Db.db",
+        "mtime": 1797710566.8806877,
+        "size": 1060864
+      }
+    ],
+    "windows": [
+      {
+        "path": "C:/Windows\\System32\\winevt\\Logs\\Microsoft-Windows-Windows Defender%4Operational.evtx",
+        "mtime": 1797710558.7506545,
+        "size": 3149824
+      },
+      {
+        "path": "C:/Windows\\System32\\DriverStore\\FileRepository\\amdfendr.inf_amd64_0288bf46e63c035a\\AMD\\AppHistoryDumps\\R-gpu-0-g10-c9-2026-12-8-23-20-17-812.log",
+        "mtime": 1797710544.184426,
+        "size": 240472
+      }
+    ],
+    "appdata_synapsis": [],
+    "appdata_roaming": [
+      {
+        "path": "C:\\Users\\joema\\AppData\\Roaming\\Freebuff\\companion-usage.json",
+        "mtime": 1797710566.7973402,
+        "size": 73
+      },
+      {
+        "path": "C:\\Users\\joema\\AppData\\Roaming\\Freebuff\\Partitions\\freebuff-hosted-v1-7d4bae52a92aa6d9df066d362b06bcfa8b5d657fb2c638fbfaebb57d6ef2f272\\Network\\Cookies",
+        "mtime": 1797710536.9846287,
+        "size": 20480
+      },
+      {
+        "path": "C:\\Users\\joema\\AppData\\Roaming\\Freebuff\\Partitions\\freebuff-hosted-v1-7d4bae52a92aa6d9df066d362b06bcfa8b5d657fb2c638fbfaebb57d6ef2f272\\Network\\Cookies-journal",
+        "mtime": 1797710536.9856293,
+        "size": 0
+      }
+    ],
+    "localappdata_amd": [],
+    "localappdata_d3dscache": [],
+    "temp_synapsis": []
+  },
+  "appdata_synapsis_exists": true,
+  "appdata_synapsis_before_count": 2,
+  "appdata_synapsis_after_count": 2
+}

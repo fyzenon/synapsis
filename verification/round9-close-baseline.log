@@ -1,0 +1,5 @@
+Windows audio updated (playback 'Speakers (Razer Kraken V4 USB - Game)', microphone 'Microphone (Razer Kraken V4 USB - Chat)').
+pid=0x056B render 70 unmuted 'Speakers (Razer Kraken V4 USB - Game)' found=true | capture 75 unmuted 'Microphone (Razer Kraken V4 USB - Chat)' found=true
+pid=0x056C render 34 unmuted 'Speakers (Razer Kraken V4 - Game)' found=true | capture 75 unmuted 'Microphone (Razer Kraken V4 - Chat)' found=true
+pid=0x056B render 70 unmuted 'Speakers (Razer Kraken V4 USB - Game)' found=true | capture 75 unmuted 'Microphone (Razer Kraken V4 USB - Chat)' found=true
+pid=0x056C render 34 unmuted 'Speakers (Razer Kraken V4 - Game)' found=true | capture 75 unmuted 'Microphone (Razer Kraken V4 - Chat)' found=true

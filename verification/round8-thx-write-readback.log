@@ -1,0 +1,85 @@
+DLL version: b'1.1.42.1'
+DeviceInitialize: True
+SetCaptureDevice: True
+STATE initial: {'spatial': True, 'nr': True, 'nr_level': 60, 'norm': False, 'norm_level': 100, 'gate': False, 'gate_db': -50.0}
+INIT HID 0x1E: cmd=0x1e status=0x02 seq=0x00 flag=0x80 cmd_echo=0x80 count=1 data=[00] raw=[02 02 60 00 00 00 05 00 80 80 1e 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 79 00]
+INIT endpoint JSON: registry error: [WinError 2] The system cannot find the file specified
+
+=== SPATIAL test: off -> 0x1E/JSON -> on ===
+STATE spatial before: {'spatial': True, 'nr': True, 'nr_level': 60, 'norm': False, 'norm_level': 100, 'gate': False, 'gate_db': -50.0}
+  SetRenderSpatialProcessing(False) -> True
+STATE spatial off: {'spatial': False, 'nr': True, 'nr_level': 60, 'norm': False, 'norm_level': 100, 'gate': False, 'gate_db': -50.0}
+  PASS spatial off read-back: got False, expected False
+  OFF HID 0x1E: cmd=0x1e status=0x02 seq=0x00 flag=0x80 cmd_echo=0x80 count=1 data=[00] raw=[02 02 60 00 00 00 05 00 80 80 1e 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 79 00]
+  OFF endpoint JSON: registry error: [WinError 2] The system cannot find the file specified
+  SetRenderSpatialProcessing(True) -> True
+STATE spatial restored: {'spatial': True, 'nr': True, 'nr_level': 60, 'norm': False, 'norm_level': 100, 'gate': False, 'gate_db': -50.0}
+  PASS spatial restored read-back: got True, expected True
+  ON HID 0x1E: cmd=0x1e status=0x02 seq=0x00 flag=0x80 cmd_echo=0x80 count=1 data=[00] raw=[02 02 60 00 00 00 05 00 80 80 1e 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 79 00]
+  ON endpoint JSON: registry error: [WinError 2] The system cannot find the file specified
+
+=== MIC NOISE REDUCTION test ===
+STATE nr before: {'spatial': True, 'nr': True, 'nr_level': 60, 'norm': False, 'norm_level': 100, 'gate': False, 'gate_db': -50.0}
+  SetCaptureNoiseReduction(flip) -> True
+  PASS noise reduction flipped: got False, expected False
+  SetCaptureNoiseReduction(restore) -> True
+  PASS noise reduction restored: got True, expected True
+  SetCaptureNoiseReductionLevel(45) -> True
+  PASS noise reduction level write: got 45, expected 45
+  SetCaptureNoiseReductionLevel(60 restore) -> True
+  PASS noise reduction level restored: got 60, expected 60
+
+=== MIC VOLUME NORMALIZATION test ===
+STATE norm before: {'spatial': True, 'nr': True, 'nr_level': 60, 'norm': False, 'norm_level': 100, 'gate': False, 'gate_db': -50.0}
+  SetCaptureNormalizationLevel(80) -> True
+  PASS normalization level write: got 80, expected 80
+  SetCaptureNormalization(True) -> True
+  PASS normalization enabled write: got True, expected True
+  SetCaptureNormalizationLevel(100 restore) -> True
+  SetCaptureNormalization(restore) -> True
+  PASS normalization restored enabled: got False, expected False
+  PASS normalization restored level: got 100, expected 100
+
+=== MIC SENSITIVITY (voice gate) test ===
+STATE gate before: {'spatial': True, 'nr': True, 'nr_level': 60, 'norm': False, 'norm_level': 100, 'gate': False, 'gate_db': -50.0}
+  SetCaptureVoiceGateLevel(-40.0) -> True
+  PASS voice gate level write: got -40.0, expected -40.0
+  SetCaptureVoiceGate(True) -> True
+  PASS voice gate enabled write: got True, expected True
+  SetCaptureVoiceGateLevel(-50.0 restore) -> True
+  SetCaptureVoiceGate(restore) -> True
+  PASS voice gate restored enabled: got False, expected False
+  PASS voice gate restored level: got -50.0, expected -50.0
+
+=== FINAL restore check ===
+STATE final: {'spatial': True, 'nr': True, 'nr_level': 60, 'norm': False, 'norm_level': 100, 'gate': False, 'gate_db': -50.0}
+  PASS final spatial: got True, expected True
+  PASS final nr: got True, expected True
+  PASS final nr_level: got 60, expected 60
+  PASS final norm: got False, expected False
+  PASS final norm_level: got 100, expected 100
+  PASS final gate: got False, expected False
+  PASS final gate_db: got -50.0, expected -50.0
+FINAL HID 0x1E: cmd=0x1e status=0x02 seq=0x00 flag=0x80 cmd_echo=0x80 count=1 data=[00] raw=[02 02 60 00 00 00 05 00 80 80 1e 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 79 00]
+FINAL endpoint JSON: registry error: [WinError 2] The system cannot find the file specified
+DeviceTerminate: True
+ALL_PASS
+DeviceInitialize: True
+
+== 0x9E/0x1E HID test ==
+before: 0x1E=[00] json={'sequenceNumber': 9, 'spatialEnabled': True, 'presetName': 'Custom', 'spatialProcessingMode': 'Headphones5', 'bassBoostEnabled': True, 'bassBoost': 40, 'dialogEnhancementEnabled': False, 'drcEnabled': False}
+set 0x9E=0: ['reply status=0x02 raw=[02 02 60 00 00 00 05 00 80 80 9e 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f9 00]']
+after 0x9E=0: 0x1E=[00] json={'sequenceNumber': 9, 'spatialEnabled': True, 'presetName': 'Custom', 'spatialProcessingMode': 'Headphones5', 'bassBoostEnabled': True, 'bassBoost': 40, 'dialogEnhancementEnabled': False, 'drcEnabled': False}
+set 0x9E=1: ['reply status=0x02 raw=[02 02 60 00 00 00 05 00 80 80 9e 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f9 00]']
+after 0x9E=1: 0x1E=[01] json={'sequenceNumber': 9, 'spatialEnabled': True, 'presetName': 'Custom', 'spatialProcessingMode': 'Headphones5', 'bassBoostEnabled': True, 'bassBoost': 40, 'dialogEnhancementEnabled': False, 'drcEnabled': False}
+THX spatial: True
+DeviceInitialize: True
+
+== THX spatial setter vs 0x1E test (0x1E should be 1 now) ==
+before (spatial on): 0x1E=[01] json={'sequenceNumber': 9, 'spatialEnabled': True, 'presetName': 'Custom', 'spatialProcessingMode': 'Headphones5', 'bassBoostEnabled': True, 'bassBoost': 40, 'dialogEnhancementEnabled': False, 'drcEnabled': False}
+SetRenderSpatialProcessing(False): True
+GetRenderSpatialProcessing: False
+after spatial off: 0x1E=[01] json={'sequenceNumber': 9, 'spatialEnabled': True, 'presetName': 'Custom', 'spatialProcessingMode': 'Headphones5', 'bassBoostEnabled': True, 'bassBoost': 40, 'dialogEnhancementEnabled': False, 'drcEnabled': False}
+SetRenderSpatialProcessing(True): True
+GetRenderSpatialProcessing: True
+after spatial restored: 0x1E=[01] json={'sequenceNumber': 9, 'spatialEnabled': True, 'presetName': 'Custom', 'spatialProcessingMode': 'Headphones5', 'bassBoostEnabled': True, 'bassBoost': 40, 'dialogEnhancementEnabled': False, 'drcEnabled': False}

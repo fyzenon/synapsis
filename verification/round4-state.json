@@ -1,0 +1,652 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "id": "profile-bfb716332dc0-0",
+      "name": "Default",
+      "description": "",
+      "color": [
+        68,
+        240,
+        138
+      ],
+      "linked_apps": [],
+      "restore_on_exit": false,
+      "device_settings": {
+        "det-056B": {
+          "lighting": {
+            "enabled": true,
+            "brightness": 100,
+            "effect": {
+              "kind": "Breathing",
+              "params": {
+                "color1": [
+                  68,
+                  240,
+                  138
+                ],
+                "color2": [
+                  45,
+                  212,
+                  239
+                ],
+                "two_colors": false,
+                "random_color": false,
+                "speed": 1.0,
+                "direction": "LeftToRight",
+                "reactive_mode": "Medium"
+              }
+            },
+            "idle_dim_seconds": 300,
+            "dim_brightness": 20,
+            "sleep_on_display_off": true
+          },
+          "performance": {
+            "dpi_stages": [
+              800,
+              1600,
+              3200,
+              6400
+            ],
+            "active_dpi_stage": 1,
+            "polling_rate": 1000,
+            "lift_off": 2,
+            "surface": "Auto",
+            "acceleration": false,
+            "smart_reel": true,
+            "scroll_mode": "Tactile",
+            "game_mode": false,
+            "snap_tap": false,
+            "rapid_trigger": false,
+            "rapid_trigger_sensitivity": 1.0,
+            "actuation_mm": 1.2,
+            "reset_mm": 0.4,
+            "hypershift": true,
+            "onboard_profiles": 1,
+            "wireless_power_save": true,
+            "sleep_minutes": 5,
+            "idle_lighting_minutes": 5,
+            "low_battery_threshold": 15
+          },
+          "audio": {
+            "master_volume": 70,
+            "master_muted": false,
+            "game_chat_balance": 0,
+            "bass_boost": false,
+            "bass_boost_level": 40,
+            "sound_normalization": false,
+            "sound_normalization_level": 30,
+            "voice_clarity": false,
+            "voice_clarity_level": 40,
+            "spatial_audio": true,
+            "spatial_mode": "Competitive",
+            "eq_preset": "Game",
+            "eq_bands": [
+              -4.0,
+              -1.0,
+              1.0,
+              2.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              2.0
+            ],
+            "mic_volume": 75,
+            "mic_muted": false,
+            "mic_sidetone": false,
+            "mic_sidetone_level": 50,
+            "mic_voice_clarity": false,
+            "mic_voice_clarity_level": 60,
+            "mic_ambient_noise_reduction": true,
+            "mic_anr_level": 80,
+            "mic_sensitivity": 2,
+            "mic_eq_mode": "MicBoost",
+            "mic_volume_normalization": false,
+            "wireless_timeout_min": 0,
+            "haptics_enabled": false,
+            "haptics_intensity": 60,
+            "haptic_source": "Off"
+          },
+          "controls": [
+            {
+              "id": "mic_mute_button",
+              "label": "Mic Mute Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "volume_wheel",
+              "label": "Volume Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "game___chat_wheel",
+              "label": "Game / Chat Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "power_button",
+              "label": "Power Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            }
+          ]
+        },
+        "det-056C": {
+          "lighting": {
+            "enabled": true,
+            "brightness": 100,
+            "effect": {
+              "kind": "Breathing",
+              "params": {
+                "color1": [
+                  68,
+                  240,
+                  138
+                ],
+                "color2": [
+                  45,
+                  212,
+                  239
+                ],
+                "two_colors": false,
+                "random_color": false,
+                "speed": 1.0,
+                "direction": "LeftToRight",
+                "reactive_mode": "Medium"
+              }
+            },
+            "idle_dim_seconds": 300,
+            "dim_brightness": 20,
+            "sleep_on_display_off": true
+          },
+          "performance": {
+            "dpi_stages": [
+              800,
+              1600,
+              3200,
+              6400
+            ],
+            "active_dpi_stage": 1,
+            "polling_rate": 1000,
+            "lift_off": 2,
+            "surface": "Auto",
+            "acceleration": false,
+            "smart_reel": true,
+            "scroll_mode": "Tactile",
+            "game_mode": false,
+            "snap_tap": false,
+            "rapid_trigger": false,
+            "rapid_trigger_sensitivity": 1.0,
+            "actuation_mm": 1.2,
+            "reset_mm": 0.4,
+            "hypershift": true,
+            "onboard_profiles": 1,
+            "wireless_power_save": true,
+            "sleep_minutes": 5,
+            "idle_lighting_minutes": 5,
+            "low_battery_threshold": 15
+          },
+          "audio": {
+            "master_volume": 70,
+            "master_muted": false,
+            "game_chat_balance": 0,
+            "bass_boost": false,
+            "bass_boost_level": 40,
+            "sound_normalization": false,
+            "sound_normalization_level": 30,
+            "voice_clarity": false,
+            "voice_clarity_level": 40,
+            "spatial_audio": true,
+            "spatial_mode": "Competitive",
+            "eq_preset": "Game",
+            "eq_bands": [
+              -4.0,
+              -1.0,
+              1.0,
+              2.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              2.0
+            ],
+            "mic_volume": 75,
+            "mic_muted": false,
+            "mic_sidetone": false,
+            "mic_sidetone_level": 50,
+            "mic_voice_clarity": false,
+            "mic_voice_clarity_level": 60,
+            "mic_ambient_noise_reduction": true,
+            "mic_anr_level": 80,
+            "mic_sensitivity": 2,
+            "mic_eq_mode": "MicBoost",
+            "mic_volume_normalization": false,
+            "wireless_timeout_min": 0,
+            "haptics_enabled": false,
+            "haptics_intensity": 60,
+            "haptic_source": "Off"
+          },
+          "controls": [
+            {
+              "id": "mic_mute_button",
+              "label": "Mic Mute Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "volume_wheel",
+              "label": "Volume Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "game___chat_wheel",
+              "label": "Game / Chat Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "power_button",
+              "label": "Power Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "profile-bfb71633497c-1",
+      "name": "Night Shift",
+      "description": "Low-light colours for late sessions.",
+      "color": [
+        162,
+        104,
+        255
+      ],
+      "linked_apps": [],
+      "restore_on_exit": false,
+      "device_settings": {}
+    },
+    {
+      "id": "round4-custom",
+      "name": "Round 4 Custom",
+      "description": "Profile with removed effect kinds.",
+      "color": [
+        88,
+        130,
+        255
+      ],
+      "linked_apps": [],
+      "restore_on_exit": false,
+      "device_settings": {
+        "det-056B": {
+          "lighting": {
+            "enabled": true,
+            "brightness": 72,
+            "effect": {
+              "kind": "ScreenSync",
+              "params": {
+                "color1": [
+                  11,
+                  22,
+                  33
+                ],
+                "color2": [
+                  44,
+                  55,
+                  66
+                ],
+                "two_colors": true,
+                "random_color": false,
+                "speed": 1.0,
+                "direction": "LeftToRight",
+                "reactive_mode": "Medium"
+              }
+            },
+            "idle_dim_seconds": 300,
+            "dim_brightness": 20,
+            "sleep_on_display_off": true
+          },
+          "performance": {
+            "dpi_stages": [
+              800,
+              1600,
+              3200,
+              6400
+            ],
+            "active_dpi_stage": 1,
+            "polling_rate": 1000,
+            "lift_off": 2,
+            "surface": "Auto",
+            "acceleration": false,
+            "smart_reel": true,
+            "scroll_mode": "Tactile",
+            "game_mode": false,
+            "snap_tap": false,
+            "rapid_trigger": false,
+            "rapid_trigger_sensitivity": 1.0,
+            "actuation_mm": 1.2,
+            "reset_mm": 0.4,
+            "hypershift": true,
+            "onboard_profiles": 1,
+            "wireless_power_save": true,
+            "sleep_minutes": 5,
+            "idle_lighting_minutes": 5,
+            "low_battery_threshold": 15
+          },
+          "audio": {
+            "master_volume": 70,
+            "master_muted": false,
+            "game_chat_balance": 0,
+            "bass_boost": false,
+            "bass_boost_level": 40,
+            "sound_normalization": false,
+            "sound_normalization_level": 30,
+            "voice_clarity": false,
+            "voice_clarity_level": 40,
+            "spatial_audio": true,
+            "spatial_mode": "Competitive",
+            "eq_preset": "Game",
+            "eq_bands": [
+              -4.0,
+              -1.0,
+              1.0,
+              2.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              2.0
+            ],
+            "mic_volume": 75,
+            "mic_muted": false,
+            "mic_sidetone": false,
+            "mic_sidetone_level": 50,
+            "mic_voice_clarity": false,
+            "mic_voice_clarity_level": 60,
+            "mic_ambient_noise_reduction": true,
+            "mic_anr_level": 80,
+            "mic_sensitivity": 2,
+            "mic_eq_mode": "MicBoost",
+            "mic_volume_normalization": false,
+            "wireless_timeout_min": 0,
+            "haptics_enabled": false,
+            "haptics_intensity": 60,
+            "haptic_source": "Off"
+          },
+          "controls": [
+            {
+              "id": "mic_mute_button",
+              "label": "Mic Mute Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "volume_wheel",
+              "label": "Volume Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "game___chat_wheel",
+              "label": "Game / Chat Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "power_button",
+              "label": "Power Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            }
+          ]
+        },
+        "det-056C": {
+          "lighting": {
+            "enabled": true,
+            "brightness": 100,
+            "effect": {
+              "kind": "Mood",
+              "params": {
+                "color1": [
+                  10,
+                  20,
+                  30
+                ],
+                "speed": 1.0
+              }
+            },
+            "idle_dim_seconds": 300,
+            "dim_brightness": 20,
+            "sleep_on_display_off": true
+          },
+          "performance": {
+            "dpi_stages": [
+              800,
+              1600,
+              3200,
+              6400
+            ],
+            "active_dpi_stage": 1,
+            "polling_rate": 1000,
+            "lift_off": 2,
+            "surface": "Auto",
+            "acceleration": false,
+            "smart_reel": true,
+            "scroll_mode": "Tactile",
+            "game_mode": false,
+            "snap_tap": false,
+            "rapid_trigger": false,
+            "rapid_trigger_sensitivity": 1.0,
+            "actuation_mm": 1.2,
+            "reset_mm": 0.4,
+            "hypershift": true,
+            "onboard_profiles": 1,
+            "wireless_power_save": true,
+            "sleep_minutes": 5,
+            "idle_lighting_minutes": 5,
+            "low_battery_threshold": 15
+          },
+          "audio": {
+            "master_volume": 70,
+            "master_muted": false,
+            "game_chat_balance": 0,
+            "bass_boost": false,
+            "bass_boost_level": 40,
+            "sound_normalization": false,
+            "sound_normalization_level": 30,
+            "voice_clarity": false,
+            "voice_clarity_level": 40,
+            "spatial_audio": true,
+            "spatial_mode": "Competitive",
+            "eq_preset": "Game",
+            "eq_bands": [
+              -4.0,
+              -1.0,
+              1.0,
+              2.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              2.0
+            ],
+            "mic_volume": 75,
+            "mic_muted": false,
+            "mic_sidetone": false,
+            "mic_sidetone_level": 50,
+            "mic_voice_clarity": false,
+            "mic_voice_clarity_level": 60,
+            "mic_ambient_noise_reduction": true,
+            "mic_anr_level": 80,
+            "mic_sensitivity": 2,
+            "mic_eq_mode": "MicBoost",
+            "mic_volume_normalization": false,
+            "wireless_timeout_min": 0,
+            "haptics_enabled": false,
+            "haptics_intensity": 60,
+            "haptic_source": "Off"
+          },
+          "controls": [
+            {
+              "id": "mic_mute_button",
+              "label": "Mic Mute Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "volume_wheel",
+              "label": "Volume Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "game___chat_wheel",
+              "label": "Game / Chat Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "power_button",
+              "label": "Power Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "active_profile_id": "round4-custom",
+  "macros": [
+    {
+      "id": "r4-m1",
+      "name": "Round 4 Macro",
+      "description": "User macro kept from Round 4.",
+      "events": [
+        {
+          "delay_ms": 50,
+          "kind": {
+            "Text": "hello"
+          }
+        }
+      ],
+      "repeat": "PlayOnce",
+      "repeat_count": 2,
+      "assigned_to": "",
+      "color": [
+        45,
+        212,
+        239
+      ]
+    }
+  ],
+  "studio": {
+    "layers": [
+      {
+        "id": "r4-l1",
+        "name": "Synced Layer",
+        "effect": {
+          "kind": "Mood",
+          "params": {
+            "mood": "Calm",
+            "sensitivity": 1.0
+          }
+        },
+        "blend": "Normal",
+        "opacity": 1.0,
+        "enabled": true,
+        "locked": false,
+        "mask": []
+      },
+      {
+        "id": "r4-l2",
+        "name": "Audio Layer",
+        "effect": {
+          "kind": "AudioVisualizer",
+          "params": {
+            "source": "Simulated"
+          }
+        },
+        "blend": "Add",
+        "opacity": 0.8,
+        "enabled": true,
+        "locked": false,
+        "mask": []
+      },
+      {
+        "id": "r4-l3",
+        "name": "Star Layer",
+        "effect": {
+          "kind": "Starlight",
+          "params": {
+            "color1": [
+              166,
+              242,
+              255
+            ],
+            "color2": [
+              255,
+              98,
+              204
+            ],
+            "speed": 1.0
+          }
+        },
+        "blend": "Add",
+        "opacity": 0.82,
+        "enabled": true,
+        "locked": false,
+        "mask": []
+      }
+    ],
+    "paint": []
+  },
+  "linked_games": [],
+  "settings": {
+    "audio_guard": false,
+    "block_during_games": false,
+    "auto_switch_games": true
+  }
+}

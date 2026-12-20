@@ -1,0 +1,18 @@
+   Compiling synapsis v0.1.0 (C:\Users\joema\Downloads\synapsis)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.81s
+     Running `target\debug\r9probe.exe`
+init=true setcap=true term=
+RenderBassBoost baseline enable=true
+RenderNormalization baseline enable=false
+RenderBassBoost enable: base=true set(false)=true read=false restore(true)=true final=true
+RenderNormalization enable: base=false set(true)=true read=true restore(false)=true final=false
+RenderVocalClarity enable: base=false set(true)=true read=true restore(false)=true final=false
+CaptureVocalClarity enable: base=false set(true)=true read=true restore(false)=true final=false
+RenderBassBoostLevel: base=40 set_f32(0.25)=true read=39 set_i32(25)=true read=25
+  restore via i32(40)=true read=40
+RenderNormalizationLevel: base=0 set_f32(0.25)=true read=39 set_i32(25)=true read=25
+  restore via i32(0)=true read=0
+RenderVocalClarityLevel: base=50 set_f32(0.25)=true read=39 set_i32(25)=true read=25
+  restore via i32(50)=true read=50
+CaptureVocalClarityLevel: base=100 set_f32(0.25)=true read=39 set_i32(25)=true read=25
+  restore via i32(100)=true read=100

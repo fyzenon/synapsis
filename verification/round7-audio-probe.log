@@ -1,0 +1,334 @@
+Synapsis Round 7 audio probe - GET COMMANDS ONLY, no value writes
+This log lists every HID interface the Kraken V4 (0x056B) and dongle (0x056C) expose, then sends every GET query.
+Wired frames use flag 0x00; dongle-forwarded frames use flag 0x80. No SET command is sent.
+Razer Kraken interfaces found: 10
+IFACE #0 pid=0x056B path=\\?\hid#vid_1532&pid_056b&mi_05&col01#9&3ff7c0e&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant vendor-defined device" user_page=0x0000 usage=0x0000 caps=usage_page 0xFF13 usage 0x0001 in=62 out=62 feat=0
+IFACE #1 pid=0x056B path=\\?\hid#vid_1532&pid_056b&mi_05&col02#9&3ff7c0e&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant consumer control device" user_page=0x0000 usage=0x0000 caps=usage_page 0x000C usage 0x0001 in=2 out=0 feat=0
+IFACE #2 pid=0x056B path=\\?\hid#vid_1532&pid_056b&mi_05&col03#9&3ff7c0e&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant headset" user_page=0x0000 usage=0x0000 caps=usage_page 0x000B usage 0x0005 in=2 out=2 feat=0
+IFACE #3 pid=0x056B path=\\?\hid#vid_1532&pid_056b&mi_05&col04#9&3ff7c0e&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant vendor-defined device" user_page=0x0000 usage=0x0000 caps=usage_page 0xFF14 usage 0x0001 in=64 out=64 feat=9
+IFACE #4 pid=0x056B path=\\?\hid#vid_1532&pid_056b&mi_05&col05#9&3ff7c0e&0&0004#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant device" user_page=0x0000 usage=0x0000 caps=usage_page 0x0059 usage 0x0001 in=0 out=0 feat=51
+IFACE #5 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col01#8&159b7f&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant vendor-defined device" user_page=0x0000 usage=0x0000 caps=usage_page 0xFF13 usage 0x0001 in=62 out=62 feat=0
+IFACE #6 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col02#8&159b7f&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant consumer control device" user_page=0x0000 usage=0x0000 caps=usage_page 0x000C usage 0x0001 in=2 out=0 feat=0
+IFACE #7 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col03#8&159b7f&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant headset" user_page=0x0000 usage=0x0000 caps=usage_page 0x000B usage 0x0005 in=2 out=2 feat=0
+IFACE #8 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col04#8&159b7f&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant vendor-defined device" user_page=0x0000 usage=0x0000 caps=usage_page 0xFF14 usage 0x0001 in=64 out=64 feat=9
+IFACE #9 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col05#8&159b7f&0&0004#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant device" user_page=0x0000 usage=0x0000 caps=usage_page 0x0059 usage 0x0001 in=0 out=0 feat=51
+
+=== WIRED 0x056B FF14 GET-ONLY PROBE ===
+PROBE [serial] cmd=0x00 payload= seq=0x00 flag=0x00
+  TX 02 00 60 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 66 00
+  RX 02 02 60 00 00 00 13 00 80 80 00 01 0f 38 36 32 36 31 35 44 33 33 36 30 30 30 31 36 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 34 00
+  => status=0x02 echo_cmd=0x00 resp_id=0x01 echo_flag=0x80 len=15 data=[38 36 32 36 31 35 44 33 33 36 30 30 30 31 36] accepted=true
+PROBE [edition] cmd=0x01 payload= seq=0x01 flag=0x00
+  TX 02 00 61 00 00 00 04 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 66 00
+  RX 02 02 61 00 00 00 05 00 80 80 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 67 00
+  => status=0x02 echo_cmd=0x01 resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [firmware] cmd=0x02 payload= seq=0x02 flag=0x00
+  TX 02 00 62 00 00 00 04 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 66 00
+  RX 02 02 62 00 00 00 08 00 80 80 02 01 04 01 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 68 00
+  => status=0x02 echo_cmd=0x02 resp_id=0x01 echo_flag=0x80 len=4 data=[01 06 00 00] accepted=true
+PROBE [anc_status_level] cmd=0x12 payload= seq=0x03 flag=0x00
+  TX 02 00 63 00 00 00 04 00 00 00 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 77 00
+  RX 02 05 63 00 00 00 05 00 80 80 12 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 70 00
+  => status=0x05 echo_cmd=0x12 resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=false
+PROBE [eq_preset] cmd=0x13 payload= seq=0x04 flag=0x00
+  TX 02 00 64 00 00 00 04 00 00 00 13 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 71 00
+  RX 02 02 64 00 00 00 05 00 80 80 13 01 01 07 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 77 00
+  => status=0x02 echo_cmd=0x13 resp_id=0x01 echo_flag=0x80 len=1 data=[07] accepted=true
+PROBE [eq_bands_bare] cmd=0x15 payload= seq=0x05 flag=0x00
+  TX 02 00 65 00 00 00 04 00 00 00 15 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 76 00
+  RX 02 02 65 00 00 00 0e 00 80 80 15 01 0a 01 02 01 fe 00 02 03 01 01 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 75 00
+  => status=0x02 echo_cmd=0x15 resp_id=0x01 echo_flag=0x80 len=10 data=[01 02 01 fe 00 02 03 01 01 ff] accepted=true
+PROBE [eq_bands_profile0] cmd=0x15 payload=00 seq=0x06 flag=0x00
+  TX 02 00 66 00 00 00 05 00 00 00 15 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 75 00
+  RX 02 02 66 00 00 00 0e 00 80 80 15 01 0a 01 02 01 fe 00 02 03 01 01 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 76 00
+  => status=0x02 echo_cmd=0x15 resp_id=0x01 echo_flag=0x80 len=10 data=[01 02 01 fe 00 02 03 01 01 ff] accepted=true
+PROBE [mic_eq_preset] cmd=0x16 payload= seq=0x07 flag=0x00
+  TX 02 00 67 00 00 00 04 00 00 00 16 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 77 00
+  RX 02 02 67 00 00 00 05 00 80 80 16 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 77 00
+  => status=0x02 echo_cmd=0x16 resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=true
+PROBE [mic_eq_bands] cmd=0x17 payload= seq=0x08 flag=0x00
+  TX 02 00 68 00 00 00 04 00 00 00 17 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 79 00
+  RX 02 05 68 00 00 00 05 00 80 80 17 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7e 00
+  => status=0x05 echo_cmd=0x17 resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=false
+PROBE [sidetone_enable] cmd=0x18 payload= seq=0x09 flag=0x00
+  TX 02 00 69 00 00 00 04 00 00 00 18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 77 00
+  RX 02 02 69 00 00 00 05 00 80 80 18 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 76 00
+  => status=0x02 echo_cmd=0x18 resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [sidetone_level] cmd=0x19 payload= seq=0x0A flag=0x00
+  TX 02 00 6a 00 00 00 04 00 00 00 19 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 75 00
+  RX 02 02 6a 00 00 00 05 00 80 80 19 01 01 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7c 00
+  => status=0x02 echo_cmd=0x19 resp_id=0x01 echo_flag=0x80 len=1 data=[08] accepted=true
+PROBE [eq_group] cmd=0x1D payload= seq=0x0B flag=0x00
+  TX 02 00 6b 00 00 00 04 00 00 00 1d 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 70 00
+  RX 02 05 6b 00 00 00 05 00 80 80 1d 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 77 00
+  => status=0x05 echo_cmd=0x1D resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=false
+PROBE [eq_hardware_enabled_1e] cmd=0x1E payload= seq=0x0C flag=0x00
+  TX 02 00 6c 00 00 00 04 00 00 00 1e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 74 00
+  RX 02 02 6c 00 00 00 05 00 80 80 1e 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 74 00
+  => status=0x02 echo_cmd=0x1E resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=true
+PROBE [wireless_link] cmd=0x20 payload= seq=0x0D flag=0x00
+  TX 02 00 6d 00 00 00 04 00 00 00 20 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 4b 00
+  RX 02 02 6d 00 00 00 05 00 80 80 20 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 4a 00
+  => status=0x02 echo_cmd=0x20 resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [battery] cmd=0x21 payload= seq=0x0E flag=0x00
+  TX 02 00 6e 00 00 00 04 00 00 00 21 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 49 00
+  RX 02 02 6e 00 00 00 05 00 80 80 21 01 01 61 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 29 00
+  => status=0x02 echo_cmd=0x21 resp_id=0x01 echo_flag=0x80 len=1 data=[61] accepted=true
+PROBE [charging] cmd=0x2A payload= seq=0x0F flag=0x00
+  TX 02 00 6f 00 00 00 04 00 00 00 2a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 43 00
+  RX 02 02 6f 00 00 00 05 00 80 80 2a 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 43 00
+  => status=0x02 echo_cmd=0x2A resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=true
+PROBE [auto_power_off] cmd=0x2C payload= seq=0x10 flag=0x00
+  TX 02 00 70 00 00 00 04 00 00 00 2c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 5a 00
+  RX 02 02 70 00 00 00 05 00 80 80 2c 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 5b 00
+  => status=0x02 echo_cmd=0x2C resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [chroma_effect] cmd=0x40 payload= seq=0x11 flag=0x00
+  TX 02 00 71 00 00 00 04 00 00 00 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 37 00
+  RX 02 02 71 00 00 00 04 00 80 80 40 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 36 00
+  => status=0x02 echo_cmd=0x40 resp_id=0x01 echo_flag=0x80 len=0 data=[] accepted=true
+PROBE [brightness] cmd=0x41 payload= seq=0x12 flag=0x00
+  TX 02 00 72 00 00 00 04 00 00 00 41 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 35 00
+  RX 02 02 72 00 00 00 05 00 80 80 41 01 01 41 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 75 00
+  => status=0x02 echo_cmd=0x41 resp_id=0x01 echo_flag=0x80 len=1 data=[41] accepted=true
+PROBE [brightness_onoff] cmd=0x43 payload= seq=0x13 flag=0x00
+  TX 02 00 73 00 00 00 04 00 00 00 43 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 36 00
+  RX 02 05 73 00 00 00 05 00 80 80 43 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 31 00
+  => status=0x05 echo_cmd=0x43 resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=false
+PROBE [mic_mute] cmd=0x55 payload= seq=0x14 flag=0x00
+  TX 02 00 74 00 00 00 04 00 00 00 55 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 27 00
+  RX 02 02 74 00 00 00 05 00 80 80 55 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 26 00
+  => status=0x02 echo_cmd=0x55 resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [game_chat_old_guess] cmd=0x5C payload= seq=0x15 flag=0x00
+  TX 02 00 75 00 00 00 04 00 00 00 5c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 2f 00
+  RX 02 05 75 00 00 00 05 00 80 80 5c 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 28 00
+  => status=0x05 echo_cmd=0x5C resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=false
+PROBE [game_chat_balance] cmd=0xE5 payload= seq=0x16 flag=0x00
+  TX 02 00 76 00 00 00 04 00 00 00 e5 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 95 00
+  RX 02 02 76 00 00 00 05 00 80 80 e5 01 01 0a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9e 00
+  => status=0x02 echo_cmd=0xE5 resp_id=0x01 echo_flag=0x80 len=1 data=[0a] accepted=true
+PROBE [game_chat_balance_arg0] cmd=0xE5 payload=00 seq=0x17 flag=0x00
+  TX 02 00 77 00 00 00 05 00 00 00 e5 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 94 00
+  RX 02 02 77 00 00 00 05 00 80 80 e5 01 01 0a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9f 00
+  => status=0x02 echo_cmd=0xE5 resp_id=0x01 echo_flag=0x80 len=1 data=[0a] accepted=true
+PROBE [eq_slot_metadata] cmd=0x60 payload= seq=0x18 flag=0x00
+  TX 02 00 78 00 00 00 04 00 00 00 60 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1e 00
+  RX 02 05 78 00 00 00 05 00 80 80 60 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 19 00
+  => status=0x05 echo_cmd=0x60 resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=false
+PROBE [audio_prompts_or_balance2] cmd=0x65 payload= seq=0x19 flag=0x00
+  TX 02 00 79 00 00 00 04 00 00 00 65 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1a 00
+  RX 02 05 79 00 00 00 05 00 80 80 65 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1d 00
+  => status=0x05 echo_cmd=0x65 resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=false
+PROBE [audio_prompts2] cmd=0x66 payload= seq=0x1A flag=0x00
+  TX 02 00 7a 00 00 00 04 00 00 00 66 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1a 00
+  RX 02 02 7a 00 00 00 05 00 80 80 66 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1b 00
+  => status=0x02 echo_cmd=0x66 resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [audio_function_button] cmd=0x6A payload= seq=0x1B flag=0x00
+  TX 02 00 7b 00 00 00 04 00 00 00 6a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 17 00
+  RX 02 05 7b 00 00 00 05 00 80 80 6a 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 10 00
+  => status=0x05 echo_cmd=0x6A resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=false
+PROBE [wireless_timeout] cmd=0xAC payload= seq=0x1C flag=0x00
+  TX 02 00 7c 00 00 00 04 00 00 00 ac 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 d6 00
+  RX 02 02 7c 00 00 00 05 00 80 80 ac 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 d7 00
+  => status=0x02 echo_cmd=0xAC resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [eq_preset_repeat] cmd=0x13 payload= seq=0x1D flag=0x00
+  TX 02 00 7d 00 00 00 04 00 00 00 13 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 68 00
+  RX 02 02 7d 00 00 00 05 00 80 80 13 01 01 07 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6e 00
+  => status=0x02 echo_cmd=0x13 resp_id=0x01 echo_flag=0x80 len=1 data=[07] accepted=true
+PROBE [eq_bands_repeat] cmd=0x15 payload= seq=0x1E flag=0x00
+  TX 02 00 7e 00 00 00 04 00 00 00 15 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6d 00
+  RX 02 02 7e 00 00 00 0e 00 80 80 15 01 0a 01 02 01 fe 00 02 03 01 01 ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6e 00
+  => status=0x02 echo_cmd=0x15 resp_id=0x01 echo_flag=0x80 len=10 data=[01 02 01 fe 00 02 03 01 01 ff] accepted=true
+PROBE [mic_eq_preset_repeat] cmd=0x16 payload= seq=0x1F flag=0x00
+  TX 02 00 7f 00 00 00 04 00 00 00 16 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6f 00
+  RX 02 02 7f 00 00 00 05 00 80 80 16 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6f 00
+  => status=0x02 echo_cmd=0x16 resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=true
+PROBE [sidetone_enable_repeat] cmd=0x18 payload= seq=0x00 flag=0x00
+  TX 02 00 60 00 00 00 04 00 00 00 18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7e 00
+  RX 02 02 60 00 00 00 05 00 80 80 18 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7f 00
+  => status=0x02 echo_cmd=0x18 resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [sidetone_level_repeat] cmd=0x19 payload= seq=0x01 flag=0x00
+  TX 02 00 61 00 00 00 04 00 00 00 19 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7e 00
+  RX 02 02 61 00 00 00 05 00 80 80 19 01 01 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 77 00
+  => status=0x02 echo_cmd=0x19 resp_id=0x01 echo_flag=0x80 len=1 data=[08] accepted=true
+PROBE [mic_mute_repeat] cmd=0x55 payload= seq=0x02 flag=0x00
+  TX 02 00 62 00 00 00 04 00 00 00 55 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 31 00
+  RX 02 02 62 00 00 00 05 00 80 80 55 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 30 00
+  => status=0x02 echo_cmd=0x55 resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [game_chat_balance_repeat] cmd=0xE5 payload= seq=0x03 flag=0x00
+  TX 02 00 63 00 00 00 04 00 00 00 e5 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 80 00
+  RX 02 02 63 00 00 00 05 00 80 80 e5 01 01 0a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 8b 00
+  => status=0x02 echo_cmd=0xE5 resp_id=0x01 echo_flag=0x80 len=1 data=[0a] accepted=true
+PROBE [wireless_timeout_repeat] cmd=0xAC payload= seq=0x04 flag=0x00
+  TX 02 00 64 00 00 00 04 00 00 00 ac 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ce 00
+  RX 02 02 64 00 00 00 05 00 80 80 ac 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 cf 00
+  => status=0x02 echo_cmd=0xAC resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+
+=== DONGLE 0x056C FF14 GET-ONLY PROBE (flag 0x80) ===
+PROBE [link_check_firmware] cmd=0x02 payload= seq=0x00 flag=0x80
+  TX 02 00 60 00 00 00 04 00 00 80 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 e4 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [serial] cmd=0x00 payload= seq=0x01 flag=0x80
+  TX 02 00 61 00 00 00 04 00 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 e7 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [edition] cmd=0x01 payload= seq=0x02 flag=0x80
+  TX 02 00 62 00 00 00 04 00 00 80 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 e5 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [anc_status_level] cmd=0x12 payload= seq=0x03 flag=0x80
+  TX 02 00 63 00 00 00 04 00 00 80 12 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f7 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [eq_preset] cmd=0x13 payload= seq=0x04 flag=0x80
+  TX 02 00 64 00 00 00 04 00 00 80 13 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f1 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [eq_bands_bare] cmd=0x15 payload= seq=0x05 flag=0x80
+  TX 02 00 65 00 00 00 04 00 00 80 15 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f6 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [eq_bands_profile0] cmd=0x15 payload=00 seq=0x06 flag=0x80
+  TX 02 00 66 00 00 00 05 00 00 80 15 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f5 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [mic_eq_preset] cmd=0x16 payload= seq=0x07 flag=0x80
+  TX 02 00 67 00 00 00 04 00 00 80 16 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f7 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [mic_eq_bands] cmd=0x17 payload= seq=0x08 flag=0x80
+  TX 02 00 68 00 00 00 04 00 00 80 17 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f9 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [sidetone_enable] cmd=0x18 payload= seq=0x09 flag=0x80
+  TX 02 00 69 00 00 00 04 00 00 80 18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f7 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [sidetone_level] cmd=0x19 payload= seq=0x0A flag=0x80
+  TX 02 00 6a 00 00 00 04 00 00 80 19 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f5 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [eq_group] cmd=0x1D payload= seq=0x0B flag=0x80
+  TX 02 00 6b 00 00 00 04 00 00 80 1d 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f0 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [eq_hardware_enabled_1e] cmd=0x1E payload= seq=0x0C flag=0x80
+  TX 02 00 6c 00 00 00 04 00 00 80 1e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f4 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [wireless_link] cmd=0x20 payload= seq=0x0D flag=0x80
+  TX 02 00 6d 00 00 00 04 00 00 80 20 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 cb 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [battery] cmd=0x21 payload= seq=0x0E flag=0x80
+  TX 02 00 6e 00 00 00 04 00 00 80 21 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 c9 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [charging] cmd=0x2A payload= seq=0x0F flag=0x80
+  TX 02 00 6f 00 00 00 04 00 00 80 2a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 c3 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [auto_power_off] cmd=0x2C payload= seq=0x10 flag=0x80
+  TX 02 00 70 00 00 00 04 00 00 80 2c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 da 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [chroma_effect] cmd=0x40 payload= seq=0x11 flag=0x80
+  TX 02 00 71 00 00 00 04 00 00 80 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 b7 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [brightness] cmd=0x41 payload= seq=0x12 flag=0x80
+  TX 02 00 72 00 00 00 04 00 00 80 41 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 b5 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [brightness_onoff] cmd=0x43 payload= seq=0x13 flag=0x80
+  TX 02 00 73 00 00 00 04 00 00 80 43 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 b6 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [mic_mute] cmd=0x55 payload= seq=0x14 flag=0x80
+  TX 02 00 74 00 00 00 04 00 00 80 55 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 a7 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [game_chat_old_guess] cmd=0x5C payload= seq=0x15 flag=0x80
+  TX 02 00 75 00 00 00 04 00 00 80 5c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 af 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [game_chat_balance] cmd=0xE5 payload= seq=0x16 flag=0x80
+  TX 02 00 76 00 00 00 04 00 00 80 e5 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 15 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [game_chat_balance_arg0] cmd=0xE5 payload=00 seq=0x17 flag=0x80
+  TX 02 00 77 00 00 00 05 00 00 80 e5 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 14 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [eq_slot_metadata] cmd=0x60 payload= seq=0x18 flag=0x80
+  TX 02 00 78 00 00 00 04 00 00 80 60 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9e 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [audio_prompts_or_balance2] cmd=0x65 payload= seq=0x19 flag=0x80
+  TX 02 00 79 00 00 00 04 00 00 80 65 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9a 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [audio_prompts2] cmd=0x66 payload= seq=0x1A flag=0x80
+  TX 02 00 7a 00 00 00 04 00 00 80 66 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9a 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [audio_function_button] cmd=0x6A payload= seq=0x1B flag=0x80
+  TX 02 00 7b 00 00 00 04 00 00 80 6a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 97 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+PROBE [wireless_timeout] cmd=0xAC payload= seq=0x1C flag=0x80
+  TX 02 00 7c 00 00 00 04 00 00 80 ac 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 56 00
+  => NO MATCHING REPLY: No reply from the headset. Check that it is powered on and linked.
+
+=== WIRED 0x056B FF13 COLLECTION (usage 0xFF13) ===
+caps in=62 out=62 feat=0 (no 64-byte report output; read-only input check)
+Sending GET queries on FF13 is not possible with the 64-byte report-0x02 frame: FF13 output report length is 62 bytes, not 64.
+No writes were made to FF13.
+
+PROBE COMPLETE - GET commands only; no SET command was sent.
+Separate write/read-back/restore verification log: verification/round7-audio-write-readback.log (not read-only; it writes test values and restores them).
+=== APPENDIX: SECOND PROBE RUN (headset linked wirelessly to dongle 0x056C; wired cable not present) ===
+Synapsis Round 7 audio probe - GET COMMANDS ONLY, no value writes
+This log lists every HID interface the Kraken V4 (0x056B) and dongle (0x056C) expose, then sends GET queries.
+Razer Kraken interfaces found: 5
+IFACE #0 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col01#8&159b7f&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant vendor-defined device" user_page=0x0000 usage=0x0000 caps=usage_page 0xFF13 usage 0x0001 in=62 out=62 feat=0
+IFACE #1 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col02#8&159b7f&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant consumer control device" user_page=0x0000 usage=0x0000 caps=usage_page 0x000C usage 0x0001 in=2 out=0 feat=0
+IFACE #2 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col03#8&159b7f&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant headset" user_page=0x0000 usage=0x0000 caps=usage_page 0x000B usage 0x0005 in=2 out=2 feat=0
+IFACE #3 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col04#8&159b7f&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant vendor-defined device" user_page=0x0000 usage=0x0000 caps=usage_page 0xFF14 usage 0x0001 in=64 out=64 feat=9
+IFACE #4 pid=0x056C path=\\?\hid#vid_1532&pid_056c&mi_05&col05#8&159b7f&0&0004#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  product="HID-compliant device" user_page=0x0000 usage=0x0000 caps=usage_page 0x0059 usage 0x0001 in=0 out=0 feat=51
+Wired 0x056B FF14 interface not found.
+
+=== DONGLE 0x056C FF14 GET-ONLY PROBE (flag 0x80) ===
+PROBE [link_check_firmware] cmd=0x02 payload= seq=0x00 flag=0x80
+  TX 02 00 60 00 00 00 04 00 00 80 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 e4 00
+  RX 02 02 60 00 00 00 08 00 80 80 02 01 04 01 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6a 00
+  => status=0x02 echo_cmd=0x02 resp_id=0x01 echo_flag=0x80 len=4 data=[01 06 00 00] accepted=true
+PROBE [eq_preset] cmd=0x13 payload= seq=0x01 flag=0x80
+  TX 02 00 61 00 00 00 04 00 00 80 13 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f4 00
+  RX 02 02 61 00 00 00 05 00 80 80 13 01 01 07 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 72 00
+  => status=0x02 echo_cmd=0x13 resp_id=0x01 echo_flag=0x80 len=1 data=[07] accepted=true
+PROBE [mic_eq_preset] cmd=0x16 payload= seq=0x02 flag=0x80
+  TX 02 00 62 00 00 00 04 00 00 80 16 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 f2 00
+  RX 02 02 62 00 00 00 05 00 80 80 16 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 72 00
+  => status=0x02 echo_cmd=0x16 resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=true
+PROBE [sidetone_enable] cmd=0x18 payload= seq=0x03 flag=0x80
+  TX 02 00 63 00 00 00 04 00 00 80 18 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 fd 00
+  RX 02 02 63 00 00 00 05 00 80 80 18 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7c 00
+  => status=0x02 echo_cmd=0x18 resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [sidetone_level] cmd=0x19 payload= seq=0x04 flag=0x80
+  TX 02 00 64 00 00 00 04 00 00 80 19 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 fb 00
+  RX 02 02 64 00 00 00 05 00 80 80 19 01 01 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 72 00
+  => status=0x02 echo_cmd=0x19 resp_id=0x01 echo_flag=0x80 len=1 data=[08] accepted=true
+PROBE [thx_or_eq_enabled] cmd=0x1E payload= seq=0x05 flag=0x80
+  TX 02 00 65 00 00 00 04 00 00 80 1e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 fd 00
+  RX 02 02 65 00 00 00 05 00 80 80 1e 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7d 00
+  => status=0x02 echo_cmd=0x1E resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=true
+PROBE [battery] cmd=0x21 payload= seq=0x06 flag=0x80
+  TX 02 00 66 00 00 00 04 00 00 80 21 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 c1 00
+  RX 02 02 66 00 00 00 05 00 80 80 21 01 01 5e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1e 00
+  => status=0x02 echo_cmd=0x21 resp_id=0x01 echo_flag=0x80 len=1 data=[5e] accepted=true
+PROBE [wireless_link] cmd=0x20 payload= seq=0x07 flag=0x80
+  TX 02 00 67 00 00 00 04 00 00 80 20 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 c1 00
+  RX 02 02 67 00 00 00 05 00 80 80 20 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 41 00
+  => status=0x02 echo_cmd=0x20 resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=true
+PROBE [mic_mute] cmd=0x55 payload= seq=0x08 flag=0x80
+  TX 02 00 68 00 00 00 04 00 00 80 55 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 bb 00
+  RX 02 02 68 00 00 00 05 00 80 80 55 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 3a 00
+  => status=0x02 echo_cmd=0x55 resp_id=0x01 echo_flag=0x80 len=1 data=[00] accepted=true
+PROBE [game_chat_balance] cmd=0x5C payload= seq=0x09 flag=0x80
+  TX 02 00 69 00 00 00 04 00 00 80 5c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 b3 00
+  RX 02 05 69 00 00 00 05 00 80 80 5c 01 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 34 00
+  => status=0x05 echo_cmd=0x5C resp_id=0x01 echo_flag=0x80 len=1 data=[01] accepted=false
+PROBE [game_chat_balance_e5] cmd=0xE5 payload= seq=0x0A flag=0x80
+  TX 02 00 6a 00 00 00 04 00 00 80 e5 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 09 00
+  RX 02 02 6a 00 00 00 05 00 80 80 e5 01 01 0a 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 82 00
+  => status=0x02 echo_cmd=0xE5 resp_id=0x01 echo_flag=0x80 len=1 data=[0a] accepted=true
+
+PROBE COMPLETE - GET commands only; no SET command was sent.

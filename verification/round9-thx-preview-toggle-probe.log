@@ -1,0 +1,11 @@
+init True setcap True get True
+false1 True get False
+after .5s False
+true True get True
+after .3s True
+false2 True get False
+after .5s False
+false3 True get False
+after .5s False
+init2 True get False
+false4 True get False

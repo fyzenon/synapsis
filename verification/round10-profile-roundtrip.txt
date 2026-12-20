@@ -1,0 +1,142 @@
+Round 10 profile round-trip: Synapse keys, values, read-back and limits
+=======================================================================
+Date: 2026-12-19
+Binary: dist/synapsis.exe (11,506,176 bytes, SHA-256 0f7113c652e4c4182a4e5a1900b6866341e9bb6f21c4f71ab2c1c10a09e7a6c7)
+Hardware: Razer Kraken V4 (Wired) 0x056B, plugged for the whole pass. The
+Razer Kraken V4 dongle 0x056C was present but had no linked headset (link
+check got no answer), so no dongle value was changed or read back.
+Data folder: %TEMP%/synapsis-r10-gui (copy of the test state, not the real
+user state). Logs: verification/round10-profile-runA-load.log,
+round10-profile-runB-restart-replug.log, round10-profile-runC-restore.log.
+
+Method
+------
+The app was started with the final binary and its --data-dir flag. Run A
+loaded the profile "Round10 Full" on the live wired headset. Run B closed
+the app, started it again, loaded "Baseline Reset", then simulated a wired
+detach and attach with SYNAPSIS_HID_SNAPSHOT and --inject-device-event
+arrive/remove while the headset stayed physically plugged, and loaded
+"Round10 Full" again. Every written value was read back with a GET query,
+a THX V3 getter, a Windows endpoint read or the Windows endpoint read-back
+inside Apply. Run C loaded the transient "Curve Reset" profile (Custom
+preset with the baseline curve) and then "Baseline Reset" to restore the
+baseline values. The dongle 0x056C stayed unlinked throughout; profile
+load logged its lighting failure and audio skip and changed nothing on it.
+
+Synapse Kraken V4 key -> Synapsis field / command / result
+----------------------------------------------------------
+| Synapse key | Synapsis field | Command and read-back | Result |
+| --- | --- | --- | --- |
+| lighting effect, colour, brightness | profile device lighting: effect, color1/2, speed, brightness, switch | Wired 0x056B: 9-LED direct RGB frame (class 0x0F, id 0x03) + static effect 0xC0 + brightness 0xC1; HID status 0x02 | Set and ack read back; no lighting GET getter exists |
+| audioEqualizer | audio.eq_preset, audio.eq_bands[10] | HID 0x13 GET / 0x93 SET; 0x15 GET / 0x95 SET (Custom selected with 0x93 0xFF first) | Set; GET read-back matched |
+| game/chat balance (0xE4/0xE5) | audio.game_chat_balance 0..20 | HID 0xE5 GET / 0xE4 SET | Set; GET read-back matched |
+| micEqualizer | audio.mic_eq_preset | HID 0x16 GET / 0x96 SET (Mic boost, Broadcast, Conference) | Preset set and read back; custom mic EQ bands have no confirmed command (GET 0x17 rejected 0x05) |
+| micSideTone | audio.sidetone_enabled, audio.sidetone_level 0..15 | HID 0x18/0x19 GET, 0x98/0x99 SET | Set; GET read-back matched |
+| headset microphone mute | audio.mic_mute | HID 0x55 GET / 0xE9 SET | Set; GET read-back matched |
+| micAmbientNoiseReduction | thx.mic_noise_cancellation, thx.mic_noise_cancellation_level (THX 10..60, UI 10..100) | THX V3 Get/SetCaptureNoiseReduction(+Level) | Set; THX getter read-back matched |
+| micSensitivity | thx.mic_sensitivity_enabled, thx.mic_sensitivity_step 1..5 (-60..-20 dB) | THX V3 Get/SetCaptureVoiceGate(+Level) | Set; THX getter read-back matched |
+| micVolumeNormalization | thx.mic_normalization_enabled, thx.mic_normalization_level | THX V3 Get/SetCaptureNormalization(+Level) | Set; THX getter read-back matched |
+| micVoiceClarity | thx.mic_voice_clarity_enabled, thx.mic_voice_clarity_level | THX V3 Get/SetCaptureVocalClarity(+Level) | Set; THX getter read-back matched |
+| micPreview | thx.mic_preview_enabled | THX V3 Get/SetCapturePreview | Set; THX getter read-back matched |
+| micHighPassFilter | thx.mic_highpass_enabled, thx.mic_highpass_hz | THX V3 Get/SetCaptureHighpass(+Level) | Set; THX getter read-back matched |
+| bassBoost | thx.bass_boost_enabled, thx.bass_boost_level | THX V3 Get/SetRenderBassBoost(+Level) | Set; THX getter read-back matched |
+| soundNormalization | thx.normalization_enabled, thx.normalization_level | THX V3 Get/SetRenderNormalization(+Level) | Set; THX getter read-back matched |
+| voiceClarity | thx.voice_clarity_enabled, thx.voice_clarity_level | THX V3 Get/SetRenderVocalClarity(+Level) | Set; THX getter read-back matched |
+| thxSpatialAudio | thx.spatial_audio_enabled | THX V3 Get/SetRenderSpatialProcessing; HID 0x9E speaker EQ status + 0x1E GET | Set; THX getter and HID 0x1E read-back matched |
+| volume (render / capture) | audio.playback_volume, audio.playback_muted, audio.mic_volume, audio.mic_muted | Windows Core Audio endpoints (Game render, Chat capture) with read-back in write_volume | Set; Windows endpoint read-back matched |
+| display name | device_settings.display_name | state.json only | Saved and reloaded: "Round10 Studio" |
+| performance (polling rate, DPI stages) | device performance fields | No confirmed Kraken V4 command | Saved in state/profile; load reports SKIPPED with reason |
+| lighting idle/display-off (`switchOffLighting`) | lighting idle dim/off fields (420 s, 17 %, enabled) | No confirmed HID command | Saved in state/profile; profile-only, skipped on load |
+| haptics (Sensa HD) | haptics fields | No Kraken V4 base-model Sensa HD haptics | Saved in state/profile; load reports SKIPPED with reason |
+| applications | profile auto-switch program rules | App process-name matching only | Saved; no Synapse cloud data read |
+| mappings | controls bindings | No macro/remap keys on Kraken V4 | Profile stores bindings; Controls tab hidden for this headset |
+| powerSaving, notDisturb | not shown as fake controls | No confirmed HID/THX command | Not set; reason: no published command |
+| quickEffects | not implemented | No confirmed protocol/assets | Not set; reason: no confirmed protocol |
+| customSpatialOutput | not implemented | No confirmed native setter mapping | Not set; reason: no confirmed setter mapping |
+| Synapse cloud / on-board memory | not implemented | No Razer cloud sign-in or published on-board command | Not set; reason: no confirmed protocol |
+
+Values read back in Run A and Run B
+-----------------------------------
+Lighting:
+- "Round10 Full": Static colour [255, 64, 0] at brightness 63 %.
+- TX frame LEDs confirmed #A12800 x 9 (9 LEDs in wire order); HID static
+  effect accepted with status 0x02. There is no lighting GET getter, so the
+  read-back is the sent 64-byte frame plus the HID ack, not a device read.
+
+HID:
+- EQ preset Custom, 10 bands [3, -2, 2, 0, -1, 2, 4, 4, -3, 1] dB.
+- Game/chat balance 14/20.
+- Mic EQ Broadcast.
+- Headset microphone mute on.
+- Sidetone on at 11/15.
+- HID 0x1E firmware speaker EQ status on/off final state verified after THX.
+
+THX V3:
+- Spatial Audio off.
+- Bass Boost on at 63/100.
+- Sound Normalization on at 27/100.
+- Voice Clarity on at 72/100.
+- Mic Voice Clarity on at 37/100.
+- Mic high-pass filter on at 120 Hz.
+- Mic preview on.
+- Mic noise cancellation on at THX 30 (UI 46/100).
+- Mic volume normalization on at 64/100.
+- Mic sensitivity 4/5 (-30 dB).
+
+Windows endpoints:
+- Playback 63 %, muted.
+- Microphone 58 %, muted.
+
+State saved in Run A (all fields):
+- display_name "Round10 Studio".
+- Performance 500 Hz and DPI stages [400, 800, 1600].
+- Lighting idle 420 s, 17 %, enabled.
+- Haptics and the remaining AudioSettings/LightingSettings/Performance/
+  profile metadata fields were saved; unit test profile_roundtrip_... checks
+  every field in state and export/import.
+
+Run C restore (Baseline Reset, wired 0x056B)
+--------------------------------------------
+- EQ preset Game, bands [1, 2, 1, -2, 0, 2, 3, 1, 1, -1] dB.
+- Mic EQ Mic boost; headset mic mute off; sidetone off at 8/15; game/chat
+  10/20; HID 0x1E off because THX Spatial Audio is on.
+- THX Spatial Audio on; Bass Boost on at 40/100; Sound Normalization off
+  at 0/100; Voice Clarity off at 50/100; Mic Voice Clarity off at 100/100;
+  mic high-pass off at 200 Hz; mic preview off; mic noise cancellation on
+  at THX 60 (UI 100/100); mic volume normalization off at 100/100; mic
+  sensitivity 2/5 (off, -50 dB).
+- Windows endpoints read back: playback 70 %, unmuted; microphone 75 %,
+  unmuted.
+- Lighting Static green #44F08A at 100 %, HID accepted.
+- Endpoint probe after the pass: wired render 70 % unmuted, capture 75 %
+  unmuted; dongle render 34 % unmuted, capture 75 % unmuted (baseline).
+
+Restart and replug steps
+------------------------
+1. Run A: launch the final binary with the temp data folder, open Profiles,
+   load "Round10 Full", read back all values above, close the app cleanly.
+2. Run B: start the app again (same data folder), load "Baseline Reset" and
+   confirm the baseline read-back. Close the app.
+3. With the headset still plugged, start the app with SYNAPSIS_HID_SNAPSHOT
+   pointing at the snapshot that removes the wired headset and inject a
+   remove event, then start it with the full snapshot and inject an arrive
+   event. The device list refreshed without an app restart. Load "Round10
+   Full" again and read back every value above.
+4. Run C: load the transient "Curve Reset" profile (Custom preset with the
+   baseline curve) and then "Baseline Reset"; confirm the baseline read-back.
+   Close the app cleanly. The endpoint probe after close matched the baseline.
+
+Limits (not claimed as proved)
+------------------------------
+- No lighting GET getter exists for the Kraken V4; lighting read-back is the
+  TX frame plus the HID 0x02 ack. The visible LED colour and motion were not
+  viewed by a person in this pass.
+- The replug in Run B was simulated with the documented SYNAPSIS_HID_SNAPSHOT
+  + --inject-device-event hotplug hook. The headset stayed physically plugged;
+  no physical unplug/replug was done.
+- The dongle 0x056C had no linked headset, so its profile path was not
+  live-tested; it logged a lighting failure and audio skip with no changes.
+- Performance (DPI stages, polling rate), idle lighting, haptics, power
+  saving, Not Disturb, Quick Effects and customSpatialOutput cannot be set
+  because no confirmed command exists for this headset or build. They stay in
+  the profile and load reports SKIPPED with the reason.

@@ -1,0 +1,10 @@
+[package]
+name = "windows-link"
+version = "0.2.1"
+edition = "2021"
+description = "Linking shim for raw-dylib-free GNU builds of Synapsis"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "windows_link"
+path = "src/lib.rs"

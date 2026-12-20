@@ -1,0 +1,6 @@
+[00:00.000] INFO Synapsis started. Scans are read-only; selected actions send HID reports to detected devices.
+[00:00.000] INFO Window: first run, default size 1360x880 (size and position are saved between runs).
+[00:00.000] INFO Renderer: wgpu Vulkan on AMD Radeon RX 9060 XT (DiscreteGpu).
+[00:00.013] INFO HID scan (read-only, no handles opened): 39 interfaces, 10 Razer.
+[00:00.024] INFO Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).
+[00:19.119] INFO Application closed: lighting streams stopped, held HID sessions closed, window 1280x720 at (80, 30) saved.

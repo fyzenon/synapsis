@@ -1,0 +1,28 @@
+wired once
+init True setcap True spatial True
+wired twice
+init1 True init2 True setcap True spatial True
+wired reopen
+init True setcap True spatial True
+init2 True setcap2 False spatial2 True
+wired term_reopen
+init True setcap True spatial True
+term True
+init2 True setcap2 False spatial2 True
+wired init_term_init
+init1 True term1 True
+init2 True setcap2 True spatial2 True
+dongle once
+init True setcap True spatial True
+dongle twice
+init1 True init2 True setcap True spatial True
+dongle reopen
+init True setcap True spatial True
+init2 True setcap2 False spatial2 True
+dongle term_reopen
+init True setcap True spatial True
+term True
+init2 True setcap2 True spatial2 True
+dongle init_term_init
+init1 True term1 True
+init2 True setcap2 True spatial2 True

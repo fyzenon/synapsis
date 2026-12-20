@@ -1,0 +1,39 @@
+   Compiling synapsis v0.1.0 (C:\Users\joema\Downloads\synapsis)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.85s
+     Running `target\debug\r9probe.exe`
+=== PID 0x056B
+endpoints: render 70% unmuted 'Speakers (Razer Kraken V4 USB - Game)' found=true | capture 75% unmuted 'Microphone (Razer Kraken V4 USB - Chat)' found=true
+thx ids: container={6B511AE0-A04A-5511-BA7E-069DF575B834} render={0.0.0.00000000}.{7360771d-4484-4d6d-928e-b95782416f9c} 'Speakers (Razer Kraken V4 USB - Game)' capture={0.0.1.00000000}.{fe41fdda-e13e-4755-a0fe-0933bfdda385} 'Microphone (Razer Kraken V4 USB - Chat)'
+CoInitializeEx hr=HRESULT(0x00000000)
+DeviceInitialize(0x056B) = true
+SetCaptureDevice = true
+RenderSpatialProcessing = true
+RenderBassBoost = true level(f32) = 0.000000010255998
+RenderNormalization = false level(f32) = 0.000000010255998
+RenderVocalClarity = false level(f32) = 0.000000010255998
+CaptureNoiseReduction = true level(f32) = 0.000000010255998
+CaptureNormalization = false level(f32) = 0.000000010255998
+CaptureVoiceGate = false level(f32) = -50
+CaptureVocalClarity = false level(f32) = 0.000000010255998
+CaptureHighpass = false level(f32) = 200
+CaptureVolume(f32?) = 10
+CaptureSidetone = false level(f32) = 0
+CapturePreview = false
+=== PID 0x056C
+endpoints: render 34% unmuted 'Speakers (Razer Kraken V4 - Game)' found=true | capture 75% unmuted 'Microphone (Razer Kraken V4 - Chat)' found=true
+thx ids: container={DCF223DC-E412-5016-9F6D-F977CF00C37F} render={0.0.0.00000000}.{b90f32ab-08fb-45d7-9b12-9a187e734451} 'Speakers (Razer Kraken V4 - Game)' capture={0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8} 'Microphone (Razer Kraken V4 - Chat)'
+CoInitializeEx hr=HRESULT(0x00000000)
+DeviceInitialize(0x056C) = true
+SetCaptureDevice = false
+RenderSpatialProcessing = true
+RenderBassBoost = true level(f32) = 0.000000010255998
+RenderNormalization = false level(f32) = 0.000000010255998
+RenderVocalClarity = false level(f32) = 0.000000010255998
+CaptureNoiseReduction = false level(f32) = 0.000000010255998
+CaptureNormalization = false level(f32) = 0.000000010255998
+CaptureVoiceGate = false level(f32) = 0.00000000000000000000000000000000000000000015
+CaptureVocalClarity = false level(f32) = 0.000000010255998
+CaptureHighpass = false level(f32) = 0.00000000000000000000000000000000000000000015
+CaptureVolume(f32?) = 0.00000000000000000000000000000000000000000015
+CaptureSidetone = false level(f32) = 0.000000010255998
+CapturePreview = false

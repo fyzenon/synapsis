@@ -1,0 +1,12 @@
+init1 True setcap1 True
+opened spatial True nr True nrlevel 60 micclarity False basslevel 40
+init2 True setcap2 True
+reopened spatial True nr True nrlevel 60 micclarity False basslevel 40
+init3 True setcap3 True
+reopened2 spatial True nr True nrlevel 60 micclarity False basslevel 40
+init1 True setcap1 True
+opened spatial True nr True nrlevel 60 micclarity False basslevel 40
+init2 True setcap2 False
+reopened spatial True nr True nrlevel 60 micclarity False basslevel 40
+init3 True setcap3 False
+reopened2 spatial True nr True nrlevel 60 micclarity False basslevel 40

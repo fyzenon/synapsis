@@ -1,0 +1,870 @@
+//! Synapsis entry point: CLI helpers (--help, --version, --self-check, --scan)
+//! and the guarded desktop UI.
+
+// Release builds are Windows GUI programs: a normal launch opens only the app window, with no
+// console window. Command-line runs attach to the parent terminal in `console::prepare`.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod console;
+mod single_instance;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use synapsis::core::catalog;
+use synapsis::core::model::*;
+use synapsis::core::state::{
+    clamp_window_state, data_dir_from_args, export_profile, import_profile, load_window_state, AppData, Store, WindowState,
+    DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
+};
+use synapsis::driver::protocol::*;
+use synapsis::driver::{self, DriverEngine, LogLevel};
+
+const HELP: &str = "\
+Synapsis - clean-room Razer control studio (Synapse + Chroma workflows)
+
+USAGE:
+    synapsis [OPTIONS]
+
+OPTIONS:
+    --help               Show this help and exit
+    --version            Print the version and exit
+    --self-check         Run headless checks in a temporary data folder.
+                         No hardware handles and no audio endpoints are opened.
+    --scan               Read-only HID enumeration (SetupAPI) and process
+                         snapshot. No device handle is opened.
+    --data-dir <PATH>    Use PATH for Synapsis state instead of the default
+                         (SYNAPSIS_DATA_DIR, else %APPDATA%/Synapsis).
+    --page <NAME>        Start the GUI on a page: dashboard, devices, effects,
+                         studio, macros, linked, profiles, connect,
+                         driver-lab or settings.
+
+CHECKS (not features; see README section Checks):
+    --watch-check        Headless check of the live hotplug watch: starts the HID
+                         device watcher, sends synthetic WM_DEVICECHANGE arrival
+                         and removal events to its window and confirms receipt.
+                         No device handle is opened.
+    --inject-device-event <arrive|remove>
+                         Send a synthetic WM_DEVICECHANGE event to the device-watch
+                         window of a running Synapsis. Used with SYNAPSIS_HID_SNAPSHOT
+                         to prove attach/detach refresh without unplugging hardware.
+    --hid-snapshot-capture <PATH>
+                         Write the current read-only HID enumeration (with report
+                         caps) to PATH as JSON for the snapshot check hook.
+
+ENVIRONMENT:
+    SYNAPSIS_RENDERER    wgpu (default on Windows: Vulkan in this build; Direct3D 12
+                         when that wgpu backend is compiled in) or glow (OpenGL).
+                         The other renderer is used as fallback when the first one
+                         cannot start.
+    SYNAPSIS_STREAM_FAIL_FRAME=<n> (check only) Make the next write of live stream
+                         frame #n fail once with a transport error, to prove stream
+                         failure recovery without unplugging hardware. The hook is
+                         consumed after it fires; leave it unset for normal use.
+    SYNAPSIS_HID_SNAPSHOT (check only) Path to a JSON HID snapshot file. When set,
+                         HID scans read the file instead of SetupAPI, so attach and
+                         detach can be exercised on a machine whose devices cannot
+                         be unplugged. Leave it unset in normal use.
+
+SAFETY:
+    Live mode is the normal mode for detected Razer hardware. Device scans are
+    read-only. Optional switches in Settings can pause writes during games or
+    block audio-category HID writes. Synapsis never modifies or closes Razer
+    drivers or apps and never opens audio streams. Kraken V4 base-model volume
+    and mute use Windows audio endpoints only from Devices > Audio (Apply to
+    headset or Read Windows levels), and only when no linked game, known Call of
+    Duty process, or fullscreen foreground app is detected and Audio Guard is off.
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Resolve the data folder first so stdout/stderr can be routed to synapsis.log. This must
+    // run before any printing: a normal launch (no arguments) never attaches a console and
+    // sends stdout/stderr to synapsis.log; a launch with arguments attaches to the parent
+    // terminal console so checks print there.
+    let data_dir = data_dir_from_args(&args);
+    console::prepare(&args, &data_dir.join("synapsis.log"));
+    let mut start_page: Option<String> = None;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--help" | "-h" => {
+                print!("{HELP}");
+                return ExitCode::SUCCESS;
+            }
+            "--version" | "-V" => {
+                println!("synapsis {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
+            "--data-dir" => {
+                if args.get(i + 1).is_some() {
+                    i += 1; // Value was already applied by data_dir_from_args.
+                } else {
+                    eprintln!("--data-dir needs a path.");
+                    return ExitCode::from(2);
+                }
+            }
+            "--page" => {
+                if let Some(p) = args.get(i + 1) {
+                    start_page = Some(p.clone());
+                    i += 1;
+                } else {
+                    eprintln!("--page needs a page name.");
+                    return ExitCode::from(2);
+                }
+            }
+            "--self-check" => {
+                return if self_check() { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            "--scan" => {
+                return if scan_read_only() { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            "--watch-check" => {
+                return if hotplug_watch_check() { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            "--inject-device-event" => {
+                let arg = args.get(i + 1).cloned().unwrap_or_default();
+                let event = match arg.to_ascii_lowercase().as_str() {
+                    "arrive" | "arrival" | "attach" => driver::platform::DeviceEvent::Arrival,
+                    "remove" | "removal" | "detach" => driver::platform::DeviceEvent::Removal,
+                    _ => {
+                        eprintln!("--inject-device-event needs 'arrive' or 'remove'.");
+                        return ExitCode::from(2);
+                    }
+                };
+                return match driver::platform::inject_device_event(event) {
+                    Ok(()) => {
+                        println!(
+                            "Synthetic WM_DEVICECHANGE {} event delivered to the running Synapsis device-watch window.",
+                            arg
+                        );
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("{err}");
+                        ExitCode::from(1)
+                    }
+                };
+            }
+            "--hid-snapshot-capture" => {
+                let Some(path) = args.get(i + 1) else {
+                    eprintln!("--hid-snapshot-capture needs a path.");
+                    return ExitCode::from(2);
+                };
+                return if capture_hid_snapshot(PathBuf::from(path)) {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                };
+            }
+            other => {
+                eprintln!("Unknown option: {other}\nRun synapsis --help for usage.");
+                return ExitCode::from(2);
+            }
+        }
+        i += 1;
+    }
+
+    if let Some(page) = start_page {
+        std::env::set_var("SYNAPSIS_START_PAGE", page);
+    }
+    // One GUI instance per Windows session: a second launch raises the first window and exits
+    // without creating a second window or a second HID session. CLI flags returned above.
+    if !single_instance::acquire() {
+        eprintln!("Synapsis is already running. The existing window was brought to the front; no second HID session was opened.");
+        return ExitCode::SUCCESS;
+    }
+    match run_gui(data_dir) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("Synapsis could not start the window: {err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Pick the best graphics adapter that can present to the window. Hardware adapters always win
+/// over software adapters (the adapter type is the top score term); among adapters of the same
+/// type, Direct3D 12 or Vulkan wins over OpenGL. This keeps the window away from a disabled
+/// integrated GPU, a software rasterizer or a broken OpenGL driver that presents a blank white window.
+fn select_wgpu_adapter(
+    adapters: &[eframe::wgpu::Adapter],
+    surface: Option<&eframe::wgpu::Surface<'_>>,
+) -> Result<eframe::wgpu::Adapter, String> {
+    use eframe::wgpu::{Adapter, Backend, DeviceType};
+    fn backend_score(backend: Backend) -> u32 {
+        match backend {
+            Backend::Dx12 => 5,
+            Backend::Vulkan => 4,
+            Backend::Metal => 3,
+            Backend::Gl => 1,
+            _ => 0,
+        }
+    }
+    fn device_score(kind: DeviceType) -> u32 {
+        match kind {
+            DeviceType::DiscreteGpu => 5,
+            DeviceType::IntegratedGpu => 4,
+            DeviceType::VirtualGpu => 3,
+            DeviceType::Other => 2,
+            DeviceType::Cpu => 1,
+        }
+    }
+    let mut best: Option<(u32, &Adapter)> = None;
+    for adapter in adapters {
+        if let Some(surface) = surface {
+            if !adapter.is_surface_supported(surface) {
+                continue;
+            }
+        }
+        let info = adapter.get_info();
+        let score = device_score(info.device_type) * 100 + backend_score(info.backend) * 10;
+        if best.map_or(true, |(best_score, _)| score > best_score) {
+            best = Some((score, adapter));
+        }
+    }
+    best.map(|(_, adapter)| adapter.clone())
+        .ok_or_else(|| "No graphics adapter can draw to this window.".to_string())
+}
+
+fn wgpu_configuration() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::wgpu;
+    let mut config = eframe::egui_wgpu::WgpuConfiguration::default();
+    config.wgpu_setup = eframe::egui_wgpu::WgpuSetup::CreateNew(eframe::egui_wgpu::WgpuSetupCreateNew {
+        instance_descriptor: wgpu::InstanceDescriptor {
+            // Direct3D 12 and Vulkan only (whatever backends the wgpu crate is compiled with;
+            // this build uses Vulkan). wgpu never uses the OpenGL path, which can stay blank
+            // white on some AMD and hybrid GPU setups. If no such adapter exists, the app falls
+            // back to the OpenGL (glow) renderer.
+            backends: wgpu::Backends::PRIMARY,
+            flags: wgpu::InstanceFlags::from_build_config().with_env(),
+            backend_options: wgpu::BackendOptions::from_env_or_default(),
+        },
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        native_adapter_selector: Some(std::sync::Arc::new(select_wgpu_adapter)),
+        ..Default::default()
+    });
+    config
+}
+
+/// Saved window size and position, clamped to the visible desktop so a window can never come
+/// back off screen. None on a first run or when no valid window.json exists.
+fn saved_window_geometry(data_dir: &std::path::Path) -> Option<WindowState> {
+    let saved = load_window_state(data_dir)?;
+    let (ox, oy, sw, sh) = desktop_bounds();
+    Some(clamp_window_state(&saved, ox, oy, sw, sh))
+}
+
+#[cfg(windows)]
+fn desktop_bounds() -> (f32, f32, f32, f32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    };
+    unsafe {
+        let x = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if w > 0 && h > 0 {
+            (x as f32, y as f32, w as f32, h as f32)
+        } else {
+            (0.0, 0.0, 1920.0, 1080.0)
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn desktop_bounds() -> (f32, f32, f32, f32) {
+    (0.0, 0.0, 1920.0, 1080.0)
+}
+
+fn native_options(renderer: eframe::Renderer, window: Option<WindowState>) -> eframe::NativeOptions {
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])
+        .with_title("Synapsis")
+        .with_app_id("synapsis");
+    viewport = match window {
+        Some(ws) => viewport.with_inner_size([ws.width, ws.height]).with_position([ws.x, ws.y]),
+        None => viewport.with_inner_size([DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT]),
+    };
+    let mut options = eframe::NativeOptions {
+        renderer,
+        viewport,
+        ..Default::default()
+    };
+    options.wgpu_options = wgpu_configuration();
+    options
+}
+
+fn renderer_label(renderer: eframe::Renderer) -> &'static str {
+    match renderer {
+        eframe::Renderer::Glow => "OpenGL",
+        eframe::Renderer::Wgpu => "Direct3D/Vulkan",
+    }
+}
+
+/// Start the GUI. On Windows the wgpu renderer (Direct3D 12 or Vulkan) is tried first and the
+/// OpenGL renderer is the fallback. If the first renderer cannot start, the other one is tried
+/// in the same process. Set SYNAPSIS_RENDERER=glow or SYNAPSIS_RENDERER=wgpu to choose first.
+fn run_gui(data_dir: PathBuf) -> Result<(), String> {
+    let forced = std::env::var("SYNAPSIS_RENDERER").unwrap_or_default().to_ascii_lowercase();
+    let order: Vec<eframe::Renderer> = match forced.as_str() {
+        "glow" | "opengl" | "gl" => vec![eframe::Renderer::Glow, eframe::Renderer::Wgpu],
+        "wgpu" | "dx12" | "vulkan" => vec![eframe::Renderer::Wgpu, eframe::Renderer::Glow],
+        _ => {
+            #[cfg(target_os = "windows")]
+            {
+                vec![eframe::Renderer::Wgpu, eframe::Renderer::Glow]
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                vec![eframe::Renderer::Glow, eframe::Renderer::Wgpu]
+            }
+        }
+    };
+    let mut errors: Vec<String> = Vec::new();
+    let window = saved_window_geometry(&data_dir);
+    for renderer in order {
+        let dir = data_dir.clone();
+        let result = eframe::run_native(
+            "Synapsis",
+            native_options(renderer, window),
+            Box::new(move |cc| Ok(Box::new(synapsis::app::SynapsisApp::new(cc, dir, window)))),
+        );
+        match result {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                eprintln!(
+                    "Synapsis: the {} renderer could not start ({err}); trying the next renderer.",
+                    renderer_label(renderer)
+                );
+                errors.push(format!("{} renderer: {err}", renderer_label(renderer)));
+            }
+        }
+    }
+    Err(errors.join("; "))
+}
+
+fn scan_read_only() -> bool {
+    println!("Synapsis {} - read-only scan", env!("CARGO_PKG_VERSION"));
+    let mut scan_ok = true;
+    match driver::platform::scan_hid_interfaces() {
+        Ok(list) => {
+            let razer: Vec<_> = list.iter().filter(|i| i.vendor_id == 0x1532).collect();
+            println!("HID interfaces total: {} (Razer: {})", list.len(), razer.len());
+            let mut seen_pids: Vec<u16> = Vec::new();
+            for iface in &razer {
+                if !seen_pids.contains(&iface.product_id) {
+                    seen_pids.push(iface.product_id);
+                }
+            }
+            for pid in &seen_pids {
+                let count = razer.iter().filter(|i| i.product_id == *pid).count();
+                let name = catalog::spec_for_pid(*pid)
+                    .map(|s| s.name)
+                    .unwrap_or_else(|| "Unknown Razer HID (generic device will be created)".to_string());
+                println!("  PID 0x{pid:04X}  {name}  [{count} HID path(s)]");
+            }
+            println!("No device handles were opened. No audio endpoints were touched.");
+        }
+        Err(err) => {
+            println!("HID scan unavailable: {err}");
+            scan_ok = false;
+        }
+    }
+    let procs_raw = driver::platform::list_processes();
+    let procs: Vec<String> = procs_raw.iter().map(|p| p.name.to_ascii_lowercase()).collect();
+    let synapse: Vec<&str> = driver::SYNAPSE_PROCESS_NAMES
+        .iter()
+        .copied()
+        .filter(|n| procs.iter().any(|p| p == n))
+        .collect();
+    if synapse.is_empty() {
+        println!("Razer Synapse processes: none detected");
+    } else {
+        println!("Razer Synapse processes detected (Synapsis writes still work): {}", synapse.join(", "));
+    }
+    let data = AppData::default();
+    let games = synapsis::core::state::game_process_names(&data.linked_games);
+    let running_games: Vec<&str> = games.iter().filter(|g| procs.iter().any(|p| p.eq_ignore_ascii_case(g))).map(|s| s.as_str()).collect();
+    if !running_games.is_empty() {
+        println!("Linked or known game processes detected: {}", running_games.join(", "));
+    }
+    let fullscreen = driver::platform::foreground_fullscreen_process(&procs_raw)
+        .filter(|name| !driver::is_ignored_fullscreen_process(name));
+    match &fullscreen {
+        Some(name) => println!(
+            "Foreground fullscreen app detected: {} (treated as a running game: audio endpoints stay closed; pause-in-games applies when ON)",
+            name.to_ascii_lowercase()
+        ),
+        None => println!("Foreground fullscreen app: none detected"),
+    }
+    if running_games.is_empty() && fullscreen.is_none() {
+        println!("Game detection: no game or fullscreen app detected");
+    }
+    scan_ok
+}
+
+/// Check hook (not a feature): write the read-only HID enumeration, including report caps
+/// read through zero-access metadata handles, to a JSON file for SYNAPSIS_HID_SNAPSHOT.
+fn capture_hid_snapshot(path: PathBuf) -> bool {
+    if std::env::var("SYNAPSIS_HID_SNAPSHOT").map(|v| !v.trim().is_empty()).unwrap_or(false) {
+        eprintln!("SYNAPSIS_HID_SNAPSHOT is set. Clear it before capturing a snapshot of the real HID interfaces.");
+        return false;
+    }
+    match driver::platform::scan_hid_interfaces() {
+        Ok(mut list) => {
+            for iface in &mut list {
+                if let Some(caps) = driver::platform::hid_caps(&iface.device_path) {
+                    iface.usage_page = caps.usage_page;
+                    iface.usage = caps.usage;
+                    iface.input_report_len = caps.input_report_len;
+                    iface.output_report_len = caps.output_report_len;
+                    iface.feature_report_len = caps.feature_report_len;
+                }
+            }
+            let razer = list.iter().filter(|i| i.vendor_id == 0x1532).count();
+            let json = match serde_json::to_string_pretty(&list) {
+                Ok(j) => j,
+                Err(e) => {
+                    eprintln!("Snapshot encode failed: {e}");
+                    return false;
+                }
+            };
+            if let Some(parent) = path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+            }
+            match std::fs::write(&path, json) {
+                Ok(()) => {
+                    println!(
+                        "HID snapshot written to {} ({} interfaces, {} Razer). Read-only scan; no report was read or written and no audio endpoint was opened.",
+                        path.display(),
+                        list.len(),
+                        razer
+                    );
+                    true
+                }
+                Err(e) => {
+                    eprintln!("Could not write snapshot: {e}");
+                    false
+                }
+            }
+        }
+        Err(err) => {
+            eprintln!("HID scan failed: {err}");
+            false
+        }
+    }
+}
+
+/// Check hook (not a feature): prove the hotplug watch path without unplugging hardware.
+/// Starts the same HID device watcher the GUI uses, sends synthetic WM_DEVICECHANGE
+/// arrival and removal events to its window and confirms the watcher receives both.
+fn hotplug_watch_check() -> bool {
+    println!(
+        "Synapsis {} - hotplug watch check (synthetic WM_DEVICECHANGE events delivered to the HID device-watch window)",
+        env!("CARGO_PKG_VERSION")
+    );
+    let watcher = driver::platform::DeviceWatcher::start();
+    let mut results: Vec<(bool, String)> = Vec::new();
+    let armed = watcher.is_armed();
+    let detail = watcher.error().map(|e| format!(" ({e})")).unwrap_or_default();
+    check(
+        &mut results,
+        armed,
+        format!("HID device-watch window is armed for device-interface notifications{detail}"),
+    );
+    if armed {
+        for (label, event, code) in [
+            ("arrival", driver::platform::DeviceEvent::Arrival, "DBT_DEVICEARRIVAL"),
+            ("removal", driver::platform::DeviceEvent::Removal, "DBT_DEVICEREMOVECOMPLETE"),
+        ] {
+            let _ = watcher.take_change();
+            let delivered = driver::platform::inject_device_event(event);
+            let mut seen = false;
+            let start = std::time::Instant::now();
+            while start.elapsed() < std::time::Duration::from_millis(1500) {
+                if watcher.take_change() {
+                    seen = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let ok = delivered.is_ok() && seen;
+            let text = match delivered {
+                Ok(()) if seen => format!("synthetic {label} event ({code}) was received by the watcher window"),
+                Ok(()) => format!("synthetic {label} event ({code}) was delivered but the watcher did not record it"),
+                Err(err) => format!("synthetic {label} event ({code}) failed: {err}"),
+            };
+            check(&mut results, ok, text);
+        }
+    }
+    drop(watcher);
+    let failed = results.iter().filter(|(ok, _)| !ok).count();
+    for (ok, text) in &results {
+        println!("  [{}] {text}", if *ok { "PASS" } else { "FAIL" });
+    }
+    println!("{} passed, {} failed", results.len() - failed, failed);
+    failed == 0
+}
+
+fn check(results: &mut Vec<(bool, String)>, ok: bool, text: impl Into<String>) {
+    results.push((ok, text.into()));
+}
+
+fn self_check() -> bool {
+    let mut results: Vec<(bool, String)> = Vec::new();
+    let temp = std::env::temp_dir().join(format!("synapsis-selfcheck-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+
+    // Catalog facts.
+    let count = catalog::catalog_count();
+    check(&mut results, count >= 280, format!("catalog loads {count} device models"));
+    let kraken = catalog::spec_for_pid(0x056C);
+    check(
+        &mut results,
+        kraken
+            .as_ref()
+            .map(|s| s.category == DeviceCategory::Headset && s.capabilities.lighting && s.capabilities.audio && s.capabilities.spatial_audio && s.mesh_zones() == 9)
+            .unwrap_or(false),
+        "Kraken V4 facts: Headset, 9-LED ring, lighting + THX spatial audio",
+    );
+    check(
+        &mut results,
+        kraken.as_ref().map(|s| !s.capabilities.haptics).unwrap_or(false),
+        "Kraken V4 base model lists no Sensa HD haptics",
+    );
+    let huntsman = catalog::spec_for_pid(0x02A6);
+    check(
+        &mut results,
+        huntsman.as_ref().map(|s| s.capabilities.analog && s.capabilities.rapid_trigger && s.capabilities.remap).unwrap_or(false),
+        "Huntsman V3 Pro is analog with Rapid Trigger and remap",
+    );
+    check(
+        &mut results,
+        catalog::generic_spec(0xF00D, DeviceCategory::Other).pid == 0xF00D,
+        "unknown Razer PID gets a generic device spec",
+    );
+
+    // Persistence roundtrip in a temporary data folder.
+    let mut store = Store::new(temp.join("data"));
+    let mut data = store.load();
+    data.sanitize();
+    check(
+        &mut results,
+        data.macros.is_empty() && EffectKind::all_studio().len() == 13,
+        "first-run state seeds no macros and offers only the 13 real effects",
+    );
+    let key_spec = catalog::spec_for_pid(0x028D).unwrap_or_else(|| catalog::generic_spec(0x0001, DeviceCategory::Keyboard));
+    {
+        let s = data.settings_for_device("self-check-device", &key_spec);
+        s.lighting.brightness = 42;
+        s.performance.dpi_stages = vec![800, 1600, 3200];
+    }
+    let save_ok = store.save_now(&data).is_ok();
+    let loaded = Store::new(temp.join("data")).load();
+    let persisted = loaded
+        .profiles
+        .iter()
+        .any(|p| p.device_settings.get("self-check-device").map(|s| s.lighting.brightness == 42).unwrap_or(false));
+    check(&mut results, save_ok && persisted, "state saves and reloads from a temporary folder");
+    let export_path = temp.join("profile.json");
+    let export_ok = export_profile(&export_path, data.active_profile()).is_ok();
+    let imported_ok = import_profile(&export_path).map(|p| p.name == data.active_profile().name).unwrap_or(false);
+    check(&mut results, export_ok && imported_ok, "profile export/import roundtrip");
+
+    // Protocol encoding and BLE framing.
+    let report = RazerReport::request(0x1F, 0x0F, 0x02, &[0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 68, 240, 138]).unwrap();
+    let bytes = report.to_bytes();
+    check(&mut results, bytes.len() == 90 && report.crc_valid() && bytes[88] == bytes[2..88].iter().fold(0, |a, b| a ^ b), "90-byte report layout with CRC XOR over bytes 2..87");
+    let resp = [0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x05, 0x04];
+    let ble_ok = BleFrame::decode_response(&resp, 0x00).map(|f| decode_firmware_response(&f.payload) == Some((0, 0, 5, 4))).unwrap_or(false);
+    check(&mut results, ble_ok, "BLE v3.0 V2 response decodes sample firmware payload");
+    let frames = BleFrame::encode_v2(0x00, &[0u8; 40], 20).map(|f| f.len()).unwrap_or(0);
+    check(&mut results, frames == 4, "BLE v3.0 V2 chunks oversized payloads with a repeated header");
+    let k64_ok = k64_direct_frame(0, 0, &vec![[10u8, 20, 30]; 9])
+        .map(|f| f[0] == 0x02 && f[6] == 32 && f[7] == 0x0F && f[8] == 0x03 && f[14] == 8 && f[15] == 10 && f[41] == 30)
+        .unwrap_or(false)
+        && k64_command_frame(1, 0x80, 0x2A)[62] == k64_checksum(&k64_command_frame(1, 0x80, 0x2A));
+    check(&mut results, k64_ok, "Kraken V4 64-byte report-0x02 frame layout and checksum");
+    let connect = k64_connect_frame(0, 0x00);
+    let force = k64_force_chroma_frame(1, 0x00, true);
+    let static_fx = k64_mode_frame(2, 0x00, 0x01);
+    let host_ok = connect[6] == 0x04
+        && &connect[10..13] == [0x02, 0x00, 0x00]
+        && connect[62] == k64_checksum(&connect)
+        && force[6] == 0x05
+        && &force[10..14] == [0xE8, 0x00, 0x01, 0x01]
+        && force[62] == k64_checksum(&force)
+        && static_fx[6] == 0x05
+        && &static_fx[10..14] == [0xC0, 0x00, 0x01, 0x01]
+        && static_fx[62] == k64_checksum(&static_fx);
+    check(
+        &mut results,
+        host_ok,
+        "Kraken V4 lighting start-up frames: connect 0x02, Force Chroma 0xE8 0x01, static effect 0xC0 0x01",
+    );
+    let eq_bands: [i8; 10] = [2, 1, 0, -1, -2, -1, 0, 1, 2, 1];
+    let val_frame = k64_accessory_value_frame(1, 0x00, K64_CMD_SET_EQ_PRESET, 0x01, K64_EQ_MUSIC);
+    let eq_frame = k64_eq_frame(2, 0x00, &eq_bands);
+    let mut set_reply = [0u8; 64];
+    set_reply[0] = 0x02;
+    set_reply[1] = 0x02;
+    set_reply[2] = 0x61;
+    set_reply[6] = 0x05;
+    set_reply[8] = 0x80;
+    set_reply[9] = 0x80;
+    set_reply[10] = 0x93;
+    set_reply[11] = 0x01;
+    set_reply[12] = 0x01;
+    set_reply[62] = 0xF5;
+    let audio_frames = val_frame[10] == 0x93
+        && val_frame[12] == 0x01
+        && val_frame[13] == 0x08
+        && eq_frame[6] == 0x0E
+        && eq_frame[10] == 0x95
+        && eq_frame[12] == 0x0A
+        && eq_frame[13..23] == eq_bands.map(|b| b as u8)
+        && k64_parse_set_reply(&set_reply, 1, 0x00, 0x93);
+    check(&mut results, audio_frames, "Kraken V4 audio frames and status-0x02 reply parser");
+    let balance_frame = k64_accessory_value_frame(3, 0x80, K64_CMD_SET_GAME_CHAT, 0x01, 10);
+    let mute_frame = k64_accessory_value_frame(4, 0x00, K64_CMD_SET_MIC_MUTE, 0x01, 1);
+    let bands_read = k64_decode_eq_bands(&[0x01, 0x02, 0x01, 0xFE, 0x00, 0x02, 0x03, 0x01, 0x01, 0xFF]);
+    let audio_extra = &balance_frame[10..14] == [0xE4, 0x00, 0x01, 10]
+        && balance_frame[9] == 0x80
+        && &mute_frame[10..14] == [0xE9, 0x00, 0x01, 1]
+        && bands_read == Some([1.0, 2.0, 1.0, -2.0, 0.0, 2.0, 3.0, 1.0, 1.0, -1.0])
+        && K64_CMD_GET_GAME_CHAT == 0xE5
+        && K64_CMD_GET_EQ_PRESET == 0x13
+        && K64_CMD_GET_MIC_MUTE == 0x55
+        && K64_CMD_GET_WIRELESS_TIMEOUT == 0xAC;
+    check(&mut results, audio_extra, "Kraken V4 confirmed audio controls: game/chat 0xE5/0xE4, mic mute 0x55/0xE9, GET 0xAC timeout, EQ band decode");
+    let fw_eq_off = k64_speaker_eq_status_frame(1, 0x00, false);
+    let fw_eq_on = k64_speaker_eq_status_frame(2, 0x80, true);
+    let thx_ok = fw_eq_off[6] == 0x05
+        && &fw_eq_off[10..14] == [0x9E, 0x00, 0x01, 0x00]
+        && fw_eq_off[62] == k64_checksum(&fw_eq_off)
+        && fw_eq_on[9] == 0x80
+        && &fw_eq_on[10..14] == [0x9E, 0x00, 0x01, 0x01]
+        && fw_eq_on[62] == k64_checksum(&fw_eq_on)
+        && K64_CMD_GET_SPEAKER_EQ_STATUS == 0x1E
+        && K64_CMD_SET_SPEAKER_EQ_STATUS == 0x9E
+        && driver::thx::noise_reduction_ui_to_thx(10) == 10
+        && driver::thx::noise_reduction_ui_to_thx(100) == 60
+        && driver::thx::noise_reduction_thx_to_ui(60) == 100
+        && driver::thx::noise_reduction_thx_to_ui(35) == 55
+        && driver::thx::sensitivity_to_db(1) == -60.0
+        && driver::thx::sensitivity_to_db(2) == -50.0
+        && driver::thx::sensitivity_to_db(5) == -20.0
+        && driver::thx::db_to_sensitivity(-50.0) == 2
+        && driver::thx::thx_supported_pid(0x056B)
+        && driver::thx::thx_supported_pid(0x056C)
+        && !driver::thx::thx_supported_pid(0x0567)
+        && !driver::thx::thx_supported_pid(0x0568)
+        && !driver::thx::thx_supported_pid(0x028D);
+    check(
+        &mut results,
+        thx_ok,
+        "Kraken V4 THX controls: HID 0x9E/0x1E firmware speaker EQ status frame, mic noise reduction UI 10..100 <-> THX 10..60 scaling, mic sensitivity 1..5 -> voice gate dB",
+    );
+    let wired_tabs = catalog::spec_for_pid(0x056B).map(|s| synapsis::app::visible_detail_tabs(&s));
+    let keyboard_tabs = catalog::spec_for_pid(0x028D).map(|s| synapsis::app::visible_detail_tabs(&s));
+    use synapsis::app::DeviceDetailTab;
+    let tabs_ok = wired_tabs.as_ref().map(|t| {
+        *t == vec![DeviceDetailTab::Lighting, DeviceDetailTab::Audio, DeviceDetailTab::Mic, DeviceDetailTab::Info]
+            && !t.contains(&DeviceDetailTab::Performance)
+            && !t.contains(&DeviceDetailTab::Controls)
+    }).unwrap_or(false)
+        && keyboard_tabs.as_ref().map(|t| {
+            t.contains(&DeviceDetailTab::Performance)
+                && t.contains(&DeviceDetailTab::Controls)
+                && !t.contains(&DeviceDetailTab::Mic)
+                && t.first() == Some(&DeviceDetailTab::Lighting)
+        }).unwrap_or(false);
+    check(&mut results, tabs_ok, "device tabs: Kraken V4 shows Lighting, Audio, Mic, Info (no empty Performance/Controls); keyboards keep Performance and Controls");
+
+    // Keyboard and mouse protocol facts from public OpenRazer tables.
+    let kb_static = EffectSpec::preset(EffectKind::Static);
+    let ext_args = extended_effect_args(VARSTORE, BACKLIGHT_LED, &kb_static);
+    let dpi_args = dpi_stages_args(VARSTORE, 2, &[800, 1600, 35_000]).unwrap_or_default();
+    let kb_ext = catalog::spec_for_pid(0x028D).map(|s| driver::uses_extended_matrix(&s) && driver::uses_high_polling(&s)).unwrap_or(false);
+    let dad_ext = catalog::spec_for_pid(0x022A).map(|s| driver::uses_extended_matrix(&s) && driver::openrazer_facts::facts(s.pid).and_then(|f| f.lighting).map(|l| l.tx == 0x3F).unwrap_or(false)).unwrap_or(false);
+    let mouse_ext = catalog::spec_for_pid(0x00B2).map(|s| !s.capabilities.lighting && !driver::uses_extended_matrix(&s) && driver::uses_high_polling(&s) && s.capabilities.dpi && s.capabilities.polling_rates.contains(&8000)).unwrap_or(false);
+    let viper_high = catalog::spec_for_pid(0x00C0).map(|s| !s.capabilities.lighting && !driver::uses_high_polling(&s) && s.capabilities.polling_rates == vec![125, 500, 1000]).unwrap_or(false);
+    let keyboard_mouse_ok = ext_args.len() >= 9
+        && ext_args[..6] == [VARSTORE, BACKLIGHT_LED, 0x01, 0, 0, 1]
+        && dpi_args.len() == 38
+        && dpi_args[1] == 2
+        && dpi_args[3] == 0
+        && dpi_args[10] == 1
+        && dpi_args[17] == 2
+        && dpi_args[18] == 0x88
+        && dpi_args[19] == 0xB8
+        && parse_dpi_response(&[0x01, 0x06, 0x40, 0x06, 0x40, 0, 0]) == Ok((1600, 1600))
+        && parse_dpi_stages_response(&dpi_args).map(|(s, a)| s == vec![800, 1600, 35_000] && a == 1).unwrap_or(false)
+        && parse_polling_rate_response(false, &[0x01]) == Ok(1000)
+        && parse_polling_rate_response(true, &[0x00, 0x08]) == Ok(1000)
+        && kb_ext
+        && dad_ext
+        && mouse_ext
+        && viper_high;
+    check(
+        &mut results,
+        keyboard_mouse_ok,
+        "keyboards and mice: OpenRazer per-PID facts (lighting family, tx, polling command, DPI), DPI stage encoding and read decoders",
+    );
+    let dongle_msg = driver::k64_transport_error(K64_WIRELESS_FLAG, "No reply from the headset. Check that it is powered on and linked.".into());
+    check(
+        &mut results,
+        dongle_msg.contains("wireless dongle") && dongle_msg.contains("did not answer") && driver::k64_transport_error(0x00, "No reply from the headset.".into()) == "No reply from the headset.",
+        "wireless dongle no-reply error names the dongle and says the headset did not answer",
+    );
+
+    // Live mode default, simulation fallback, and optional guard checks.
+    let mut engine = DriverEngine::new();
+    if driver::platform::live_transport_supported() {
+        check(
+            &mut results,
+            !engine.safety.sim_mode && engine.safety.armed && engine.block_reason(None, &data).is_none(),
+            "live mode is the default; writes are not gated by arming",
+        );
+    } else {
+        check(&mut results, engine.block_reason(None, &data) == Some(driver::BlockReason::TransportUnavailable), "live transport unavailable is reported");
+    }
+    engine.safety.disarm();
+    check(&mut results, engine.block_reason(None, &data) == Some(driver::BlockReason::SimulationOnly), "simulation fallback runs commands without device writes");
+
+    let mut settings = data.settings_for_device("self-check-device", &key_spec).clone();
+    settings.lighting.effect = EffectSpec::preset(EffectKind::Wave);
+    let light = engine.apply_lighting(&key_spec, &settings, None, &data);
+    check(&mut results, light.as_deref().map(|m| m.contains("reports")).unwrap_or(false), format!("simulated lighting command runs without hardware: {:?}", light.as_ref().map(|s| s.as_str()).map_err(|e| e.as_str())));
+    let perf = engine.apply_performance(&key_spec, &settings, None, &data);
+    check(&mut results, perf.is_ok(), format!("simulated DPI and polling commands build valid reports: {:?}", perf.as_ref().map(|s| s.as_str()).map_err(|e| e.as_str())));
+    let studio = engine.apply_studio(&key_spec, &data.studio, None, &data);
+    let studio_spec = catalog::spec_for_pid(0x056B);
+    let studio_kraken = studio_spec
+        .as_ref()
+        .map(|s| engine.apply_studio(s, &data.studio, None, &data).is_ok())
+        .unwrap_or(false);
+    check(
+        &mut results,
+        studio.is_err() && studio_kraken,
+        format!("Chroma Studio pushes Kraken frames in simulation and refuses per-key frames for keyboards: {:?}", studio.as_ref().map(|s| s.as_str()).map_err(|e| e.as_str())),
+    );
+    let info_ok = engine.query_info(&key_spec, None, &data).map(|i| i.serial.starts_with("SYNAPSIS-SIM")).unwrap_or(false);
+    check(&mut results, info_ok, "simulated device info query returns structured data");
+    let kraken_spec = catalog::spec_for_pid(0x056B);
+    let audio_ok = kraken_spec
+        .as_ref()
+        .map(|s| {
+            engine.apply_kraken64_audio(s, &AudioSettings::default(), None, &data)
+                .map(|m| m.contains("64-byte Kraken frame") && m.contains("game/chat 10/20") && m.contains("headset mic mute off"))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    let audio_read_ok = kraken_spec
+        .as_ref()
+        .map(|s| {
+            engine
+                .read_kraken64_audio(s, None, &data)
+                .map(|rb| {
+                    rb.eq_preset == Some(K64_EQ_GAME)
+                        && rb.mic_eq_preset == Some(K64_MIC_EQ_BOOST)
+                        && rb.mic_mute == Some(false)
+                        && rb.sidetone_enabled == Some(false)
+                        && rb.sidetone_level == Some(8)
+                        && rb.game_chat == Some(10)
+                        && rb.wireless_timeout.is_none()
+                        && rb.speaker_eq_status == Some(true)
+                        && rb.summary().contains("game/chat 10/20")
+                        && rb.summary().contains("firmware speaker EQ status on (HID 0x1E)")
+                })
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    let mut guard_data = data.clone();
+    guard_data.settings.audio_guard = true;
+    let endpoint_gate = engine.audio_endpoint_block(&guard_data).is_some();
+    check(&mut results, audio_ok && audio_read_ok && endpoint_gate, "Kraken V4 audio commands simulate without hardware; GET read returns device values; Audio Guard blocks Windows endpoint access");
+    let check_macro = synapsis::core::macro_engine::MacroDef::new("self-check-macro", "Self-check macro");
+    let macro_block = engine.play_macro_live(&check_macro, &data).is_err();
+    check(&mut results, macro_block, "live macro playback is refused when live mode is off");
+    let mut macro_game_engine = DriverEngine::new();
+    let mut macro_game_data = data.clone();
+    macro_game_data.settings.block_during_games = false;
+    macro_game_engine.apply_processes(vec!["cod.exe".into()], &macro_game_data);
+    let macro_game_err = macro_game_engine.play_macro_live(&check_macro, &macro_game_data).err().unwrap_or_default();
+    let macro_game_refused = macro_game_err.contains("cod.exe") && macro_game_err.contains("Nothing was sent") && !macro_game_engine.macro_running();
+    macro_game_engine.cancel_macro();
+    macro_game_engine.safety.disarm();
+    check(
+        &mut results,
+        macro_game_refused && !macro_game_data.settings.block_during_games,
+        "live macro playback is always refused while a game is running, even with Pause writes in games OFF, and sends nothing",
+    );
+    let mut fullscreen_engine = DriverEngine::new();
+    fullscreen_engine.apply_detection(
+        vec!["explorer.exe".into(), "SomeUnlinkedGame-Win64-Shipping.exe".into()],
+        Some("SomeUnlinkedGame-Win64-Shipping.exe".into()),
+        &data,
+    );
+    let fullscreen_blocks = fullscreen_engine.game_running() == Some("someunlinkedgame-win64-shipping.exe")
+        && fullscreen_engine.audio_endpoint_block(&data).map(|r| r.contains("someunlinkedgame-win64-shipping.exe")).unwrap_or(false);
+    let mut shell_engine = DriverEngine::new();
+    shell_engine.apply_detection(vec!["explorer.exe".into()], Some("explorer.exe".into()), &data);
+    let shell_ignored = shell_engine.game_running().is_none() && shell_engine.audio_endpoint_block(&data).is_none();
+    check(
+        &mut results,
+        fullscreen_blocks && shell_ignored,
+        "unlinked foreground fullscreen app is detected as a running game and blocks audio endpoints; shell fullscreen windows are ignored",
+    );
+
+    if driver::platform::live_transport_supported() {
+        let live = engine.safety.arm().is_ok();
+        engine.apply_processes(vec!["RazerAppEngine.exe".into()], &data);
+        let synapse_ok = engine.block_reason(Some(&key_spec), &data).is_none();
+        engine.apply_processes(vec!["cod.exe".into()], &data);
+        let game_allowed_by_default = engine.block_reason(None, &data).is_none();
+        let mut pause = data.clone();
+        pause.settings.block_during_games = true;
+        let game_blocks = matches!(engine.block_reason(None, &pause), Some(driver::BlockReason::GameRunning(_)));
+        engine.apply_processes(vec!["explorer.exe".into()], &data);
+        let headset_allowed_by_default = catalog::spec_for_pid(0x056C)
+            .map(|h| engine.block_reason(Some(&h), &data).is_none())
+            .unwrap_or(false);
+        let mut audio_block = data.clone();
+        audio_block.settings.audio_guard = true;
+        let headset_audio_guard = catalog::spec_for_pid(0x056C)
+            .map(|h| engine.block_reason(Some(&h), &audio_block) == Some(driver::BlockReason::AudioGuard))
+            .unwrap_or(false);
+        engine.cancel_macro();
+        engine.safety.disarm();
+        check(
+            &mut results,
+            live && synapse_ok && game_allowed_by_default && game_blocks && headset_allowed_by_default && headset_audio_guard && engine.safety.sim_mode,
+            "live mode works with Synapse running; optional pause-in-games and Audio Guard switches block only when ON",
+        );
+    } else {
+        check(&mut results, engine.safety.arm().is_err(), "live mode is unavailable without a live transport");
+    }
+
+    // Clean up temporary state; nothing outside the temp folder was used.
+    let _ = std::fs::remove_dir_all(&temp);
+
+    let failed = results.iter().filter(|(ok, _)| !ok).count();
+    println!("Synapsis self-check (no hardware handles, no audio endpoints)");
+    for (ok, text) in &results {
+        println!("  [{}] {text}", if *ok { "PASS" } else { "FAIL" });
+    }
+    println!("{} passed, {} failed", results.len() - failed, failed);
+    failed == 0
+}
+
+// Keep protocol re-exports used by the CLI build.
+#[allow(dead_code)]
+fn _touch() {
+    let _ = LogLevel::Info;
+    let _ = STATUS_SUCCESS;
+}

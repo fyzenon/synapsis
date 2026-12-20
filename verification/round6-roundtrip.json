@@ -1,0 +1,110 @@
+{
+  "run1_state": {
+    "name": "Studio Night",
+    "display_name": "Studio Kraken",
+    "effect": "Ripple",
+    "color1": [
+      158,
+      185,
+      131
+    ],
+    "color2": [
+      52,
+      82,
+      255
+    ],
+    "speed": 2.5,
+    "brightness": 55
+  },
+  "window_before_close": {
+    "x": 120.0,
+    "y": 50.0,
+    "width": 1600.0,
+    "height": 960.0
+  },
+  "reopened_rect": [
+    120,
+    50,
+    1616,
+    999
+  ],
+  "reopened_client": [
+    1600,
+    960
+  ],
+  "run2_state": {
+    "name": "Studio Night",
+    "display_name": "Studio Kraken",
+    "effect": "Ripple",
+    "color1": [
+      158,
+      185,
+      131
+    ],
+    "color2": [
+      52,
+      82,
+      255
+    ],
+    "speed": 2.5,
+    "brightness": 55
+  },
+  "exported": {
+    "name": "Studio Night",
+    "display_name": "Studio Kraken",
+    "effect": "Ripple",
+    "color1": [
+      158,
+      185,
+      131
+    ],
+    "color2": [
+      52,
+      82,
+      255
+    ],
+    "speed": 2.5,
+    "brightness": 55
+  },
+  "reimported": {
+    "name": "Studio Night",
+    "display_name": "Studio Kraken",
+    "effect": "Ripple",
+    "color1": [
+      158,
+      185,
+      131
+    ],
+    "color2": [
+      52,
+      82,
+      255
+    ],
+    "speed": 2.5,
+    "brightness": 55
+  },
+  "final_active": {
+    "name": "Studio Night",
+    "display_name": "Studio Kraken",
+    "effect": "Ripple",
+    "color1": [
+      158,
+      185,
+      131
+    ],
+    "color2": [
+      52,
+      82,
+      255
+    ],
+    "speed": 2.5,
+    "brightness": 55
+  },
+  "final_active_profile_id": "profile-bf67173b2c7c-2",
+  "final_profiles": [
+    "Default",
+    "Night Shift",
+    "Studio Night"
+  ],
+  "equal_profile_values": true
+}

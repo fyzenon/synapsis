@@ -1,0 +1,765 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "id": "profile-9aa1014829dc-0",
+      "name": "Default",
+      "description": "",
+      "color": [
+        68,
+        240,
+        138
+      ],
+      "linked_apps": [],
+      "restore_on_exit": false,
+      "device_settings": {
+        "det-056B": {
+          "lighting": {
+            "enabled": true,
+            "brightness": 100,
+            "effect": {
+              "kind": "Static",
+              "params": {
+                "color1": [
+                  166,
+                  48,
+                  48
+                ],
+                "color2": [
+                  45,
+                  212,
+                  239
+                ],
+                "two_colors": false,
+                "random_color": false,
+                "speed": 1.0,
+                "direction": "LeftToRight",
+                "reactive_mode": "Medium",
+                "visual_style": "SpectrumBars",
+                "mood": "Calm",
+                "sensitivity": 1.0
+              }
+            },
+            "idle_dim_seconds": 300,
+            "dim_brightness": 20,
+            "sleep_on_display_off": true
+          },
+          "performance": {
+            "dpi_stages": [
+              800,
+              1600,
+              3200,
+              6400
+            ],
+            "active_dpi_stage": 1,
+            "polling_rate": 1000,
+            "lift_off": 2,
+            "surface": "Auto",
+            "acceleration": false,
+            "smart_reel": true,
+            "scroll_mode": "Tactile",
+            "game_mode": false,
+            "snap_tap": false,
+            "rapid_trigger": false,
+            "rapid_trigger_sensitivity": 1.0,
+            "actuation_mm": 1.2,
+            "reset_mm": 0.4,
+            "hypershift": true,
+            "onboard_profiles": 1,
+            "wireless_power_save": true,
+            "sleep_minutes": 5,
+            "idle_lighting_minutes": 5,
+            "low_battery_threshold": 15
+          },
+          "audio": {
+            "master_volume": 70,
+            "master_muted": false,
+            "game_chat_balance": 0,
+            "bass_boost": false,
+            "bass_boost_level": 40,
+            "sound_normalization": false,
+            "sound_normalization_level": 30,
+            "voice_clarity": false,
+            "voice_clarity_level": 40,
+            "spatial_audio": true,
+            "spatial_mode": "Competitive",
+            "eq_preset": "Game",
+            "eq_bands": [
+              -4.0,
+              -1.0,
+              1.0,
+              2.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              2.0
+            ],
+            "mic_volume": 75,
+            "mic_muted": false,
+            "mic_sidetone": false,
+            "mic_sidetone_level": 50,
+            "mic_voice_clarity": false,
+            "mic_voice_clarity_level": 60,
+            "mic_ambient_noise_reduction": true,
+            "mic_anr_level": 80,
+            "mic_sensitivity": 2,
+            "mic_eq_mode": "MicBoost",
+            "mic_volume_normalization": false,
+            "wireless_timeout_min": 0,
+            "haptics_enabled": false,
+            "haptics_intensity": 60,
+            "haptic_source": "Off",
+            "app_presets": [
+              {
+                "app": "Call of Duty",
+                "output": "THX Competitive"
+              },
+              {
+                "app": "Cyberpunk 2077",
+                "output": "THX Immersive"
+              },
+              {
+                "app": "Music Player",
+                "output": "Stereo"
+              }
+            ]
+          },
+          "controls": [
+            {
+              "id": "mic_mute_button",
+              "label": "Mic Mute Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "volume_wheel",
+              "label": "Volume Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "game___chat_wheel",
+              "label": "Game / Chat Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "power_button",
+              "label": "Power Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            }
+          ]
+        },
+        "det-056C": {
+          "lighting": {
+            "enabled": true,
+            "brightness": 100,
+            "effect": {
+              "kind": "Breathing",
+              "params": {
+                "color1": [
+                  68,
+                  240,
+                  138
+                ],
+                "color2": [
+                  45,
+                  212,
+                  239
+                ],
+                "two_colors": false,
+                "random_color": false,
+                "speed": 1.0,
+                "direction": "LeftToRight",
+                "reactive_mode": "Medium",
+                "visual_style": "SpectrumBars",
+                "mood": "Calm",
+                "sensitivity": 1.0
+              }
+            },
+            "idle_dim_seconds": 300,
+            "dim_brightness": 20,
+            "sleep_on_display_off": true
+          },
+          "performance": {
+            "dpi_stages": [
+              800,
+              1600,
+              3200,
+              6400
+            ],
+            "active_dpi_stage": 1,
+            "polling_rate": 1000,
+            "lift_off": 2,
+            "surface": "Auto",
+            "acceleration": false,
+            "smart_reel": true,
+            "scroll_mode": "Tactile",
+            "game_mode": false,
+            "snap_tap": false,
+            "rapid_trigger": false,
+            "rapid_trigger_sensitivity": 1.0,
+            "actuation_mm": 1.2,
+            "reset_mm": 0.4,
+            "hypershift": true,
+            "onboard_profiles": 1,
+            "wireless_power_save": true,
+            "sleep_minutes": 5,
+            "idle_lighting_minutes": 5,
+            "low_battery_threshold": 15
+          },
+          "audio": {
+            "master_volume": 70,
+            "master_muted": false,
+            "game_chat_balance": 0,
+            "bass_boost": false,
+            "bass_boost_level": 40,
+            "sound_normalization": false,
+            "sound_normalization_level": 30,
+            "voice_clarity": false,
+            "voice_clarity_level": 40,
+            "spatial_audio": true,
+            "spatial_mode": "Competitive",
+            "eq_preset": "Game",
+            "eq_bands": [
+              -4.0,
+              -1.0,
+              1.0,
+              2.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              3.0,
+              2.0
+            ],
+            "mic_volume": 75,
+            "mic_muted": false,
+            "mic_sidetone": false,
+            "mic_sidetone_level": 50,
+            "mic_voice_clarity": false,
+            "mic_voice_clarity_level": 60,
+            "mic_ambient_noise_reduction": true,
+            "mic_anr_level": 80,
+            "mic_sensitivity": 2,
+            "mic_eq_mode": "MicBoost",
+            "mic_volume_normalization": false,
+            "wireless_timeout_min": 0,
+            "haptics_enabled": false,
+            "haptics_intensity": 60,
+            "haptic_source": "Off",
+            "app_presets": [
+              {
+                "app": "Call of Duty",
+                "output": "THX Competitive"
+              },
+              {
+                "app": "Cyberpunk 2077",
+                "output": "THX Immersive"
+              },
+              {
+                "app": "Music Player",
+                "output": "Stereo"
+              }
+            ]
+          },
+          "controls": [
+            {
+              "id": "mic_mute_button",
+              "label": "Mic Mute Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "volume_wheel",
+              "label": "Volume Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "game___chat_wheel",
+              "label": "Game / Chat Wheel",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            },
+            {
+              "id": "power_button",
+              "label": "Power Button",
+              "hardware_code": 0,
+              "action": "Default",
+              "hypershift": false,
+              "locked": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "profile-9aa101483aa8-1",
+      "name": "Night Shift",
+      "description": "Low-light colours for late sessions.",
+      "color": [
+        162,
+        104,
+        255
+      ],
+      "linked_apps": [],
+      "restore_on_exit": false,
+      "device_settings": {}
+    }
+  ],
+  "active_profile_id": "profile-9aa1014829dc-0",
+  "macros": [
+    {
+      "id": "macro-9aa101483d64-2",
+      "name": "Demo Combo",
+      "description": "Sample sequence for previewing timeline playback.",
+      "events": [
+        {
+          "delay_ms": 120,
+          "kind": {
+            "KeyTap": "1"
+          }
+        },
+        {
+          "delay_ms": 180,
+          "kind": "Delay"
+        },
+        {
+          "delay_ms": 120,
+          "kind": {
+            "KeyTap": "2"
+          }
+        }
+      ],
+      "repeat": "PlayOnce",
+      "repeat_count": 2,
+      "assigned_to": "",
+      "color": [
+        45,
+        212,
+        239
+      ]
+    },
+    {
+      "id": "macro-9aa101484408-3",
+      "name": "Match Callout",
+      "description": "Text macro. Live output is gated by the Safety Guard.",
+      "events": [
+        {
+          "delay_ms": 60,
+          "kind": {
+            "Text": "Good luck, have fun"
+          }
+        },
+        {
+          "delay_ms": 80,
+          "kind": {
+            "KeyTap": "Enter"
+          }
+        }
+      ],
+      "repeat": "PlayOnce",
+      "repeat_count": 2,
+      "assigned_to": "",
+      "color": [
+        255,
+        170,
+        60
+      ]
+    }
+  ],
+  "studio": {
+    "layers": [
+      {
+        "id": "layer-stars",
+        "name": "Starfield",
+        "effect": {
+          "kind": "Starlight",
+          "params": {
+            "color1": [
+              166,
+              242,
+              255
+            ],
+            "color2": [
+              255,
+              98,
+              204
+            ],
+            "two_colors": false,
+            "random_color": false,
+            "speed": 1.0,
+            "direction": "LeftToRight",
+            "reactive_mode": "Medium",
+            "visual_style": "SpectrumBars",
+            "mood": "Calm",
+            "sensitivity": 1.0
+          }
+        },
+        "blend": "Add",
+        "opacity": 0.82,
+        "enabled": true,
+        "locked": false,
+        "mask": []
+      },
+      {
+        "id": "layer-wash",
+        "name": "Aurora Wash",
+        "effect": {
+          "kind": "Gradient",
+          "params": {
+            "color1": [
+              54,
+              244,
+              170
+            ],
+            "color2": [
+              86,
+              92,
+              255
+            ],
+            "two_colors": true,
+            "random_color": false,
+            "speed": 1.0,
+            "direction": "LeftToRight",
+            "reactive_mode": "Medium",
+            "visual_style": "SpectrumBars",
+            "mood": "Calm",
+            "sensitivity": 1.0
+          }
+        },
+        "blend": "Normal",
+        "opacity": 0.95,
+        "enabled": true,
+        "locked": false,
+        "mask": []
+      }
+    ],
+    "paint": []
+  },
+  "visualizer": {
+    "enabled": false,
+    "source": "SimulatedDemo",
+    "style": "SpectrumBars",
+    "background": "Ambient",
+    "sensitivity": 1.0,
+    "brightness": 85,
+    "show_preview": true,
+    "screen_enabled": false,
+    "screen_sampling": "Scene",
+    "screen_smoothing": 0.45,
+    "screen_intensity": 75,
+    "screen_black_level": 10,
+    "mood_enabled": false,
+    "mood_sensitivity": 0.8,
+    "mood_transition_speed": 0.5,
+    "mood_track": "AmbientDrift",
+    "impact_enabled": false,
+    "impact_intensity": 65,
+    "impact_threshold": 40,
+    "impact_bass_only": true,
+    "takeover_lighting": true,
+    "targets": []
+  },
+  "chroma_apps": {
+    "enabled": true,
+    "apps": [
+      {
+        "id": "cod",
+        "name": "Call of Duty",
+        "kind": "Game",
+        "publisher": "Activision",
+        "color": [
+          120,
+          220,
+          110
+        ],
+        "enabled": true
+      },
+      {
+        "id": "apex",
+        "name": "Apex Legends",
+        "kind": "Game",
+        "publisher": "Respawn / EA",
+        "color": [
+          232,
+          60,
+          60
+        ],
+        "enabled": true
+      },
+      {
+        "id": "fortnite",
+        "name": "Fortnite",
+        "kind": "Game",
+        "publisher": "Epic Games",
+        "color": [
+          88,
+          130,
+          255
+        ],
+        "enabled": true
+      },
+      {
+        "id": "valorant",
+        "name": "VALORANT",
+        "kind": "Game",
+        "publisher": "Riot Games",
+        "color": [
+          255,
+          70,
+          85
+        ],
+        "enabled": true
+      },
+      {
+        "id": "overwatch",
+        "name": "Overwatch 2",
+        "kind": "Game",
+        "publisher": "Blizzard",
+        "color": [
+          255,
+          150,
+          40
+        ],
+        "enabled": true
+      },
+      {
+        "id": "cyberpunk",
+        "name": "Cyberpunk 2077",
+        "kind": "Game",
+        "publisher": "CD PROJEKT RED",
+        "color": [
+          250,
+          220,
+          60
+        ],
+        "enabled": true
+      },
+      {
+        "id": "minecraft",
+        "name": "Minecraft",
+        "kind": "Game",
+        "publisher": "Mojang",
+        "color": [
+          95,
+          190,
+          85
+        ],
+        "enabled": true
+      },
+      {
+        "id": "diablo",
+        "name": "Diablo IV",
+        "kind": "Game",
+        "publisher": "Blizzard",
+        "color": [
+          180,
+          40,
+          40
+        ],
+        "enabled": true
+      },
+      {
+        "id": "lol",
+        "name": "League of Legends",
+        "kind": "Game",
+        "publisher": "Riot Games",
+        "color": [
+          40,
+          170,
+          210
+        ],
+        "enabled": true
+      },
+      {
+        "id": "cs2",
+        "name": "Counter-Strike 2",
+        "kind": "Game",
+        "publisher": "Valve",
+        "color": [
+          255,
+          170,
+          50
+        ],
+        "enabled": true
+      },
+      {
+        "id": "deadlock",
+        "name": "Deadlock",
+        "kind": "Game",
+        "publisher": "Valve",
+        "color": [
+          225,
+          95,
+          55
+        ],
+        "enabled": true
+      },
+      {
+        "id": "rivals",
+        "name": "Marvel Rivals",
+        "kind": "Game",
+        "publisher": "NetEase",
+        "color": [
+          120,
+          90,
+          255
+        ],
+        "enabled": true
+      },
+      {
+        "id": "witcher",
+        "name": "The Witcher 3",
+        "kind": "Game",
+        "publisher": "CD PROJEKT RED",
+        "color": [
+          200,
+          38,
+          38
+        ],
+        "enabled": true
+      },
+      {
+        "id": "twitch",
+        "name": "Streaming Tools",
+        "kind": "App",
+        "publisher": "Chroma Workshop",
+        "color": [
+          145,
+          70,
+          255
+        ],
+        "enabled": true
+      }
+    ]
+  },
+  "connect": {
+    "connect_enabled": true,
+    "partners": [
+      {
+        "id": "hue",
+        "name": "Philips Hue",
+        "medium": "Bridge / LAN",
+        "color": [
+          255,
+          190,
+          90
+        ],
+        "enabled": false,
+        "bridge": ""
+      },
+      {
+        "id": "nanoleaf",
+        "name": "Nanoleaf",
+        "medium": "OpenAPI / LAN",
+        "color": [
+          120,
+          255,
+          220
+        ],
+        "enabled": false,
+        "bridge": ""
+      },
+      {
+        "id": "govee",
+        "name": "Govee",
+        "medium": "Cloud / LAN",
+        "color": [
+          255,
+          90,
+          120
+        ],
+        "enabled": false,
+        "bridge": ""
+      },
+      {
+        "id": "yeelight",
+        "name": "Yeelight",
+        "medium": "LAN",
+        "color": [
+          80,
+          160,
+          255
+        ],
+        "enabled": false,
+        "bridge": ""
+      },
+      {
+        "id": "twinkly",
+        "name": "Twinkly",
+        "medium": "LAN",
+        "color": [
+          255,
+          230,
+          140
+        ],
+        "enabled": false,
+        "bridge": ""
+      },
+      {
+        "id": "lifx",
+        "name": "LIFX",
+        "medium": "LAN",
+        "color": [
+          110,
+          240,
+          255
+        ],
+        "enabled": false,
+        "bridge": ""
+      },
+      {
+        "id": "msi",
+        "name": "MSI Mystic Light",
+        "medium": "Desktop bridge",
+        "color": [
+          255,
+          60,
+          80
+        ],
+        "enabled": false,
+        "bridge": ""
+      },
+      {
+        "id": "asus",
+        "name": "ASUS Aura Sync",
+        "medium": "Desktop bridge",
+        "color": [
+          255,
+          150,
+          60
+        ],
+        "enabled": false,
+        "bridge": ""
+      }
+    ],
+    "allow_dynamic_lighting": true,
+    "release_on_exit": false
+  },
+  "linked_games": [],
+  "settings": {
+    "audio_guard": false,
+    "block_during_games": false,
+    "auto_switch_games": true
+  },
+  "extra_virtual_pids": []
+}

@@ -1,0 +1,1422 @@
+[
+  {
+    "pid": "0x0F08",
+    "name": "Razer Base Station Chroma",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F20",
+    "name": "Razer Base Station V2 Chroma",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F26",
+    "name": "Razer Charging Pad Chroma",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F1F",
+    "name": "Razer Chroma ARGB",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F09",
+    "name": "Razer Chroma HDK",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F07",
+    "name": "Razer Chroma Mug Holder",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F0D",
+    "name": "Razer Laptop Stand Chroma",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F2B",
+    "name": "Razer Laptop Stand Chroma V2",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F13",
+    "name": "Razer Lian Li O11 Dynamic",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F1D",
+    "name": "Razer Mouse Bungee V3 Chroma",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x007E",
+    "name": "Razer Mouse Dock",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x00A4",
+    "name": "Razer Mouse Dock Pro",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x00F1",
+    "name": "Razer Mouse Dock V2 Pro",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0517",
+    "name": "Razer Nommo Chroma",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0518",
+    "name": "Razer Nommo Pro",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F21",
+    "name": "Razer Thunderbolt 4 Dock Chroma",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0F17",
+    "name": "Razer Tomahawk ATX",
+    "category": "Accessory"
+  },
+  {
+    "pid": "0x0501",
+    "name": "Razer Kraken 7.1",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x0506",
+    "name": "Razer Kraken 7.1 Alternate",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x0504",
+    "name": "Razer Kraken 7.1 Chroma",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x0510",
+    "name": "Razer Kraken 7.1 V2",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x0F19",
+    "name": "Razer Kraken Kitty Edition",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x0560",
+    "name": "Razer Kraken Kitty V2",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x0520",
+    "name": "Razer Kraken Tournament Edition",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x0527",
+    "name": "Razer Kraken Ultimate",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x056C",
+    "name": "Razer Kraken V4",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x056B",
+    "name": "Razer Kraken V4 (Wired)",
+    "category": "Headset"
+  },
+  {
+    "pid": "0x010F",
+    "name": "Razer Anansi",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0241",
+    "name": "Razer BlackWidow 2019",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0203",
+    "name": "Razer BlackWidow Chroma",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0211",
+    "name": "Razer BlackWidow Chroma Overwatch",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0209",
+    "name": "Razer BlackWidow Chroma Tournament Edition",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0221",
+    "name": "Razer BlackWidow Chroma V2",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0228",
+    "name": "Razer BlackWidow Elite",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0237",
+    "name": "Razer BlackWidow Essential",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0235",
+    "name": "Razer BlackWidow Lite",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x011B",
+    "name": "Razer BlackWidow Stealth",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x010E",
+    "name": "Razer BlackWidow Stealth Edition",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x011C",
+    "name": "Razer BlackWidow Tournament Edition 2014",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x010D",
+    "name": "Razer BlackWidow Ultimate 2012",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x011A",
+    "name": "Razer BlackWidow Ultimate 2013",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0214",
+    "name": "Razer BlackWidow Ultimate 2016",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x024E",
+    "name": "Razer BlackWidow V3",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0258",
+    "name": "Razer BlackWidow V3 Mini HyperSpeed Wired",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0271",
+    "name": "Razer BlackWidow V3 Mini HyperSpeed Wireless",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x025A",
+    "name": "Razer BlackWidow V3 Pro Wired",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x025C",
+    "name": "Razer BlackWidow V3 Pro Wireless",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0A24",
+    "name": "Razer BlackWidow V3 TK",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0287",
+    "name": "Razer BlackWidow V4",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02D4",
+    "name": "Razer BlackWidow V4 Low Profile Tenkeyless HyperSpeed Wired",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02D2",
+    "name": "Razer BlackWidow V4 Low Profile Tenkeyless HyperSpeed Wireless",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02B9",
+    "name": "Razer BlackWidow V4 Mini HyperSpeed Wired",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02BA",
+    "name": "Razer BlackWidow V4 Mini HyperSpeed Wireless",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x028D",
+    "name": "Razer BlackWidow V4 Pro",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02D7",
+    "name": "Razer BlackWidow V4 Tenkeyless HyperSpeed Wired",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02D5",
+    "name": "Razer BlackWidow V4 Tenkeyless HyperSpeed Wireless",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0293",
+    "name": "Razer BlackWidow V4 X",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02A5",
+    "name": "Razer BlackWidow V4 75%",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0216",
+    "name": "Razer BlackWidow X Chroma",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x021A",
+    "name": "Razer BlackWidow X Tournament Edition Chroma",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0217",
+    "name": "Razer BlackWidow X Ultimate",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0270",
+    "name": "Razer Blade 142021",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x028C",
+    "name": "Razer Blade 142022",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x029D",
+    "name": "Razer Blade 142023",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02B6",
+    "name": "Razer Blade 142024",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02C5",
+    "name": "Razer Blade 142025",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0253",
+    "name": "Razer Blade 15 Advanced 2020",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0276",
+    "name": "Razer Blade 15 Advanced 2021",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x026D",
+    "name": "Razer Blade 15 Advanced Early 2021",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x028A",
+    "name": "Razer Blade 15 Advanced Early 2022",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x029E",
+    "name": "Razer Blade 152023",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x029F",
+    "name": "Razer Blade 16 (2023)",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02C6",
+    "name": "Razer Blade 16 (2025)",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02E0",
+    "name": "Razer Blade 16 (2026)",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0279",
+    "name": "Razer Blade 17 Pro 2021",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x026E",
+    "name": "Razer Blade 17 Pro Early 2021",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x028B",
+    "name": "Razer Blade 17 (2022)",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02A0",
+    "name": "Razer Blade 18 (2023)",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02B8",
+    "name": "Razer Blade 18 (2024)",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02C7",
+    "name": "Razer Blade 18 (2025)",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02E1",
+    "name": "Razer Blade 18 (2026)",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0233",
+    "name": "Razer Blade 2018",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x023B",
+    "name": "Razer Blade 2018 Base",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0240",
+    "name": "Razer Blade 2018 Mercury",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x023A",
+    "name": "Razer Blade 2019 Adv",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0246",
+    "name": "Razer Blade 2019 Base",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x024D",
+    "name": "Razer Blade 2019 Studio Edition",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x024B",
+    "name": "Razer Blade Advanced Late 2019",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0255",
+    "name": "Razer Blade Early 2020 Base",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x026F",
+    "name": "Razer Blade Early 2021 Base",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x027A",
+    "name": "Razer Blade Early 2022 Base",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0224",
+    "name": "Razer Blade Late 2016",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0268",
+    "name": "Razer Blade Late 2020 Base",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0245",
+    "name": "Razer Blade Mid 2019 Mercury",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0225",
+    "name": "Razer Blade Pro 2017",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x022F",
+    "name": "Razer Blade Pro 2017 Full HD",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0234",
+    "name": "Razer Blade Pro 2019",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0256",
+    "name": "Razer Blade Pro Early 2020",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0210",
+    "name": "Razer Blade Pro Late 2016",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x024C",
+    "name": "Razer Blade Pro Late 2019",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x020F",
+    "name": "Razer Blade QHD",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0205",
+    "name": "Razer Blade Stealth",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0239",
+    "name": "Razer Blade Stealth 2019",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0252",
+    "name": "Razer Blade Stealth Early 2020",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0220",
+    "name": "Razer Blade Stealth Late 2016",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0232",
+    "name": "Razer Blade Stealth Late 2017",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x024A",
+    "name": "Razer Blade Stealth Late 2019",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0259",
+    "name": "Razer Blade Stealth Late 2020",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x022D",
+    "name": "Razer Blade Stealth Mid 2017",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x026A",
+    "name": "Razer Book 2020",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x022A",
+    "name": "Razer Cynosa Chroma",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x022C",
+    "name": "Razer Cynosa Chroma Pro",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x023F",
+    "name": "Razer Cynosa Lite",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x025E",
+    "name": "Razer Cynosa V2",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0204",
+    "name": "Razer DeathStalker Chroma",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0118",
+    "name": "Razer DeathStalker Essential",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0202",
+    "name": "Razer DeathStalker Expert",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0295",
+    "name": "Razer DeathStalker V2",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0298",
+    "name": "Razer DeathStalker V2 Pro TKL Wired",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0296",
+    "name": "Razer DeathStalker V2 Pro TKL Wireless",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0292",
+    "name": "Razer DeathStalker V2 Pro Wired",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0290",
+    "name": "Razer DeathStalker V2 Pro Wireless",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0227",
+    "name": "Razer Huntsman",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0226",
+    "name": "Razer Huntsman Elite",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0257",
+    "name": "Razer Huntsman Mini",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0282",
+    "name": "Razer Huntsman Mini Analog",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0269",
+    "name": "Razer Huntsman Mini JP",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0243",
+    "name": "Razer Huntsman Tournament Edition",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x026C",
+    "name": "Razer Huntsman V2",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0266",
+    "name": "Razer Huntsman V2 Analog",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x026B",
+    "name": "Razer Huntsman V2 Tenkeyless",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02EA",
+    "name": "Razer Huntsman V3 HE Magnetic TKL 8 K Hz",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02A6",
+    "name": "Razer Huntsman V3 Pro",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02CF",
+    "name": "Razer Huntsman V3 Pro 8 K Hz",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02B0",
+    "name": "Razer Huntsman V3 Pro Mini",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02A7",
+    "name": "Razer Huntsman V3 Pro TKL",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02CD",
+    "name": "Razer Joro",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0111",
+    "name": "Razer Nostromo",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0113",
+    "name": "Razer Orbweaver",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0207",
+    "name": "Razer Orbweaver Chroma",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x021F",
+    "name": "Razer Ornata",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x021E",
+    "name": "Razer Ornata Chroma",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x025D",
+    "name": "Razer Ornata V2",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02A1",
+    "name": "Razer Ornata V3",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x028F",
+    "name": "Razer Ornata V3 Alternate PID",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02A3",
+    "name": "Razer Ornata V3 Tenkeyless",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0294",
+    "name": "Razer Ornata V3 X",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02A2",
+    "name": "Razer Ornata V3 X Alternate PID",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x02E3",
+    "name": "Razer Reclusa X Mini 65",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0201",
+    "name": "Razer Tartarus",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0208",
+    "name": "Razer Tartarus Chroma",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0244",
+    "name": "Razer Tartarus Pro",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x022B",
+    "name": "Razer Tartarus V2",
+    "category": "Keyboard"
+  },
+  {
+    "pid": "0x0F12",
+    "name": "Razer Raptor 27",
+    "category": "Monitor"
+  },
+  {
+    "pid": "0x0F28",
+    "name": "Razer Raptor 27 (165 Hz)",
+    "category": "Monitor"
+  },
+  {
+    "pid": "0x0042",
+    "name": "Razer Abyssus",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0020",
+    "name": "Razer Abyssus 1800",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x005E",
+    "name": "Razer Abyssus 2000",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x006A",
+    "name": "Razer Abyssus Elite D.Va Edition",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x006B",
+    "name": "Razer Abyssus Essential",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x005B",
+    "name": "Razer Abyssus V2",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0062",
+    "name": "Razer Atheris Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0064",
+    "name": "Razer Basilisk",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0065",
+    "name": "Razer Basilisk Essential",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00D4",
+    "name": "Razer Basilisk Mobile Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00D3",
+    "name": "Razer Basilisk Mobile Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0088",
+    "name": "Razer Basilisk Ultimate Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0086",
+    "name": "Razer Basilisk Ultimate Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0085",
+    "name": "Razer Basilisk V2",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0099",
+    "name": "Razer Basilisk V3",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00D6",
+    "name": "Razer Basilisk V3 Pro 35K Phantom Green Edition Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00D7",
+    "name": "Razer Basilisk V3 Pro 35K Phantom Green Edition Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00CC",
+    "name": "Razer Basilisk V3 Pro 35K Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00CD",
+    "name": "Razer Basilisk V3 Pro 35K Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00AA",
+    "name": "Razer Basilisk V3 Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00AB",
+    "name": "Razer Basilisk V3 Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00B9",
+    "name": "Razer Basilisk V3 X HyperSpeed",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00CB",
+    "name": "Razer Basilisk V3 35K",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0083",
+    "name": "Razer Basilisk X HyperSpeed",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00A3",
+    "name": "Razer Cobra",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00DA",
+    "name": "Razer Cobra HyperSpeed",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00DB",
+    "name": "Razer Cobra HyperSpeed Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00AF",
+    "name": "Razer Cobra Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00B0",
+    "name": "Razer Cobra Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0038",
+    "name": "Razer DeathAdder 1800",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x004F",
+    "name": "Razer DeathAdder 2000",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x005F",
+    "name": "Razer DeathAdder 2000 Alternate PID",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0037",
+    "name": "Razer DeathAdder 2013",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0054",
+    "name": "Razer DeathAdder 3500",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0016",
+    "name": "Razer DeathAdder 3.5G",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0029",
+    "name": "Razer DeathAdder 3.5G Black",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0043",
+    "name": "Razer DeathAdder Chroma",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x005C",
+    "name": "Razer DeathAdder Elite",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x006E",
+    "name": "Razer DeathAdder Essential",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0098",
+    "name": "Razer DeathAdder Essential 2021",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0071",
+    "name": "Razer DeathAdder Essential White Edition",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0084",
+    "name": "Razer DeathAdder V2",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00A1",
+    "name": "Razer DeathAdder V2 Lite",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x008C",
+    "name": "Razer DeathAdder V2 Mini",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x007C",
+    "name": "Razer DeathAdder V2 Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x007D",
+    "name": "Razer DeathAdder V2 Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x009C",
+    "name": "Razer DeathAdder V2 X HyperSpeed",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00B2",
+    "name": "Razer DeathAdder V3",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00C4",
+    "name": "Razer DeathAdder V3 HyperSpeed Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00C5",
+    "name": "Razer DeathAdder V3 HyperSpeed Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00B6",
+    "name": "Razer DeathAdder V3 Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00C2",
+    "name": "Razer DeathAdder V3 Pro Wired Alternate PID",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00B7",
+    "name": "Razer DeathAdder V3 Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00C3",
+    "name": "Razer DeathAdder V3 Pro Wireless Alternate PID",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00BE",
+    "name": "Razer DeathAdder V4 Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00BF",
+    "name": "Razer DeathAdder V4 Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x004C",
+    "name": "Razer Diamondback Chroma",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00B3",
+    "name": "Razer Hyper Polling Wireless Dongle",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x002F",
+    "name": "Razer Imperator",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0060",
+    "name": "Razer Lancehead TE",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0059",
+    "name": "Razer Lancehead Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x005A",
+    "name": "Razer Lancehead Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x006F",
+    "name": "Razer Lancehead Wireless Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0070",
+    "name": "Razer Lancehead Wireless Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0024",
+    "name": "Razer Mamba 2012 Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0025",
+    "name": "Razer Mamba 2012 Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0044",
+    "name": "Razer Mamba Chroma Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0045",
+    "name": "Razer Mamba Chroma Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x006C",
+    "name": "Razer Mamba Elite",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0046",
+    "name": "Razer Mamba TE",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0072",
+    "name": "Razer Mamba Wireless Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0073",
+    "name": "Razer Mamba Wireless Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0015",
+    "name": "Razer Naga",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x002E",
+    "name": "Razer Naga 2012",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0040",
+    "name": "Razer Naga 2014",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0053",
+    "name": "Razer Naga Chroma",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x001F",
+    "name": "Razer Naga Epic",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x003E",
+    "name": "Razer Naga Epic Chroma Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x003F",
+    "name": "Razer Naga Epic Chroma Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0041",
+    "name": "Razer Naga Hex",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0036",
+    "name": "Razer Naga Hex Red",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0050",
+    "name": "Razer Naga Hex V2",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x008D",
+    "name": "Razer Naga Left Handed 2020",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x008F",
+    "name": "Razer Naga Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0090",
+    "name": "Razer Naga Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0067",
+    "name": "Razer Naga Trinity",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00B4",
+    "name": "Razer Naga V2 HyperSpeed Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00A7",
+    "name": "Razer Naga V2 Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00A8",
+    "name": "Razer Naga V2 Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0096",
+    "name": "Razer Naga X",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0013",
+    "name": "Razer Orochi 2011",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0039",
+    "name": "Razer Orochi 2013",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0095",
+    "name": "Razer Orochi V2 Bluetooth",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0094",
+    "name": "Razer Orochi V2 Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00E0",
+    "name": "Razer Orochi V22026 Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0048",
+    "name": "Razer Orochi Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0032",
+    "name": "Razer Ouroboros",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x009A",
+    "name": "Razer Pro Click Mini Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0077",
+    "name": "Razer Pro Click Receiver",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00C7",
+    "name": "Razer Pro Click V2 Vertical Edition Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00C8",
+    "name": "Razer Pro Click V2 Vertical Edition Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00D0",
+    "name": "Razer Pro Click V2 Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00D1",
+    "name": "Razer Pro Click V2 Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0080",
+    "name": "Razer Pro Click Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0034",
+    "name": "Razer Taipan",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0078",
+    "name": "Razer Viper",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0091",
+    "name": "Razer Viper 8 K Hz",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x008A",
+    "name": "Razer Viper Mini",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x009E",
+    "name": "Razer Viper Mini SE Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x009F",
+    "name": "Razer Viper Mini SE Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x007A",
+    "name": "Razer Viper Ultimate Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x007B",
+    "name": "Razer Viper Ultimate Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00A5",
+    "name": "Razer Viper V2 Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00A6",
+    "name": "Razer Viper V2 Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00B8",
+    "name": "Razer Viper V3 HyperSpeed",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00DE",
+    "name": "Razer Viper V3 Pro SE Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00DF",
+    "name": "Razer Viper V3 Pro SE Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00C0",
+    "name": "Razer Viper V3 Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00C1",
+    "name": "Razer Viper V3 Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00E5",
+    "name": "Razer Viper V4 Pro Wired",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x00E6",
+    "name": "Razer Viper V4 Pro Wireless",
+    "category": "Mouse"
+  },
+  {
+    "pid": "0x0C00",
+    "name": "Razer Firefly",
+    "category": "Mousepad"
+  },
+  {
+    "pid": "0x0068",
+    "name": "Razer Firefly Hyperflux",
+    "category": "Mousepad"
+  },
+  {
+    "pid": "0x0C04",
+    "name": "Razer Firefly V2",
+    "category": "Mousepad"
+  },
+  {
+    "pid": "0x0C08",
+    "name": "Razer Firefly V2 Pro",
+    "category": "Mousepad"
+  },
+  {
+    "pid": "0x0C01",
+    "name": "Razer Goliathus",
+    "category": "Mousepad"
+  },
+  {
+    "pid": "0x0C06",
+    "name": "Razer Goliathus Chroma 3 XL",
+    "category": "Mousepad"
+  },
+  {
+    "pid": "0x0C02",
+    "name": "Razer Goliathus Extended",
+    "category": "Mousepad"
+  },
+  {
+    "pid": "0x0C05",
+    "name": "Razer Strider Chroma",
+    "category": "Mousepad"
+  }
+]
