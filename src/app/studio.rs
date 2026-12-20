@@ -6,6 +6,7 @@ use super::theme::*;
 use super::widgets::*;
 use super::{StudioTool, SynapsisApp};
 use crate::core::lighting::studio_frame;
+use crate::driver::LogLevel;
 use crate::core::model::*;
 use crate::core::state::new_id;
 
@@ -108,9 +109,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 let old_tool = app.studio_tool;
                 let mut tool = app.studio_tool;
                 if choice_chips(ui, &mut tool, &[
-                    (StudioTool::Select, "Select  Ctrl+S"),
-                    (StudioTool::Pen, "Pen  Ctrl+P"),
-                    (StudioTool::Bucket, "Bucket  Ctrl+B"),
+                    (StudioTool::Select, "Select"),
+                    (StudioTool::Pen, "Pen"),
+                    (StudioTool::Eraser, "Eraser"),
+                    (StudioTool::Bucket, "Bucket"),
+                    (StudioTool::Line, "Line"),
+                    (StudioTool::Rect, "Rect"),
                 ]) {
                     app.studio_tool = tool;
                 }
@@ -145,6 +149,98 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         });
 
     ui.add_space(8.0);
+    // Playback range and saved effects (Round 19).
+    card_frame()
+        .inner_margin(Margin::symmetric(14, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                ui.label(label("PLAYBACK"));
+                ui.label(body("Start (s)"));
+                let mut s = app.data.studio.playback_start;
+                if ui.add(egui::DragValue::new(&mut s).range(0.0..=120.0).speed(0.1).fixed_decimals(1)).changed() {
+                    app.data.studio.playback_start = s.clamp(0.0, 119.0);
+                    if app.data.studio.playback_end <= app.data.studio.playback_start + 0.1 {
+                        app.data.studio.playback_end = app.data.studio.playback_start + 0.1;
+                    }
+                    app.dirty();
+                }
+                ui.label(body("End (s)"));
+                let mut e = app.data.studio.playback_end;
+                if ui.add(egui::DragValue::new(&mut e).range(0.1..=120.0).speed(0.1).fixed_decimals(1)).changed() {
+                    app.data.studio.playback_end = e.clamp(app.data.studio.playback_start + 0.1, 120.0);
+                    app.dirty();
+                }
+                ui.label(note(ui, "The preview loops between start and end. Push sends the frame at the current loop time."));
+                ui.label(RichText::new("|").size(13.0).color(BORDER));
+                ui.label(label("SAVE EFFECT"));
+                if ui.add(egui::TextEdit::singleline(&mut app.studio_save_name).desired_width(170.0).hint_text("Effect name")).changed() {
+                    // typed
+                }
+                if secondary_button(ui, "Save effect").clicked() {
+                    let name = app.studio_save_name.trim().to_string();
+                    if name.is_empty() {
+                        app.err("Type an effect name first.");
+                    } else {
+                        let scene = SavedScene {
+                            id: new_id("scene"),
+                            name: name.clone(),
+                            layers: app.data.studio.layers.clone(),
+                            paint: app.data.studio.paint.clone(),
+                            playback_start: app.data.studio.playback_start,
+                            playback_end: app.data.studio.playback_end,
+                        };
+                        app.data.studio.saved.retain(|x| !x.name.eq_ignore_ascii_case(&name));
+                        app.data.studio.saved.push(scene);
+                        app.data.studio.saved.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                        app.studio_save_name.clear();
+                        app.dirty();
+                        app.engine.log(LogLevel::Info, format!("Studio effect saved: {name} ({} layers, {})", app.data.studio.layers.len(), app.data.studio.saved.len()));
+                        app.ok(format!("Effect saved: {name}"));
+                    }
+                }
+            });
+            if !app.data.studio.saved.is_empty() {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label("SAVED EFFECTS"));
+                    let saved = app.data.studio.saved.clone();
+                    let mut load: Option<SavedScene> = None;
+                    let mut del: Option<String> = None;
+                    for sc in &saved {
+                        ui.horizontal(|ui| {
+                            if secondary_button(ui, &sc.name).clicked() {
+                                load = Some(sc.clone());
+                            }
+                            if danger_button(ui, "Delete").clicked() {
+                                del = Some(sc.id.clone());
+                            }
+                        });
+                    }
+                    if let Some(sc) = load {
+                        let name = sc.name.clone();
+                        app.data.studio.layers = sc.layers;
+                        app.data.studio.paint = sc.paint;
+                        app.data.studio.playback_start = sc.playback_start;
+                        app.data.studio.playback_end = sc.playback_end;
+                        app.studio_selected_layer = app.data.studio.layers.first().map(|l| l.id.clone());
+                        app.studio_shape_start = None;
+                        app.dirty();
+                        app.engine.log(LogLevel::Info, format!("Studio effect loaded: {name}"));
+                        app.ok(format!("Loaded effect: {name}"));
+                    }
+                    if let Some(id) = del {
+                        app.data.studio.saved.retain(|x| x.id != id);
+                        app.dirty();
+                    }
+                });
+            }
+            let clock = app.data.studio.loop_time(app.anim_time);
+            ui.label(note(ui, &format!("Loop time now {:.1} s (range {:.1} .. {:.1} s). Frames pushed from this page: {}.", clock, app.data.studio.playback_start, app.data.studio.playback_end, app.studio_frames_pushed)));
+        });
+
+    ui.add_space(8.0);
     if clear_paint {
         app.data.studio.clear_paint();
         app.dirty();
@@ -164,7 +260,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let spec = dev.spec.clone();
     let display_name = app.data.device_display_name(&dev.key, &spec);
     let zones = spec.mesh_zones();
-    let time = app.anim_time;
+    let time = app.data.studio.loop_time(app.anim_time);
     let studio_snapshot = app.data.studio.clone();
     let colors = studio_frame(&studio_snapshot, &spec, time);
 
@@ -350,6 +446,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
                     let area = canvas_rect.shrink(22.0);
                     let cells = mesh_cells(area, spec.layout);
+                    let dims = mesh_dims(spec.layout);
+                    let grid_cols = dims.0.max(1);
                     let primary_down = ui.input(|i| i.pointer.primary_down());
                     let secondary_down = ui.input(|i| i.pointer.secondary_down());
                     let tool = app.studio_tool;
@@ -394,6 +492,16 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                     layer_toggled = Some(*zone);
                                 }
                             }
+                            StudioTool::Eraser => {
+                                if resp.hovered() && (primary_down || secondary_down || resp.clicked()) {
+                                    let paint = &mut app.data.studio.paint;
+                                    if paint.len() < zones {
+                                        paint.resize(zones, None);
+                                    }
+                                    paint[*zone] = None;
+                                    layer_toggled = Some(*zone);
+                                }
+                            }
                             StudioTool::Bucket => {
                                 if resp.clicked() {
                                     let paint = &mut app.data.studio.paint;
@@ -405,10 +513,53 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                     layer_toggled = Some(*zone);
                                 }
                             }
+                            StudioTool::Line | StudioTool::Rect => {
+                                if resp.clicked() {
+                                    if let Some(a) = app.studio_shape_start {
+                                        if a < zones && *zone < zones {
+                                            let (r1, c1) = (a / grid_cols, a % grid_cols);
+                                            let (r2, c2) = (*zone / grid_cols, *zone % grid_cols);
+                                            let brush = app.studio_brush;
+                                            let paint = &mut app.data.studio.paint;
+                                            if paint.len() < zones {
+                                                paint.resize(zones, None);
+                                            }
+                                            if tool == StudioTool::Rect {
+                                                for rr in r1.min(r2)..=r1.max(r2) {
+                                                    for cc in c1.min(c2)..=c1.max(c2) {
+                                                        let idx = rr * grid_cols + cc;
+                                                        if idx < zones {
+                                                            paint[idx] = Some(brush);
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                let (r1i, c1i, r2i, c2i) = (r1 as i32, c1 as i32, r2 as i32, c2 as i32);
+                                                let steps = (r2i - r1i).abs().max((c2i - c1i).abs()).max(1);
+                                                for i in 0..=steps {
+                                                    let rr = (r1i + (r2i - r1i) * i / steps).max(0) as usize;
+                                                    let cc = (c1i + (c2i - c1i) * i / steps).max(0) as usize;
+                                                    let idx = rr * grid_cols + cc;
+                                                    if idx < zones {
+                                                        paint[idx] = Some(brush);
+                                                    }
+                                                }
+                                            }
+                                            app.studio_shape_start = None;
+                                            layer_toggled = Some(*zone);
+                                        }
+                                    } else {
+                                        app.studio_shape_start = Some(*zone);
+                                    }
+                                }
+                            }
                         }
                     }
                     if tool == StudioTool::Select && sel_idx.is_none() {
                         ui.label(note(ui, "Add a layer to use Select, or switch to Pen/Bucket to paint."));
+                    }
+                    if matches!(tool, StudioTool::Line | StudioTool::Rect) {
+                        ui.label(note(ui, if app.studio_shape_start.is_some() { "Shape: click the end LED." } else { "Shape: click the start LED." }));
                     }
                 });
             if let Some(_zone) = layer_toggled {
@@ -577,6 +728,6 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     });
 
     if push_clicked {
-        app.push_studio_key(&app.studio_target.clone());
+        app.push_studio_key_at(&app.studio_target.clone(), time);
     }
 }

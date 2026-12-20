@@ -1,6 +1,7 @@
 //! Synapsis desktop UI: application state, shell (top bar, sidebar, status bar),
 //! overlays, and page dispatch.
 
+mod chroma_apps;
 mod clips;
 mod connect;
 mod dashboard;
@@ -11,8 +12,11 @@ mod linked;
 mod macros;
 mod performance;
 mod profiles;
+mod sensa;
 mod settings;
+mod shell;
 mod studio;
+mod visualizer;
 mod theme;
 mod widgets;
 
@@ -53,6 +57,12 @@ pub enum Page {
     Linked,
     Profiles,
     Connect,
+    ChromaApps,
+    Visualizer,
+    Sensa,
+    GamerRoom,
+    Modules,
+    Shortcuts,
     Clips,
     DriverLab,
     Settings,
@@ -93,6 +103,12 @@ impl Page {
             Self::Linked => "linked",
             Self::Profiles => "profiles",
             Self::Connect => "connect",
+            Self::ChromaApps => "chroma-apps",
+            Self::Visualizer => "visualizer",
+            Self::Sensa => "sensa",
+            Self::GamerRoom => "gamer-room",
+            Self::Modules => "modules",
+            Self::Shortcuts => "shortcuts",
             Self::Clips => "clips",
             Self::DriverLab => "driver-lab",
             Self::Settings => "settings",
@@ -110,6 +126,12 @@ impl Page {
             "linked" => Some(Page::Linked),
             "profiles" => Some(Page::Profiles),
             "connect" => Some(Page::Connect),
+            "chroma-apps" | "chromaapps" | "apps" => Some(Page::ChromaApps),
+            "visualizer" => Some(Page::Visualizer),
+            "sensa" | "haptics" => Some(Page::Sensa),
+            "gamer-room" | "gamerroom" | "room" => Some(Page::GamerRoom),
+            "modules" | "installer" => Some(Page::Modules),
+            "shortcuts" => Some(Page::Shortcuts),
             "clips" | "clip" | "clipper" | "game-clips" => Some(Page::Clips),
             "driver-lab" | "driverlab" | "lab" => Some(Page::DriverLab),
             "settings" => Some(Page::Settings),
@@ -128,6 +150,12 @@ impl Page {
             Self::Linked => "Linked Games",
             Self::Profiles => "Profiles",
             Self::Connect => "Chroma Connect",
+            Self::ChromaApps => "Chroma Apps",
+            Self::Visualizer => "Chroma Visualizer",
+            Self::Sensa => "Sensa HD",
+            Self::GamerRoom => "Gamer Room",
+            Self::Modules => "Devices & Modules",
+            Self::Shortcuts => "Global Shortcuts",
             Self::Clips => "Clips",
             Self::DriverLab => "Driver Lab",
             Self::Settings => "Settings",
@@ -145,6 +173,12 @@ impl Page {
             Self::Linked => "LG",
             Self::Profiles => "PR",
             Self::Connect => "CN",
+            Self::ChromaApps => "CA",
+            Self::Visualizer => "VZ",
+            Self::Sensa => "SH",
+            Self::GamerRoom => "GR",
+            Self::Modules => "MO",
+            Self::Shortcuts => "GS",
             Self::Clips => "CL",
             Self::DriverLab => "DL",
             Self::Settings => "SE",
@@ -162,6 +196,12 @@ impl Page {
             Self::Linked => "Automation",
             Self::Profiles => "Workspace",
             Self::Connect => "Chroma ecosystem",
+            Self::ChromaApps => "Chroma ecosystem",
+            Self::Visualizer => "Audio reactive",
+            Self::Sensa => "Haptics",
+            Self::GamerRoom => "Room lighting",
+            Self::Modules => "Modules",
+            Self::Shortcuts => "Automation",
             Self::Clips => "Game clipping",
             Self::DriverLab => "Protocol and safety",
             Self::Settings => "Application",
@@ -173,7 +213,10 @@ impl Page {
 pub enum StudioTool {
     Select,
     Pen,
+    Eraser,
     Bucket,
+    Line,
+    Rect,
 }
 
 impl StudioTool {
@@ -181,14 +224,20 @@ impl StudioTool {
         match self {
             Self::Select => "Select",
             Self::Pen => "Pen",
+            Self::Eraser => "Eraser",
             Self::Bucket => "Bucket",
+            Self::Line => "Line",
+            Self::Rect => "Rect",
         }
     }
     pub fn hint(self) -> &'static str {
         match self {
             Self::Select => "Click an LED to toggle it on the active layer mask.",
             Self::Pen => "Click or drag LEDs to paint the brush colour. Right-click erases.",
+            Self::Eraser => "Click or drag LEDs to clear their paint stroke, so the layer stack shows through.",
             Self::Bucket => "Click to fill the whole canvas with the brush colour.",
+            Self::Line => "Click a start LED, then click an end LED to paint a straight line of LEDs.",
+            Self::Rect => "Click one corner LED, then click the opposite corner to fill a rectangle of LEDs.",
         }
     }
 }
@@ -631,6 +680,23 @@ pub struct SynapsisApp {
     pub studio_selected_layer: Option<String>,
     pub studio_brush: Rgb,
     pub studio_show_mask: bool,
+    pub studio_shape_start: Option<usize>,
+    pub studio_save_name: String,
+    pub studio_frames_pushed: u64,
+
+    // Round 19: Chroma Apps override, Visualizer state, extra global shortcuts.
+    pub chroma_override: bool,
+    pub viz_on: bool,
+    pub viz_loop: Option<crate::loopback::Loopback>,
+    pub viz_target: String,
+    pub viz_frames: u64,
+    pub viz_peak: f32,
+    pub viz_bands: [f32; 9],
+    pub viz_next: Option<Instant>,
+    pub viz_started: Option<Instant>,
+    pub viz_error: Option<String>,
+    shortcut_down: Vec<bool>,
+    last_shortcut_poll: Instant,
 
     // Profiles / macros / linked games
     pub profiles_selected: String,
@@ -905,6 +971,21 @@ impl SynapsisApp {
             studio_selected_layer: None,
             studio_brush: [255, 92, 108],
             studio_show_mask: true,
+            studio_shape_start: None,
+            studio_save_name: String::new(),
+            studio_frames_pushed: 0,
+            chroma_override: false,
+            viz_on: false,
+            viz_loop: None,
+            viz_target: String::new(),
+            viz_frames: 0,
+            viz_peak: 0.0,
+            viz_bands: [0.0; 9],
+            viz_next: None,
+            viz_started: None,
+            viz_error: None,
+            shortcut_down: Vec::new(),
+            last_shortcut_poll: Instant::now() - Duration::from_secs(5),
             profiles_selected: first_device,
             profile_reason: "Active at startup (last saved active profile).".into(),
             auto_switch: None,
@@ -1043,6 +1124,9 @@ impl SynapsisApp {
     }
 
     pub fn chroma_takeover_reason(&self) -> Option<String> {
+        if self.chroma_override {
+            return None;
+        }
         self.chroma_takeover().map(|app| {
             format!(
                 "Lighting is controlled by {} through the Razer Chroma SDK. Synapsis lighting controls are paused while it runs.",
@@ -1057,6 +1141,11 @@ impl SynapsisApp {
 
     pub fn razer_warning_visible(&self) -> bool {
         !self.razer_apps.is_empty() && self.razer_warning_signature() != self.razer_warning_dismissed_for
+    }
+
+    /// Rescan Razer and Chroma SDK apps right now (Chroma Apps page button).
+    pub fn scan_companion_apps_pub(&mut self) {
+        self.scan_companion_apps(true);
     }
 
     /// Read-only scan for Razer apps that may interfere and for Chroma SDK apps that control
@@ -1145,6 +1234,23 @@ impl SynapsisApp {
         if !matches!(page, Page::Devices | Page::Effects) {
             self.engine.stop_kraken_stream("left the lighting page");
         }
+        if page != Page::Visualizer && self.viz_on {
+            self.stop_visualizer("left the visualizer page");
+        }
+    }
+
+    /// Stop the Chroma Visualizer and log how many real frames it pushed.
+    pub fn stop_visualizer(&mut self, reason: &str) {
+        if !self.viz_on && self.viz_loop.is_none() {
+            return;
+        }
+        self.viz_on = false;
+        self.viz_loop = None;
+        let frames = self.viz_frames;
+        self.engine.log(
+            LogLevel::Info,
+            format!("Chroma Visualizer stopped ({reason}): {frames} audio-reactive frames pushed to the headset."),
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -2354,15 +2460,27 @@ impl SynapsisApp {
     }
 
     pub fn push_studio_key(&mut self, key: &str) {
+        self.push_studio_key_at(key, 0.0);
+    }
+
+    /// Push the composite Studio frame rendered at `time` (the loop time) to a device.
+    pub fn push_studio_key_at(&mut self, key: &str, time: f32) {
         let Some(dev) = self.device(key).cloned() else { return };
         let studio = self.data.studio.clone();
         let iface = self.interface_for(key);
         let result = self
             .engine
-            .apply_studio(&dev.spec, &studio, iface.as_ref(), &self.data)
+            .apply_studio_at(&dev.spec, &studio, time, iface.as_ref(), &self.data)
             .map(|msg| format!("{}: {msg}", dev.spec.name));
         match result {
-            Ok(msg) => self.ok(msg),
+            Ok(msg) => {
+                self.studio_frames_pushed += 1;
+                self.engine.log(
+                    LogLevel::Info,
+                    format!("Studio frame pushed ({} total, loop time {:.2} s): {msg}", self.studio_frames_pushed, time),
+                );
+                self.ok(msg);
+            }
             Err(err) => self.err(err),
         }
     }
@@ -2949,6 +3067,12 @@ impl SynapsisApp {
                         .map(|d| self.data.device_display_name(&d.key, &d.spec).to_ascii_uppercase())
                         .unwrap_or_else(|| "RAZER SYNAPSIS".into()),
                     Page::Effects | Page::Connect => "RAZER CHROMA".into(),
+                    Page::ChromaApps => "CHROMA APPS".into(),
+                    Page::Visualizer => "RAZER CHROMA VISUALIZER".into(),
+                    Page::Sensa => "RAZER SENSA HD".into(),
+                    Page::GamerRoom => "RAZER GAMER ROOM".into(),
+                    Page::Modules => "DEVICES & MODULES".into(),
+                    Page::Shortcuts => "GLOBAL SHORTCUTS".into(),
                     Page::Studio => "RAZER CHROMA STUDIO".into(),
                     Page::Performance => "RAZER CORTEX".into(),
                     Page::Clips => "RAZER CORTEX CLIPS".into(),
@@ -3025,16 +3149,22 @@ impl SynapsisApp {
 
                 // Modules list: same order a Razer user expects across the three apps.
                 ui.add_space(4.0);
-                let items: [(Page, &str); 11] = [
+                let items: [(Page, &str); 17] = [
                     (Page::Dashboard, "DASHBOARD"),
                     (Page::Devices, "DEVICES"),
+                    (Page::Modules, "MODULES"),
                     (Page::Linked, "LINKED GAMES"),
+                    (Page::GamerRoom, "GAMER ROOM"),
                     (Page::Clips, "CLIPS"),
                     (Page::Effects, "CHROMA EFFECTS"),
                     (Page::Studio, "CHROMA STUDIO"),
+                    (Page::Visualizer, "VISUALIZER"),
+                    (Page::ChromaApps, "CHROMA APPS"),
                     (Page::Connect, "CHROMA CONNECT"),
+                    (Page::Sensa, "SENSA HD"),
                     (Page::Performance, "PERFORMANCE"),
                     (Page::Profiles, "PROFILES"),
+                    (Page::Shortcuts, "SHORTCUTS"),
                     (Page::Macros, "MACROS"),
                     (Page::DriverLab, "DRIVER LAB"),
                 ];
@@ -3367,6 +3497,12 @@ impl SynapsisApp {
                                         Page::Linked => linked::ui(self, ui),
                                         Page::Profiles => profiles::ui(self, ui),
                                         Page::Connect => connect::ui(self, ui),
+                                        Page::ChromaApps => chroma_apps::ui(self, ui),
+                                        Page::Visualizer => visualizer::ui(self, ui),
+                                        Page::Sensa => sensa::ui(self, ui),
+                                        Page::GamerRoom => shell::gamer_room(self, ui),
+                                        Page::Modules => shell::modules(self, ui),
+                                        Page::Shortcuts => shell::shortcuts(self, ui),
                                         Page::Clips => clips::ui(self, ui),
                                         Page::DriverLab => driver_lab::ui(self, ui),
                                         Page::Settings => settings::ui(self, ui),
@@ -3580,6 +3716,7 @@ impl eframe::App for SynapsisApp {
         }
         let animating = now < self.warmup_until
             || self.engine.kraken_stream_active()
+            || self.viz_on
             || self.macro_play_started.is_some()
             || now.duration_since(self.last_input_at) < Duration::from_millis(INPUT_BOOST_MS);
         self.anim_time += elapsed;
@@ -3597,6 +3734,8 @@ impl eframe::App for SynapsisApp {
             self.hotplug_refresh("periodic re-scan");
         }
         self.poll_dongle_link_probe();
+        shell::tick_shortcuts(self, ctx, now);
+        visualizer::tick(self, ctx, now);
         if self.engine.kraken_stream_active() && !matches!(self.page, Page::Devices | Page::Effects) {
             self.engine.stop_kraken_stream("left the lighting page");
         }

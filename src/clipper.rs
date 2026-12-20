@@ -745,6 +745,10 @@ pub struct Clipper {
     pub buffer_failed: Option<String>,
     /// Clips removed by the storage cap during the last save.
     pub last_removed: Vec<PathBuf>,
+    /// Set by an extra global shortcut to run the clip hotkey action once.
+    pub force_save_clip: bool,
+    /// Set by an extra global shortcut to run the recording hotkey action once.
+    pub force_toggle_record: bool,
 }
 
 impl Default for Clipper {
@@ -769,6 +773,8 @@ impl Clipper {
             record_cpu: CpuSample::default(),
             buffer_failed: None,
             last_removed: Vec::new(),
+            force_save_clip: false,
+            force_toggle_record: false,
         }
     }
 
@@ -885,8 +891,14 @@ impl Clipper {
             if let Some(ff) = ffmpeg {
                 let hk_c = parse_hotkey(&cfg.hotkey_clip);
                 let hk_r = parse_hotkey(&cfg.hotkey_record);
-                let down_c = hk_c.as_ref().map(|(m, k)| hotkey_held(m, *k)).unwrap_or(false);
-                let down_r = hk_r.as_ref().map(|(m, k)| hotkey_held(m, *k)).unwrap_or(false);
+                let mut down_c = hk_c.as_ref().map(|(m, k)| hotkey_held(m, *k)).unwrap_or(false);
+                let mut down_r = hk_r.as_ref().map(|(m, k)| hotkey_held(m, *k)).unwrap_or(false);
+                if std::mem::take(&mut self.force_save_clip) {
+                    down_c = true;
+                }
+                if std::mem::take(&mut self.force_toggle_record) {
+                    down_r = true;
+                }
                 if down_c && !self.hotkey_down[0] {
                     match self.save_clip(cfg, data_dir, ff) {
                         Ok((path, info)) => {

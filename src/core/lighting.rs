@@ -384,6 +384,7 @@ mod tests {
                 EffectLayer::new("bottom", "Base", EffectSpec::preset(EffectKind::Static).with_color([100, 0, 0])),
             ],
             paint: Vec::new(),
+            ..Default::default()
         };
         studio.layers[0].set_zone(2, 4, false); // top applies to 0, 1
         studio.layers[0].set_zone(3, 4, false);

@@ -1778,6 +1778,11 @@ fn open_windows_sound_properties() {
     let _ = std::process::Command::new("control.exe").arg("mmsys.cpl").spawn();
 }
 
+/// Open the Windows Volume Mixer (Settings > System > Sound > Volume mixer).
+fn open_windows_volume_mixer() {
+    let _ = std::process::Command::new("explorer.exe").arg("ms-settings:apps-volume").spawn();
+}
+
 fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
     let mut settings = app.data.settings_for_device(key, spec).clone();
     let mut changed = false;
@@ -1786,6 +1791,8 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
     let mut read_hid = false;
     let mut reset_eq = false;
     let mut open_sounds = false;
+    let mut open_mixer = false;
+    let mut open_linked = false;
     let mut write_playback_levels = false;
     let endpoint_block = app.engine.audio_endpoint_block(&app.data);
     let endpoint_map = crate::driver::audio_endpoints::endpoint_pid_supported(spec.pid);
@@ -1982,13 +1989,42 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                 ui.set_width(col_w - 40.0);
                 card_heading_row(ui, "SOUND PROPERTIES", "Open the Windows Sound control panel to change playback and recording devices.");
                 if endpoint_map {
-                    if secondary_button(ui, "Open Windows Sound Properties").clicked() {
-                        open_sounds = true;
-                    }
-                    ui.label(note(ui, "Opens the Windows Sound settings dialog (control.exe mmsys.cpl)."));
+                    ui.horizontal_wrapped(|ui| {
+                        if secondary_button(ui, "Open Windows Sound Properties").clicked() {
+                            open_sounds = true;
+                        }
+                        if secondary_button(ui, "Open Volume Mixer").clicked() {
+                            open_mixer = true;
+                        }
+                    });
+                    ui.label(note(ui, "Sound Properties opens the classic Windows Sound dialog (control.exe mmsys.cpl); Volume Mixer opens Windows Settings > System > Sound > Volume mixer."));
                 } else {
                     ui.label(note(ui, "Windows sound properties are not mapped for this model."));
                 }
+            });
+            ui.add_space(12.0);
+            card_frame().show(ui, |ui| {
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "GAME PROFILES", "Games linked to profiles. Each row shows the audio of the profile that switches in for that game.");
+                let games = app.data.linked_games.clone();
+                if games.is_empty() {
+                    ui.label(note(ui, "No linked games yet. Add one on the Linked Games page."));
+                } else {
+                    for g in games.iter().take(6) {
+                        let prof = app.data.profiles.iter().find(|p| p.id == g.profile_id).map(|p| p.name.clone()).unwrap_or_else(|| "Default".into());
+                        let prof_audio = app.data.profiles.iter().find(|p| p.id == g.profile_id).and_then(|p| p.device_settings.values().next()).map(|ds| ds.audio.clone());
+                        let summary = match prof_audio {
+                            Some(au) => format!(" · EQ {} · game/chat {}", au.eq_preset.label(), au.game_chat_hw),
+                            None => String::new(),
+                        };
+                        ui.label(body(format!("{} ({}) -> profile {}{}", g.name, g.exe, prof, summary)));
+                    }
+                }
+                ui.add_space(4.0);
+                if secondary_button(ui, "Add Games & Programs").clicked() {
+                    open_linked = true;
+                }
+                ui.label(note(ui, "Per-game audio overrides (the Razer Follow Existing Audio EQ / THX rows) are not implemented in this build; a linked game switches the whole profile instead."));
             });
             ui.add_space(12.0);
             card_frame().show(ui, |ui| {
@@ -2042,6 +2078,13 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
     }
     if open_sounds {
         open_windows_sound_properties();
+    }
+    if open_mixer {
+        open_windows_volume_mixer();
+        app.engine.log(LogLevel::Info, "Opened Windows Volume Mixer (ms-settings:apps-volume).");
+    }
+    if open_linked {
+        app.navigate(Page::Linked);
     }
     if apply {
         app.push_audio_key_render(key);

@@ -378,6 +378,11 @@ fn k64_effect_streams(kind: EffectKind) -> bool {
     !matches!(kind, EffectKind::Off | EffectKind::Static)
 }
 
+/// Public view of the Kraken 64-byte supported PID list for UI pages.
+pub fn k64_pid_supported_pub(pid: u16) -> bool {
+    k64_pid_supported(pid)
+}
+
 /// True for the wired models in the Kraken 64-byte family (0x0567, 0x056B, 0x0587).
 fn k64_uses_wired_session(pid: u16) -> bool {
     k64_pid_supported(pid) && k64_wireless_flag(pid) == 0
@@ -2125,9 +2130,56 @@ impl DriverEngine {
         interface: Option<&HidInterface>,
         data: &AppData,
     ) -> Result<String, String> {
-        let frame = crate::core::lighting::studio_frame(studio, spec, 0.0);
+        self.apply_studio_at(spec, studio, 0.0, interface, data)
+    }
+
+    /// Push the composite Studio frame rendered at `time` seconds (used by the Studio
+    /// playback range). Same confirmed custom-frame path as a static frame.
+    pub fn apply_studio_at(
+        &mut self,
+        spec: &DeviceSpec,
+        studio: &Studio,
+        time: f32,
+        interface: Option<&HidInterface>,
+        data: &AppData,
+    ) -> Result<String, String> {
+        let frame = crate::core::lighting::studio_frame(studio, spec, time);
         let msg = self.apply_custom_colors(spec, &frame, interface, data)?;
-        Ok(format!("Studio frame: {msg}"))
+        Ok(format!("Studio frame at {time:.2} s: {msg}"))
+    }
+
+    /// Push one live LED frame on the held wired Kraken V4 session (direct 64-byte frame
+    /// only, no takeover retry). Used by the Chroma Visualizer for audio-reactive frames.
+    /// Returns the number of HID reports sent for this frame.
+    pub fn stream_kraken_frame(
+        &mut self,
+        spec: &DeviceSpec,
+        colors: &[Rgb],
+        interface: Option<&HidInterface>,
+        data: &AppData,
+    ) -> Result<usize, String> {
+        if !k64_pid_supported(spec.pid) {
+            return Err(format!(
+                "{} is not a Kraken V4 model; the visualizer streams only to the wired Kraken V4.",
+                spec.name
+            ));
+        }
+        if !k64_uses_wired_session(spec.pid) {
+            return Err("The wireless dongle does not take live streamed frames; connect the USB cable to the Kraken V4.".into());
+        }
+        self.live_blocked(spec, data, "Visualizer frame")?;
+        let Some(iface) = interface else {
+            return Err("No HID interface selected for the headset.".into());
+        };
+        let mut reports = 0usize;
+        if self.k64_lighting_needs_arm(spec, Some(iface)) {
+            reports += self.k64_arm_lighting(spec, Some(iface), data, 255)?;
+        }
+        let seq = self.k64_next_seq();
+        let direct = k64_direct_frame(seq, 0, colors)?;
+        self.k64_send("Visualizer frame", direct, Some(iface), spec, data)?;
+        reports += 1;
+        Ok(reports)
     }
 
     pub fn apply_brightness(

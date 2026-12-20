@@ -713,11 +713,46 @@ pub struct Studio {
     /// Per-LED paint strokes drawn on top of the layer stack.
     #[serde(default)]
     pub paint: Vec<Option<Rgb>>,
+    /// Playback range in seconds. The preview loops between start and end.
+    #[serde(default)]
+    pub playback_start: f32,
+    #[serde(default = "default_studio_playback_end")]
+    pub playback_end: f32,
+    /// Named saved effects built in the Studio.
+    #[serde(default)]
+    pub saved: Vec<SavedScene>,
+}
+
+fn default_studio_playback_end() -> f32 {
+    6.0
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedScene {
+    pub id: String,
+    pub name: String,
+    pub layers: Vec<EffectLayer>,
+    #[serde(default)]
+    pub paint: Vec<Option<Rgb>>,
+    #[serde(default)]
+    pub playback_start: f32,
+    #[serde(default = "default_studio_playback_end")]
+    pub playback_end: f32,
 }
 
 impl Studio {
     pub fn clear_paint(&mut self) {
         self.paint.clear();
+    }
+
+    /// Length of the playback loop in seconds (at least 0.1 s).
+    pub fn playback_len(&self) -> f32 {
+        (self.playback_end - self.playback_start).max(0.1)
+    }
+
+    /// Preview time for a clock value, looping between playback start and end.
+    pub fn loop_time(&self, clock: f32) -> f32 {
+        self.playback_start + clock.rem_euclid(self.playback_len())
     }
 }
 
@@ -734,6 +769,9 @@ impl Default for Studio {
         Self {
             layers: vec![stars, base],
             paint: Vec::new(),
+            playback_start: 0.0,
+            playback_end: 6.0,
+            saved: Vec::new(),
         }
     }
 }

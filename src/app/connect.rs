@@ -7,6 +7,41 @@ use super::theme::*;
 use super::widgets::*;
 use super::SynapsisApp;
 
+/// Real probe for the Razer Chroma SDK on this PC (files and service). Cached once per run.
+fn chroma_sdk_probe() -> &'static Vec<(String, bool, String)> {
+    static PROBE: std::sync::OnceLock<Vec<(String, bool, String)>> = std::sync::OnceLock::new();
+    PROBE.get_or_init(|| {
+        let mut out: Vec<(String, bool, String)> = Vec::new();
+        for p in [
+            r"C:\Program Files\Razer Chroma SDK\bin\RzChromaSDK64.dll",
+            r"C:\Program Files (x86)\Razer Chroma SDK\bin\RzChromaSDK64.dll",
+            r"C:\ProgramData\Razer\ChromaSDK",
+        ] {
+            let exists = std::path::Path::new(p).exists();
+            out.push((format!("Path {p}"), exists, if exists { "present".into() } else { "not found".into() }));
+        }
+        for svc in ["ChromaSDKService", "Razer Chroma SDK Server"] {
+            let res = std::process::Command::new("sc").args(["query", svc]).output();
+            match res {
+                Ok(o) => {
+                    let text = String::from_utf8_lossy(&o.stdout).to_string();
+                    let ok = o.status.success() && text.contains("RUNNING");
+                    let state = if ok {
+                        "service running".to_string()
+                    } else if o.status.success() {
+                        "service installed, not running".to_string()
+                    } else {
+                        "service not installed".to_string()
+                    };
+                    out.push((format!("Service {svc}"), ok, state));
+                }
+                Err(e) => out.push((format!("Service {svc}"), false, format!("sc failed: {e}"))),
+            }
+        }
+        out
+    })
+}
+
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let _ = app;
 
@@ -80,6 +115,36 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
             },
         );
+    });
+
+    ui.add_space(10.0);
+
+    // --- Real SDK probe on this PC ------------------------------------------
+    let probe = chroma_sdk_probe();
+    let sdk_present = probe.iter().any(|(_, ok, _)| *ok);
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_heading_row(ui, "CHROMA SDK PROBE ON THIS PC", "Synapsis checked for the Razer Chroma SDK files and service before offering a bridge.");
+        ui.add_space(4.0);
+        for (name, ok, detail) in probe {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(if *ok { "FOUND" } else { "MISSING" }).size(10.5).strong().color(if *ok { ACCENT } else { AMBER }));
+                ui.label(body(format!("{name}: {detail}")));
+            });
+        }
+        ui.add_space(6.0);
+        if sdk_present {
+            ui.label(body("The Chroma SDK is present on this PC. Linking a Works-with-Chroma app's colours to the headset needs the SDK event stream (ChromaSDKSetEffect / ChromaSDKUpdateEffects callbacks); that bridge is not implemented in this build."));
+        } else {
+            ui.label(body("The Razer Chroma SDK is not installed on this PC: no SDK DLL, no ChromaSDK folder and no Chroma SDK service. There is nothing for Synapsis to link to, so the bridge cannot be built or tested here."));
+            ui.label(note(ui, "What was tried: the two Program Files SDK DLL paths, ProgramData\\Razer\\ChromaSDK, and the two Windows service names ChromaSDKService and Razer Chroma SDK Server via sc query."));
+        }
+        ui.add_space(6.0);
+        ui.add_enabled_ui(false, |ui| {
+            let mut on = false;
+            razer_toggle(ui, &mut on, "Enable Chroma Connect bridge");
+        });
+        ui.label(RichText::new(if sdk_present { "Disabled: the SDK event bridge to partner apps is not implemented in this build." } else { "Disabled: the Razer Chroma SDK is not installed on this PC." }).size(11.0).color(AMBER));
     });
 
     ui.add_space(10.0);

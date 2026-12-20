@@ -1,0 +1,297 @@
+//! Round 19: Chroma Visualizer - audio-reactive lighting.
+//!
+//! Captures the default Windows playback endpoint with WASAPI loopback (the same
+//! Rust loopback capture the clip game sound uses), splits the last few
+//! milliseconds into 9 frequency bands, turns the bands into 9 LED colours and
+//! pushes one real 64-byte frame to the wired Kraken V4 every 40 ms (25 fps).
+//! No audio, no device or a failed HID write stops the visualizer with the reason.
+
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Color32, RichText};
+
+use super::theme::*;
+use super::widgets::*;
+use super::SynapsisApp;
+
+pub const VIZ_FPS: u32 = 25;
+const BAND_HZ: [f32; 9] = [60.0, 120.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 12000.0];
+
+/// One 40 ms frame: read fresh loopback PCM, update the bands and push the frame.
+pub fn tick(app: &mut SynapsisApp, ctx: &egui::Context, now: Instant) {
+    if !app.viz_on {
+        return;
+    }
+    if app.page != super::Page::Visualizer {
+        app.stop_visualizer("left the visualizer page");
+        return;
+    }
+    if let Some(due) = app.viz_next {
+        if now < due {
+            ctx.request_repaint_after(Duration::from_millis(10));
+            return;
+        }
+    }
+    app.viz_next = Some(now + Duration::from_millis(1000 / VIZ_FPS as u64));
+    ctx.request_repaint_after(Duration::from_millis(1000 / VIZ_FPS as u64));
+
+    let key = if app.viz_target.is_empty() {
+        app.lighting_devices().first().map(|d| d.key.clone()).unwrap_or_default()
+    } else {
+        app.viz_target.clone()
+    };
+    let Some(dev) = app.device(&key).cloned() else {
+        app.viz_error = Some("No Razer lighting device is detected.".into());
+        app.stop_visualizer("device missing");
+        return;
+    };
+    let Some(iface) = app.interface_for(&key) else {
+        app.viz_error = Some("No HID interface is selected for the headset.".into());
+        app.stop_visualizer("no HID interface");
+        return;
+    };
+    let Some(pcm) = app.viz_loop.as_ref().and_then(|lb| lb.snapshot_bytes(1)) else {
+        app.viz_error = Some("No audio is playing on the default Windows playback endpoint, so there is nothing to react to.".into());
+        app.viz_peak *= 0.8;
+        app.viz_bands = [0.0; 9];
+        return;
+    };
+    analyze_pcm(&pcm, &mut app.viz_bands, &mut app.viz_peak);
+    let zones = dev.spec.mesh_zones().clamp(1, 15);
+    let colors: Vec<crate::core::model::Rgb> = (0..zones)
+        .map(|z| {
+            let band = app.viz_bands[(z * 9 / zones).min(8)];
+            let v = (0.10 + band * 1.20).clamp(0.05, 1.0);
+            crate::core::lighting::hsv_to_rgb((z as f32 / zones as f32) * 0.82, 0.95, v)
+        })
+        .collect();
+    match app.engine.stream_kraken_frame(&dev.spec, &colors, Some(&iface), &app.data) {
+        Ok(_reports) => {
+            app.viz_frames += 1;
+            app.viz_error = None;
+        }
+        Err(e) => {
+            app.viz_error = Some(format!("Visualizer stopped: {e}"));
+            app.engine.log(crate::driver::LogLevel::Warn, format!("Chroma Visualizer stopped: {e}"));
+            app.stop_visualizer("HID write failed");
+        }
+    }
+}
+
+/// RMS peak and 9 Goertzel band powers from 32-bit float stereo loopback PCM.
+pub fn analyze_pcm(pcm: &[u8], bands: &mut [f32; 9], peak: &mut f32) {
+    const FRAME: usize = 8; // 2 channels x 32-bit float
+    const N: usize = 2048;
+    let frames = pcm.len() / FRAME;
+    if frames < 256 {
+        *peak *= 0.85;
+        for b in bands.iter_mut() {
+            *b *= 0.85;
+        }
+        return;
+    }
+    let take = frames.min(N);
+    let start = frames - take;
+    let mut mono = Vec::with_capacity(take);
+    let mut sum_sq = 0.0f32;
+    for f in start..frames {
+        let off = f * FRAME;
+        let l = f32::from_le_bytes([pcm[off], pcm[off + 1], pcm[off + 2], pcm[off + 3]]);
+        let r = f32::from_le_bytes([pcm[off + 4], pcm[off + 5], pcm[off + 6], pcm[off + 7]]);
+        let m = (l + r) * 0.5;
+        sum_sq += m * m;
+        mono.push(m);
+    }
+    let rms = (sum_sq / take as f32).sqrt();
+    // Loopback PCM is unclipped float; a -6 dBFS sine gives rms about 0.5.
+    *peak = (*peak * 0.6 + (rms * 2.5).clamp(0.0, 1.0) * 0.4).max(0.0);
+    let sr = 48_000.0f32;
+    let n = mono.len() as f32;
+    for (bi, hz) in BAND_HZ.iter().enumerate() {
+        let w = std::f32::consts::TAU * hz / sr;
+        let coeff = 2.0 * w.cos();
+        let (mut s0, mut s1, mut s2) = (0.0f32, 0.0f32, 0.0f32);
+        for s in &mono {
+            s0 = *s + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        let power = (s1 * s1 + s2 * s2 - coeff * s1 * s2).max(0.0);
+        // Normalise to a 0..1 band value; about -20 dBFS in one band reaches 1.
+        let mag = (power.sqrt() / n) * 2.0;
+        let level = (mag * 14.0).clamp(0.0, 1.0);
+        bands[bi] = bands[bi] * 0.55 + level * 0.45;
+    }
+}
+
+fn start_visualizer(app: &mut SynapsisApp) {
+    if app.viz_on {
+        return;
+    }
+    let targets = app.lighting_devices();
+    if targets.is_empty() {
+        app.viz_error = Some("No Razer lighting device is detected. Connect a Razer device and press Rescan.".into());
+        return;
+    }
+    if app.viz_target.is_empty() || !targets.iter().any(|d| d.key == app.viz_target) {
+        app.viz_target = targets[0].key.clone();
+    }
+    let key = app.viz_target.clone();
+    let Some(dev) = app.device(&key).cloned() else { return };
+    if let Some(reason) = app.lighting_push_disable_reason(&key, &dev.spec, &crate::core::model::EffectSpec::preset(crate::core::model::EffectKind::Static), true) {
+        app.viz_error = Some(format!("Visualizer cannot start: {reason}"));
+        return;
+    }
+    if !crate::driver::k64_pid_supported_pub(dev.spec.pid) {
+        app.viz_error = Some(format!("{} is not a Kraken V4 model; the visualizer streams only to the wired Kraken V4.", dev.spec.name));
+        return;
+    }
+    let lb = match crate::loopback::Loopback::start() {
+        Some(lb) => lb,
+        None => {
+            app.viz_error = Some("WASAPI loopback could not open the default Windows playback endpoint.".into());
+            return;
+        }
+    };
+    // Arm the held wired session and show frame #0 through the normal custom-frame push.
+    let colors = vec![[10u8, 10, 10]; dev.spec.mesh_zones().clamp(1, 15)];
+    if let Err(e) = app.push_colors_key_result(&key, &colors) {
+        app.viz_error = Some(format!("Visualizer could not arm the headset: {e}"));
+        return;
+    }
+    app.viz_loop = Some(lb);
+    app.viz_on = true;
+    app.viz_frames = 1;
+    app.viz_error = None;
+    app.viz_next = None;
+    app.viz_started = Some(Instant::now());
+    app.viz_peak = 0.0;
+    app.viz_bands = [0.0; 9];
+    app.engine.log(
+        crate::driver::LogLevel::Info,
+        format!("Chroma Visualizer started: streaming audio-reactive frames at {VIZ_FPS} fps to {} from the default Windows playback endpoint.", dev.spec.name),
+    );
+}
+
+pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
+    let targets = app.lighting_devices();
+    if !app.viz_on && !targets.is_empty() && !targets.iter().any(|d| d.key == app.viz_target) {
+        let pick = targets.iter().find(|d| d.spec.pid == 0x056B).or_else(|| targets.first());
+        if let Some(d) = pick {
+            app.viz_target = d.key.clone();
+        }
+    }
+    let selected = targets
+        .iter()
+        .find(|d| d.key == app.viz_target)
+        .or_else(|| targets.iter().find(|d| d.spec.pid == 0x056B))
+        .or_else(|| targets.first())
+        .cloned();
+    let viz_reason = if let Some(t) = &selected {
+        app.lighting_push_disable_reason(&t.key, &t.spec, &crate::core::model::EffectSpec::preset(crate::core::model::EffectKind::Static), true)
+    } else {
+        Some("No Razer lighting device is detected.".into())
+    };
+    let wired_only = selected.as_ref().map(|t| !crate::driver::k64_pid_supported_pub(t.spec.pid) || t.spec.pid == 0x056C).unwrap_or(false);
+
+    page_header(
+        ui,
+        "Chroma",
+        "Visualizer",
+        "Audio-reactive lighting: the LEDs follow the sound playing on the default Windows playback endpoint.",
+        |_ui| {},
+    );
+    ui.add_space(8.0);
+
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_heading_row(ui, "CHROMA VISUALIZER", "WASAPI loopback audio is split into 9 bands and pushed as real LED frames to the wired Kraken V4.");
+        ui.add_space(4.0);
+        let mut on = app.viz_on;
+        if razer_toggle(ui, &mut on, "Chroma Visualizer on") {
+            if on {
+                start_visualizer(app);
+            } else {
+                app.stop_visualizer("switched off");
+            }
+        }
+        ui.add_space(2.0);
+        ui.label(note(ui, "The visualizer follows the default Windows playback endpoint (music, a video or a game). It streams at 25 fps to the wired Kraken V4 (USB 0x056B); the wireless dongle does not take live frames."));
+        if let Some(reason) = &viz_reason {
+            ui.label(RichText::new(format!("Visualizer is off: {reason}")).size(11.5).color(AMBER));
+        }
+        if wired_only && viz_reason.is_none() {
+            ui.label(RichText::new("Only the wired Kraken V4 takes live frames. Connect the USB cable to use the visualizer.").size(11.5).color(AMBER));
+        }
+        ui.add_space(6.0);
+        let names: Vec<(String, String)> = targets.iter().map(|d| (d.key.clone(), app.data.device_display_name(&d.key, &d.spec))).collect();
+        ui.horizontal(|ui| {
+            ui.label(label("TARGET DEVICE"));
+            let sel_name = names.iter().find(|(k, _)| *k == app.viz_target).map(|(_, n)| n.clone()).unwrap_or_else(|| "No device".into());
+            let mut sel = app.viz_target.clone();
+            egui::ComboBox::from_id_salt("viz_target").selected_text(RichText::new(sel_name).size(12.5).color(TEXT)).width(240.0).show_ui(ui, |ui| {
+                for (key, name) in &names {
+                    ui.selectable_value(&mut sel, key.clone(), name);
+                }
+            });
+            if sel != app.viz_target {
+                if app.viz_on {
+                    app.stop_visualizer("target device changed");
+                }
+                app.viz_target = sel;
+            }
+        });
+        if let Some(lb) = app.viz_loop.as_ref() {
+            let info = lb.info();
+            ui.label(note(ui, &format!("Audio source: {} ({} Hz, {} channels, 32-bit float loopback).", info.endpoint, info.rate, info.channels)));
+        } else {
+            ui.label(note(ui, "Audio source: default Windows playback endpoint (WASAPI loopback, opened when the visualizer starts)."));
+        }
+    });
+
+    ui.add_space(10.0);
+    ui.columns(2, |cols| {
+        // -- Preview ------------------------------------------------------------
+        card_frame().show(&mut cols[0], |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "PREVIEW", "Nine LED rings show the live band values sent to the headset.");
+            ui.add_space(6.0);
+            let zones = 9usize;
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 120.0), egui::Sense::hover());
+            let painter = ui.painter_at(rect);
+            let cell_w = rect.width() / zones as f32;
+            for z in 0..zones {
+                let band = app.viz_bands[z];
+                let v = (0.10 + band * 1.20).clamp(0.05, 1.0);
+                let c = crate::core::lighting::hsv_to_rgb((z as f32 / zones as f32) * 0.82, 0.95, v);
+                let cx = rect.left() + cell_w * (z as f32 + 0.5);
+                let cy = rect.top() + 44.0;
+                painter.circle_filled(egui::pos2(cx, cy), 16.0, Color32::from_rgb(c[0], c[1], c[2]));
+                painter.circle_stroke(egui::pos2(cx, cy), 16.0, egui::Stroke::new(1.5_f32, Color32::from_rgb(40, 40, 40)));
+                let bar_h = band * 40.0;
+                painter.rect_filled(
+                    egui::Rect::from_min_max(egui::pos2(cx - 6.0, rect.bottom() - 8.0 - bar_h), egui::pos2(cx + 6.0, rect.bottom() - 8.0)),
+                    2.0,
+                    Color32::from_rgb(c[0], c[1], c[2]),
+                );
+            }
+            ui.label(note(ui, &format!("Overall level {:.0}% · {} frames pushed to the headset.", app.viz_peak * 100.0, app.viz_frames)));
+        });
+        // -- Status -------------------------------------------------------------
+        card_frame().show(&mut cols[1], |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "STATUS", "Real device writes only; failures stop the visualizer and show the reason.");
+            ui.add_space(4.0);
+            kv_row(ui, "State", if app.viz_on { "Running (streaming frames)" } else { "Off" });
+            kv_row(ui, "Frames pushed", &format!("{}", app.viz_frames));
+            kv_row(ui, "Rate", &format!("{VIZ_FPS} fps (40 ms per frame)"));
+            kv_row(ui, "Audio", "WASAPI loopback, default playback endpoint");
+            if let Some(err) = &app.viz_error {
+                ui.add_space(4.0);
+                ui.label(RichText::new(err).size(11.5).color(AMBER));
+            }
+            ui.add_space(6.0);
+            ui.label(note(ui, "\"Enable for selected apps\" is not shown: the visualizer follows the Windows default playback device while it is on."));
+        });
+    });
+}

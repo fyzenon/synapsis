@@ -340,6 +340,34 @@ pub struct UserSettings {
     pub last_page: String,
     /// Round 16 game clipping settings.
     pub clips: ClipSettings,
+    /// Round 19: extra global shortcuts (polled while the app runs).
+    #[serde(default)]
+    pub global_shortcuts: Vec<GlobalShortcut>,
+}
+
+/// One extra global shortcut: modifiers + one letter, and the action it runs.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct GlobalShortcut {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// Single letter A-Z (upper case when saved).
+    pub key: String,
+    /// "save_clip", "toggle_record" or "open_synapsis".
+    pub action: String,
+}
+
+impl Default for GlobalShortcut {
+    fn default() -> Self {
+        Self {
+            ctrl: true,
+            alt: true,
+            shift: false,
+            key: "K".into(),
+            action: "open_synapsis".into(),
+        }
+    }
 }
 
 impl Default for UserSettings {
@@ -353,6 +381,7 @@ impl Default for UserSettings {
             connection_notifications: ConnectionNotify::Both,
             last_page: "dashboard".into(),
             clips: ClipSettings::default(),
+            global_shortcuts: Vec::new(),
         }
     }
 }
