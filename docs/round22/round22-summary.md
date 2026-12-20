@@ -1,7 +1,15 @@
 # Round 22 - lightweight idle, DXGI capture, no console flash
 
-Final build: `dist/synapsis.exe`, 12,497,408 bytes, SHA-256
-`b4d2ff4294ca17d2dd405b7f1670a7dcf2f163da87e157a2741bd454a5d45671`.
+Final build: `dist/synapsis.exe`, 12,497,920 bytes, SHA-256
+`7822e1ddda291a6579ac004a3e09c6915d830245a76b8845077c1de34df2eadb`.
+
+Note on evidence: `verification/round22-*.txt` files with prose in them are run
+summaries typed from the live output; the raw files are the `*.log` outputs,
+the soak TSV-style text, the console-watch output, `round22-frames-tx.log`
+(extracted from the raw frames log) and the `round21-*` pattern. The unlocked
+DXGI clip and raw DXGI log were not kept (the log was overwritten by later
+locked runs and the clip file was removed), so the DXGI numbers below come from
+the run notes, not from a raw file in the repo.
 
 ## 1. Console window flash (reported by Joseph)
 
@@ -11,21 +19,21 @@ replay buffer now starts and stops ffmpeg on motion/idle switches, so the flash
 could repeat.
 
 Fix: new `src/win_proc.rs` with `hidden(Command)`, which sets the Windows
-`CREATE_NO_WINDOW` flag (0x08000000). Applied to all 14 spawn sites:
+`CREATE_NO_WINDOW` flag (0x08000000). Applied to all 15 spawn sites:
 
-- `src/clipper.rs`: ffmpeg dshow audio probe, ffprobe clip probe, replay-buffer
-  ffmpeg (`spawn_buffer_ffmpeg`), manual recording ffmpeg, remux/mux ffmpeg
-  (`mux_ts_to_mp4`).
+- `src/clipper.rs`: ffmpeg dshow audio probe, DXGI `pick_capture` probe, ffprobe
+  clip probe, replay-buffer ffmpeg (`spawn_buffer_ffmpeg`), manual recording
+  ffmpeg, remux/mux ffmpeg (`mux_ts_to_mp4`).
 - `src/app/clips.rs`: clip thumbnail ffmpeg, `explorer.exe /select`, `explorer.exe` folder.
 - `src/app/connect.rs`: `sc query`, `reg query`.
 - `src/app/devices.rs`: `control.exe mmsys.cpl`, `explorer.exe ms-settings:apps-volume`.
 - `src/app/settings.rs`: `explorer.exe` data folder, `explorer.exe` lighting settings.
 
 Evidence: `verification/round22-console-watch.txt`. A watcher polled every 40 ms
-for 16 s while `dist\synapsis.exe` started with the replay buffer on (Clips page,
-buffer arming, rate switch, storage scan): 0 console-like visible windows
-(ConsoleWindowClass / CASCADIA / ffmpeg / ffprobe / sc / reg titles), and every
-ffmpeg, ffprobe and conhost process seen had `MainWindowHandle = 0`.
+for 16 s while the final `dist\synapsis.exe` started with the replay buffer on
+(Clips page, buffer arming, rate switch, storage scan): 0 console-like visible
+windows (ConsoleWindowClass / CASCADIA / ffmpeg / ffprobe / sc / reg titles),
+and all 35 ffmpeg, ffprobe and conhost processes seen had `MainWindowHandle = 0`.
 
 ## 2. Capture path and cost (targets: idle < 15%, motion < 50% of one core)
 
@@ -45,8 +53,13 @@ ffmpeg, ffprobe and conhost process seen had `MainWindowHandle = 0`.
 
 ### Capture selection
 
-`pick_capture()` probes DXGI with the real GPU filter chain at each buffer start
-(hidden ffmpeg, 5 s limit). If it delivers frames: `CaptureBackend::Dxgi`, logged as
+`pick_capture(cfg)` probes DXGI at each buffer start with `probe_capture_args(cfg)`,
+which builds on `capture_encode_args(cfg, 30, Dxgi)` (the exact chain the buffer
+will run for the chosen encoder, audio input left out; hidden ffmpeg, 5 s
+limit). With the CPU encoder (x264) the DXGI chain is
+`ddagrab...,hwdownload,format=bgra,scale=1920:1080:flags=fast_bilinear` so the
+D3D11 frames are downloaded before the CPU filter; that branch is unit-tested
+only (PC locked before a live x264 run). If it delivers frames: `CaptureBackend::Dxgi`, logged as
 `Replay buffer: capture backend DXGI Desktop Duplication (ddagrab, GPU scale/convert vpp_amf)`.
 If not (locked session or display off): `CaptureBackend::Gdi` (gdigrab + CPU scale).
 The buffer keeps the chosen backend for all rate switches.
@@ -104,14 +117,16 @@ frame is due, sent `Visualizer frame` TX/RX lines to `synapsis-frames.log` (they
 were rewriting the main log 50 times/s), and copied only the last 2048 audio
 frames (16 KB) per tick instead of 1 s (384 KB).
 
-Measured with buffer on, wired Kraken V4, tone loop playing:
-706 frames over 28.6 s = **24.6 fps** (was 21.6 fps); frame interval median 39 ms,
-mean 40.6 ms. 15 stalls of 100-122 ms occurred exactly every 2.0 s (17.8, 19.8,
-21.8 ... 55.8 s). Cause: the existing 2 s `refresh_processes` +
-`scan_companion_apps` step on the UI thread (`detect_chroma_sdk_apps` opens every
-process and lists its modules). 25 fps holds between those scans; the 2 s scan
-loses about 0.4 fps. CPU: Synapsis 60.4%, ffmpeg 3.2% (buffer idle).
-Main log `Visualizer frame` lines: 0.
+Measured with buffer on, wired Kraken V4, tone loop playing; raw TX timestamps
+are in `verification/round22-frames-tx.log` (extracted from the frames log):
+713 frames over 29.594 s = **24.06 fps** (15 gaps over 90 ms: 101-164 ms, max
+164 ms, median 39 ms, mean 41.56 ms) and 3876 frames over 157.42 s = **24.62 fps**
+(79 gaps over 90 ms, max 271 ms, median 39 ms, mean 40.62 ms). Round 21 soak
+baseline: 21.6 fps. The gaps over 100 ms happen exactly every 2.0 s. Cause: the
+existing 2 s `refresh_processes` + `scan_companion_apps` step on the UI thread
+(`detect_chroma_sdk_apps` opens every process and lists its modules). 25 fps
+holds between those scans. CPU during one streaming sample: Synapsis 60.4%,
+ffmpeg 3.2% (buffer idle). Main log `Visualizer frame` lines: 0.
 
 ## 4. Memory rings
 
@@ -131,12 +146,26 @@ Main log `Visualizer frame` lines: 0.
 `--watch-check`: 3 passed, 0 failed. `--probe-devices`: exit 0.
 `--handle-loop-check`: 300/300 pushes, handles 149 -> 149.
 
+## Follow-up fixes after the audit
+
+- `pick_capture(cfg)` now probes the exact chain `capture_encode_args` builds
+  for the configured encoder (one source of truth).
+- x264 + DXGI fixed: `hwdownload,format=bgra` before the CPU `scale` (previously
+  D3D11 frames went straight into a CPU filter). Unit test replaced the dead
+  `&& false` assertion and covers the x264 chain and the probe arguments.
+- Idle wake: `poll_capture_rate` wakes on any screen change recorded after the
+  idle rate started (`BufferJob.idle_mark`), so a short one-off change seen
+  during a UI stall is not missed; late final build re-checked on the locked
+  GDI fallback (probe, motion switch, console watch).
+
 ## Still open
 
 - DXGI idle/motion numbers were not re-run after the final poll/tick tweak
-  because the PC was locked again.
-- Visualizer holds 24.6 fps, not 25.0: the 2 s companion-app scan on the UI thread
-  causes a 100-120 ms stall each time; moving that scan off the UI thread is the fix.
-- Motion target < 50% is met on DXGI; the GDI fallback (locked screen) still costs
-  about 90% during motion (software capture + CPU scale).
+  because the PC was locked again; the raw DXGI log and clip were not kept.
+- x264 + DXGI chain is unit-tested only (no live unlocked run).
+- Visualizer holds 24.1-24.6 fps, not 25.0: the 2 s companion-app scan on the UI
+  thread causes gaps of 100-165 ms every 2 s; moving that scan off the UI thread
+  is the fix.
+- Motion target < 50% is met on DXGI; the GDI fallback (locked screen) costs
+  about 90% during motion in a direct ffmpeg test (no in-app motion sample).
 - Physical checks for Joseph: saved clip plays by eye, LED look, volume, unplug.

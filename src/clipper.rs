@@ -543,26 +543,24 @@ impl CaptureBackend {
     }
 }
 
+/// Probe arguments: two frames of the exact DXGI capture/encode chain the
+/// buffer will run for this encoder (audio inputs left out), so the probe
+/// cannot pass while the real chain would fail.
+fn probe_capture_args(cfg: &ClipSettings) -> Vec<String> {
+    let mut probe = cfg.clone();
+    probe.mic_enabled = false;
+    let mut a = capture_encode_args(&probe, 30, CaptureBackend::Dxgi);
+    a.extend(["-frames:v".into(), "2".into(), "-f".into(), "null".into(), "-".into()]);
+    a
+}
+
 /// Probe once per buffer start whether DXGI Desktop Duplication delivers frames.
 /// Spawned hidden (`CREATE_NO_WINDOW`); a locked session or a display that is
 /// off delivers no frame within 5 s and falls back to GDI.
-fn pick_capture() -> CaptureBackend {
+fn pick_capture(cfg: &ClipSettings) -> CaptureBackend {
     let Some(ff) = find_ffmpeg() else { return CaptureBackend::Gdi };
     let mut child = match crate::win_proc::hidden(Command::new(ff))
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-init_hw_device",
-            "d3d11va=dx",
-            "-filter_complex",
-            "ddagrab=output_idx=0:framerate=30:dup_frames=1,vpp_amf=w=1920:h=1080:format=nv12",
-            "-frames:v",
-            "2",
-            "-f",
-            "null",
-            "-",
-        ])
+        .args(probe_capture_args(cfg))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -599,7 +597,7 @@ fn capture_encode_args(cfg: &ClipSettings, fps: u32, backend: CaptureBackend) ->
             // 1920x1080 and converts to NV12 for h264_amf. With the CPU encoder
             // the frames are downloaded and scaled on the CPU instead.
             let filter = if cpu_encode {
-                format!("ddagrab=output_idx=0:framerate={fps}:dup_frames=1,scale=1920:1080:flags=fast_bilinear")
+                format!("ddagrab=output_idx=0:framerate={fps}:dup_frames=1,hwdownload,format=bgra,scale=1920:1080:flags=fast_bilinear")
             } else {
                 format!("ddagrab=output_idx=0:framerate={fps}:dup_frames=1,vpp_amf=w=1920:h=1080:format=nv12")
             };
@@ -745,8 +743,9 @@ fn thumb_changed(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Lightweight screen-change watcher for the replay buffer (48x27 thumbnail
-/// every 60 ms). It only records when the screen last changed; the clipper
-/// tick reads that time to switch capture between idle and full rate.
+/// every MONITOR_POLL_MS = 250 ms, plus an extra check within 50 ms of new
+/// keyboard/mouse input). It only records when the screen last changed; the
+/// clipper tick reads that time to switch capture between idle and full rate.
 struct ClipMonitor {
     stop: Arc<std::sync::atomic::AtomicBool>,
     last_change: Arc<Mutex<Option<Instant>>>,
@@ -983,6 +982,9 @@ struct BufferJob {
     ts_offset: f64,
     /// True while capture runs at FULL_FPS (motion); false at IDLE_FPS.
     motion: bool,
+    /// Time the idle rate started; any screen change recorded after it wakes
+    /// full rate even if the UI tick was late (one-off short change).
+    idle_mark: Instant,
     /// Capture backend chosen when the buffer started (kept across rate switches).
     backend: CaptureBackend,
     /// When the current ffmpeg child was spawned (for the first-frame timing log).
@@ -1362,7 +1364,7 @@ impl Clipper {
         // grows or doubles; total app memory stays near the caps that are set.
         let cap = ring_cap_bytes(cfg);
         let ring = Arc::new(Mutex::new(Ring { data: VecDeque::with_capacity(cap), cap, total: 0 }));
-        let backend = pick_capture();
+        let backend = pick_capture(cfg);
         let switch_at = Instant::now();
         let (child, rx, reader, first_frame_at) = Self::spawn_buffer_ffmpeg(cfg, ffmpeg, IDLE_FPS, 0.0, &log_path, &ring, cfg.mic_enabled && cfg.mic_volume > 0, backend)?;
         let cpu = CpuTracker::new(child.id());
@@ -1373,6 +1375,7 @@ impl Clipper {
             job_started: Instant::now(),
             ts_offset: 0.0,
             motion: false,
+            idle_mark: switch_at,
             backend,
             switch_at,
             first_frame_at,
@@ -1397,8 +1400,10 @@ impl Clipper {
         let now = Instant::now();
         let last = mon.last_change();
         let want_motion = match b.motion {
-            // Idle: go to full rate as soon as a recent screen change is seen.
-            false => last.map(|t| now.duration_since(t) <= Duration::from_millis(300)).unwrap_or(false),
+            // Idle: go to full rate on any screen change recorded since idle
+            // began, or a recent one (so a short change seen during a UI stall
+            // still wakes it on the next tick).
+            false => last.map(|t| t > b.idle_mark || now.duration_since(t) <= Duration::from_millis(300)).unwrap_or(false),
             // Full rate: stay there until the screen has been still for IDLE_AFTER_MS.
             true => last.map(|t| now.duration_since(t) < Duration::from_millis(IDLE_AFTER_MS)).unwrap_or(false),
         };
@@ -1422,6 +1427,7 @@ impl Clipper {
         }
         let fps = if to_motion { FULL_FPS } else { IDLE_FPS };
         let switch_at = Instant::now();
+        let idle_mark = if to_motion { old.idle_mark } else { switch_at };
         match Self::spawn_buffer_ffmpeg(cfg, ffmpeg, fps, new_offset, &old.log_path, &old.ring, old.using_mic, old.backend) {
             Ok((child, rx, reader, first_frame_at)) => {
                 let cpu = CpuTracker::new(child.id());
@@ -1432,6 +1438,7 @@ impl Clipper {
                     job_started: Instant::now(),
                     ts_offset: new_offset,
                     motion: to_motion,
+                    idle_mark,
                     backend: old.backend,
                     switch_at,
                     first_frame_at,
@@ -1540,7 +1547,7 @@ impl Clipper {
         let ts_path = tmp.join(format!("rec-{}.ts", now_local_stamp()));
         let log_path = tmp.join("record.log");
         let log = std::fs::File::create(&log_path).map_err(|e| format!("{e}"))?;
-        let backend = pick_capture();
+        let backend = pick_capture(cfg);
         let mut args = self.buffer_output_args(cfg, FULL_FPS, backend);
         args.push(ts_path.to_string_lossy().to_string());
         let child = crate::win_proc::hidden(Command::new(ffmpeg))
@@ -1819,7 +1826,7 @@ pub fn clip_test_cli(args: &[String]) -> i32 {
         }
         None => println!("game sound loopback: NOT running ({:?})", clipper.last_loopback_error),
     }
-    println!("capture backend probed: {}; adaptive {} fps idle / {} fps motion", pick_capture().label(), IDLE_FPS, FULL_FPS);
+    println!("capture backend probed: {}; adaptive {} fps idle / {} fps motion", pick_capture(&cfg).label(), IDLE_FPS, FULL_FPS);
     println!("buffer started; waiting {} s + 3 s so at least {} s of video is in RAM", seconds, seconds + 3);
     let wait = Duration::from_secs(seconds as u64 + 3);
     let start = Instant::now();
@@ -1962,8 +1969,34 @@ mod tests {
             assert!(a.iter().any(|x| x.contains("ddagrab=output_idx=0")));
             assert!(a.iter().any(|x| x.contains("vpp_amf=w=1920:h=1080:format=nv12")));
             assert!(!a.iter().any(|x| x == "gdigrab"));
-            assert!(!a.iter().any(|x| x == "h264_amf" && false));
+            assert!(a.iter().any(|x| x == "h264_amf"));
+            let f = a.iter().find(|x| x.contains("ddagrab=output_idx=0")).unwrap();
+            assert!(!f.contains("hwdownload"), "GPU chain must not download frames: {f}");
         }
+        // CPU encoder (x264 fallback) on the DXGI path: frames must be
+        // downloaded before the CPU scale filter, or ffmpeg cannot link the chain.
+        cfg.encoder = "x264".into();
+        let x = capture_encode_args(&cfg, FULL_FPS, CaptureBackend::Dxgi);
+        let f = x.iter().find(|s| s.contains("ddagrab=output_idx=0")).unwrap();
+        assert!(f.contains("ddagrab=output_idx=0:framerate=60:dup_frames=1,hwdownload,format=bgra,scale=1920:1080:flags=fast_bilinear"), "{f}");
+        assert!(x.iter().any(|s| s == "libx264"));
+        assert!(!f.contains("vpp_amf"));
+        // The probe runs the same DXGI chain the buffer will use (30 fps probe
+        // rate, two frames to null, no audio input).
+        let probe = probe_capture_args(&cfg);
+        let mut pcfg = cfg.clone();
+        pcfg.mic_enabled = false;
+        let expect = capture_encode_args(&pcfg, 30, CaptureBackend::Dxgi);
+        assert_eq!(&probe[..expect.len()], &expect[..]);
+        assert_eq!(&probe[expect.len()..], &["-frames:v", "2", "-f", "null", "-"]);
+        cfg.encoder = "amf".into();
+        cfg.mic_enabled = true;
+        cfg.mic_volume = 80;
+        let probe = probe_capture_args(&cfg);
+        assert!(!probe.iter().any(|s| s == "dshow"), "probe must not open the microphone");
+        assert!(probe.iter().any(|s| s.contains("vpp_amf=w=1920:h=1080:format=nv12")));
+        cfg.mic_enabled = false;
+        cfg.mic_volume = 100;
         assert!(idle.iter().any(|x| x.contains("ddagrab=output_idx=0:framerate=2:")));
         assert!(full.iter().any(|x| x.contains("ddagrab=output_idx=0:framerate=60:")));
         let gi = idle.iter().position(|x| x == "-g").unwrap();

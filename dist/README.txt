@@ -146,7 +146,7 @@ Notes
   - Synapsis is a clean-room project. It does not use, install, replace or modify Razer Synapse or Razer drivers.
   - Clicking "Rescan HID" or opening the app only reads device information. Hardware is written only when you press an action button.
   - Checked on the Round 22 final build: 128 unit tests, 34 self-check checks, 3 watch-check checks, probe exit 0, handle loop check 300/300 pushes with handles 149 -> 149.
-  - This dist/synapsis.exe was rebuilt from the final release build: 12,497,408 bytes, SHA-256 b4d2ff4294ca17d2dd405b7f1670a7dcf2f163da87e157a2741bd454a5d45671. It is a Windows GUI program (PE subsystem 2): a double-click opens only the app window, and command-line runs attach to the terminal. No helper program (ffmpeg, ffprobe, sc, reg, explorer, control) opens a console window. The screenshots are in the project screenshots/ folder, not in dist/; Round 22 notes are in project docs/round22/round22-summary.md and verification/round22-*.
+  - This dist/synapsis.exe was rebuilt from the final release build: 12,497,920 bytes, SHA-256 7822e1ddda291a6579ac004a3e09c6915d830245a76b8845077c1de34df2eadb. It is a Windows GUI program (PE subsystem 2): a double-click opens only the app window, and command-line runs attach to the terminal. No helper program (ffmpeg, ffprobe, sc, reg, explorer, control) opens a console window. The screenshots are in the project screenshots/ folder, not in dist/; Round 22 notes are in project docs/round22/round22-summary.md and verification/round22-*.
 
 Round 14 - Razer layout rebuild
   - Real Razer Synapse, Chroma and Cortex pages captured at 1920x1082 on 20 Dec 2026 for the Kraken V4 (22 PNGs in screenshots/razer-study-round14/); docs/razer-layout.md is the layout spec. Razer GUI apps were closed afterwards.
@@ -223,9 +223,9 @@ Round 21 (2026-12-20) - daily-use robustness, soak, startup and shutdown
   986de91dcd923192953bd909115209294f74809b122454d43eed835869552d49
 
 Round 22 (2026-12-20) - no console flash, DXGI capture, low idle cost
-  - Console window flash fixed: every helper start (ffmpeg probes/clips/recording/mux, ffprobe,
-    sc, reg, control.exe, explorer.exe) now uses CREATE_NO_WINDOW via src/win_proc.rs. Watched
-    16 s with the buffer on: 0 console-like windows, all helper windows hidden.
+  - Console window flash fixed: all 15 helper starts (ffmpeg DXGI probe/audio probe/clips/recording/mux,
+    ffprobe, sc, reg, control.exe, explorer.exe) now use CREATE_NO_WINDOW via src/win_proc.rs.
+    Watched 16 s with the buffer on: 0 console-like windows, all 35 helper windows hidden.
   - Replay buffer capture now uses DXGI Desktop Duplication on the GPU when the desktop is
     unlocked (ddagrab + AMF vpp_amf scale/convert + h264_amf); software gdigrab fallback only
     while locked/display off. Backend is shown in the log / Clips page.
@@ -236,13 +236,16 @@ Round 22 (2026-12-20) - no console flash, DXGI capture, low idle cost
   - Clip saved during motion on DXGI: 29.2 s, 25.7 MB, 1920x1080, 60 fps run while the picture moved.
   - Memory rings pre-sized: replay 75 MB, clip loopback 49.9 MB, visualizer loopback 0.8 MB;
     105 s sample flat at 460 MB private (was rising to 558 MB in Round 21).
-  - Visualizer with buffer on: 24.6 fps (was 21.6); limit is the 2 s companion-app scan on the
-    UI thread (100-120 ms stall every 2 s).
+  - Visualizer with buffer on: 24.1-24.6 fps (was 21.6); limit is the 2 s companion-app scan on the
+    UI thread (gaps of 100-165 ms every 2 s, max gap 164/271 ms in the two raw runs).
+  - CPU encoder (x264) with DXGI downloads the GPU frames before the CPU scale; the DXGI probe
+    runs the same chain the buffer will use.
   - Checks on the Round 22 final build: cargo test --release 128 passed, 0 failed;
     --self-check 34 passed; --watch-check 3 passed; --probe-devices exit 0; --handle-loop-check
     300/300, handles 149 -> 149.
-  - Still open: DXGI numbers not re-run after the final poll tweak (PC locked again); visualizer
-    24.6 vs 25 fps (2 s UI-thread scan); GDI fallback motion cost ~90%; physical unplug, dongle
-    with no headset, firmware, LED look and saved-clip playback by eye.
-- dist/synapsis.exe: 12,497,408 bytes, SHA-256
-  b4d2ff4294ca17d2dd405b7f1670a7dcf2f163da87e157a2741bd454a5d45671
+  - Still open: DXGI numbers not re-run after the final poll tweak (PC locked again); x264 + DXGI
+    chain unit-tested only; visualizer 24.1-24.6 vs 25 fps (2 s UI-thread scan); GDI fallback
+    motion cost ~90% (direct ffmpeg test); physical unplug, dongle with no headset, firmware, LED
+    look and saved-clip playback by eye.
+- dist/synapsis.exe: 12,497,920 bytes, SHA-256
+  7822e1ddda291a6579ac004a3e09c6915d830245a76b8845077c1de34df2eadb

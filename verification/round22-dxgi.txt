@@ -1,4 +1,4 @@
-Round 22 DXGI capture evidence (unlocked desktop, 2026-12-20 ~16:43-16:46)
+Round 22 DXGI capture notes - SUMMARY typed from the live run output; raw log and clip were not kept (unlocked desktop, 2026-12-20 ~16:43-16:46)
 
 Backend log line:
 [00:00.785] INFO Clipping: Replay buffer: capture backend DXGI Desktop Duplication (ddagrab, GPU scale/convert vpp_amf); adaptive 2 fps idle / 60 fps motion.
@@ -20,6 +20,7 @@ synapsis: 15.0% of one core (max WS 335.1 MB, max private 467.1 MB)
 ffmpeg: 7.0% of one core (max WS 69.9 MB, max private 130.4 MB)
 total: 22.0% of one core
 Log: [01:17.022] screen motion detected -> 60 fps; [01:30.606] screen idle for 1.5 s -> 2 fps.
+(These figures are from the run notes, same capture chain before the final poll/tick tweak; not re-run after the PC was locked again.)
 
 Clip saved while the picture moved (Save clip now):
 Clip_20261220_164556.mp4 29.2 s, 25.7 MB, 1920x1080 h264, 837 frames, avg_frame_rate 167400/5839.

@@ -1,9 +1,9 @@
 
-thread 'main' (20696) panicked at src\main.rs:737:72:
+thread 'main' (24900) panicked at src\main.rs:737:72:
 self-check injected panic
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-thread 'main' (20696) panicked at src\main.rs:739:87:
+thread 'main' (24900) panicked at src\main.rs:739:87:
 self-check thread panic
 Synapsis self-check (no hardware handles, no audio endpoints)
   [PASS] internal panic guard catches a panic in a guarded step and returns control (the app keeps running)

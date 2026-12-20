@@ -1,6 +1,6 @@
-Round 22 console window watch (final build dist\synapsis.exe, 12,497,408 bytes, SHA-256 b4d2ff42...d45671)
+Round 22 console window watch (final build dist\synapsis.exe, 12,497,920 bytes, SHA-256 7822e1dd...f2eadb)
 
 Watcher: r22_watch_console.ps1 polled every 40 ms for 16 s: EnumWindows visible windows with class containing Console/CASCADIA or PseudoConsoleWindow, or title containing ffmpeg/ffprobe or starting "sc "/"reg "; plus new ffmpeg/ffprobe/conhost/OpenConsole/cmd/sc/reg processes and their MainWindowHandle.
-Action during watch: started synapsis.exe --data-dir %TEMP%\synapsis-r22 --page clips with buffer_enabled=true (probe, buffer start, rate switch to 60 fps, drop to 2 fps, storage scan with ffprobe and thumbnail ffmpeg).
-Result: done; console-like windows seen: 0; helper processes seen: 34 (all mainHwnd=0). See verification/round22-console-watch.txt.
-Fix: src/win_proc.rs hidden() sets CREATE_NO_WINDOW (0x08000000) on all 14 Command spawns (ffmpeg buffer/record/mux/thumbnail/probes, ffprobe, sc, reg, control.exe, explorer.exe).
+Action during watch: started synapsis.exe --data-dir %TEMP%\synapsis-r22 --page clips with buffer_enabled=true (DXGI probe, buffer start, rate switch to 60 fps, drop to 2 fps, storage scan with ffprobe and thumbnail ffmpeg).
+Result: done; console-like windows seen: 0; helper processes seen: 35 (all mainHwnd=0). Raw output: verification/round22-console-watch.txt.
+Fix: src/win_proc.rs hidden() sets CREATE_NO_WINDOW (0x08000000) on all 15 Command spawns (ffmpeg buffer/record/mux/thumbnail/audio probe/DXGI probe, ffprobe, sc, reg, control.exe, explorer.exe).
