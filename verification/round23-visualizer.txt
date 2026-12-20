@@ -1,15 +1,17 @@
 Round 23 visualizer fps with the replay buffer on (summary typed from the raw frames log; raw TX timestamps in verification/round23-frames-tx.log)
 
-Setup: final build dist\synapsis.exe (12,537,344 bytes, SHA-256 37ffe842...e6b7b), replay buffer on, wired Kraken V4, tone loop on the default Windows playback endpoint, Visualizer page. PC locked -> buffer used GDI fallback (gdigrab, CPU scale); capture path unchanged from Round 22.
+Setup: final build dist\synapsis.exe (12,543,488 bytes, SHA-256 a0017b35...e39654), replay buffer on, wired Kraken V4, tone loop on the default Windows playback endpoint, Visualizer page. PC locked -> buffer used GDI fallback (gdigrab, CPU scale); capture path unchanged from Round 22.
 Log: Chroma Visualizer started: streaming audio-reactive frames at 25 fps to Razer Kraken V4 (Wired) from the default Windows playback endpoint.
 
-Frames log analysis (from 5 s after the first frame to the end of the run):
-TX frames: 2069 over 82.720 s = 25.00 fps
-gap ms: min 34, median 39.0, mean 40.00, p95 45, max 49
-gaps > 55 ms: 0; gaps > 60 ms: 0; gaps > 90 ms: 0; gaps > 100 ms: 0
+Frames log analysis (committed extract = the whole run):
+Full run: 1826 TX frames over 73.003 s = 25.00 fps; gap min 34 ms, median 39.0 ms, mean 40.00 ms, p95 45 ms, max 49 ms; gaps > 55 ms: 0; > 60 ms: 0; > 90 ms: 0.
+From 5 s after the first frame: 1701 TX frames over 68.001 s = 25.00 fps; same gap profile (max 49 ms, 0 gaps > 55 ms).
 No periodic (2 s) gap remains.
 
 Round 22 same setup (before this fix): 713 frames / 29.594 s = 24.06 fps (15 gaps 101-164 ms every 2.0 s); 3876 frames / 157.42 s = 24.62 fps.
 
-CPU while streaming with buffer on, 20 s sample (verification/round23-viz-cpu.txt): synapsis 61.1%, ffmpeg 3.1%, total 64.2% of one core.
+Other runs on the final build:
+- Run with the CPU sampler active during streaming (20 s sample): 2040 frames / 81.923 s = 24.89 fps; 8 gaps of 60-207 ms, NOT on a 2 s grid (15.9, 25.5, 54.1, 69.1, 80.0, 87.3, 89.1, 90.9 s; the 89.2 s one matches a screen-motion/rate-switch event in the log). CPU: synapsis 62.2%, ffmpeg 3.4%, total 65.6% of one core.
+- Clean rerun above (no sampler): 25.00 fps, max gap 49 ms.
+
 Main log "Visualizer frame" lines: 0 (frames go to synapsis-frames.log).

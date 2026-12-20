@@ -9,8 +9,13 @@
 //! finds does not change.
 
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::time::{Duration, Instant};
 
 use crate::driver::platform::{self, ChromaSdkApp, RazerAppProcess};
+
+/// A scan still in flight after this long is treated as lost and reported; the
+/// next 2 s request starts a fresh scan.
+pub const SCAN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Raw result of one scan, collected off the UI thread.
 pub struct ScanResult {
@@ -22,6 +27,14 @@ pub struct ScanResult {
     pub razer: Vec<RazerAppProcess>,
     /// Third-party Chroma SDK apps that control lighting now.
     pub chroma: Vec<ChromaSdkApp>,
+}
+
+/// Something the UI thread should handle from the background scan.
+pub enum ScanEvent {
+    /// A finished scan (Ok) or a scan that panicked/failed (Err message).
+    Result(Result<ScanResult, String>),
+    /// The worker stopped or a scan was lost; the UI logs this once.
+    Warning(String),
 }
 
 /// The scan itself: the same calls as the old UI scan, in the same order.
@@ -38,7 +51,10 @@ pub struct BgScan {
     tx: Sender<()>,
     rx: Receiver<Result<ScanResult, String>>,
     in_flight: bool,
+    started_at: Option<Instant>,
     alive: bool,
+    reported_dead: bool,
+    pending: Vec<ScanEvent>,
 }
 
 impl BgScan {
@@ -57,41 +73,77 @@ impl BgScan {
                     ctx.request_repaint();
                 }
             });
+        let mut pending = Vec::new();
         let alive = match spawned {
             Ok(_) => true,
             Err(e) => {
-                eprintln!("Synapsis: background scan thread did not start: {e}");
+                pending.push(ScanEvent::Warning(format!(
+                    "the scan thread did not start ({e}); periodic process scans are off"
+                )));
                 false
             }
         };
-        Self { tx, rx, in_flight: false, alive }
+        Self { tx, rx, in_flight: false, started_at: None, alive, reported_dead: false, pending }
     }
 
-    /// Ask the worker for a new scan unless one is already running.
+    /// Ask the worker for a new scan unless one is already running. A scan in
+    /// flight longer than SCAN_TIMEOUT is dropped with a warning and a new one
+    /// starts; a stopped worker is reported once and not retried.
     pub fn request(&mut self) {
-        if self.in_flight || !self.alive {
+        if self.in_flight {
+            let stale = self
+                .started_at
+                .map(|t| t.elapsed() > SCAN_TIMEOUT)
+                .unwrap_or(false);
+            if !stale {
+                return;
+            }
+            self.in_flight = false;
+            self.started_at = None;
+            self.pending.push(ScanEvent::Warning(format!(
+                "a process scan took longer than {} s and was dropped; the next scan starts fresh",
+                SCAN_TIMEOUT.as_secs()
+            )));
+        }
+        if !self.alive {
             return;
         }
         self.in_flight = true;
+        self.started_at = Some(Instant::now());
         if self.tx.send(()).is_err() {
             self.in_flight = false;
+            self.started_at = None;
             self.alive = false;
+            if !self.reported_dead {
+                self.reported_dead = true;
+                self.pending.push(ScanEvent::Warning(
+                    "the scan worker stopped; periodic process scans are paused until Synapsis restarts".into(),
+                ));
+            }
         }
     }
 
-    /// Take finished scans since the last call (usually zero or one).
-    pub fn poll(&mut self) -> Vec<Result<ScanResult, String>> {
-        let mut out = Vec::new();
+    /// Take finished scans and warnings since the last call (usually zero or one).
+    pub fn poll(&mut self) -> Vec<ScanEvent> {
+        let mut out = std::mem::take(&mut self.pending);
         loop {
             match self.rx.try_recv() {
                 Ok(r) => {
                     self.in_flight = false;
-                    out.push(r);
+                    self.started_at = None;
+                    out.push(ScanEvent::Result(r));
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.in_flight = false;
+                    self.started_at = None;
                     self.alive = false;
+                    if !self.reported_dead {
+                        self.reported_dead = true;
+                        out.push(ScanEvent::Warning(
+                            "the scan worker stopped; periodic process scans are paused until Synapsis restarts".into(),
+                        ));
+                    }
                     break;
                 }
             }
@@ -108,7 +160,12 @@ impl BgScan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::channel;
     use std::time::{Duration, Instant};
+
+    fn warning_count(events: &[ScanEvent]) -> usize {
+        events.iter().filter(|e| matches!(e, ScanEvent::Warning(_))).count()
+    }
 
     #[test]
     fn background_scan_runs_off_thread_and_returns_one_result() {
@@ -118,7 +175,11 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut results = Vec::new();
         while Instant::now() < deadline && results.is_empty() {
-            results = bg.poll();
+            for ev in bg.poll() {
+                if let ScanEvent::Result(r) = ev {
+                    results.push(r);
+                }
+            }
             if results.is_empty() {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -138,5 +199,48 @@ mod tests {
         // The worker is ready for the next request.
         bg.request();
         assert!(bg.in_flight());
+    }
+
+    #[test]
+    fn stale_scan_is_dropped_and_reported() {
+        let (tx, _req_rx) = channel::<()>();
+        let (_res_tx, rx) = channel::<Result<ScanResult, String>>();
+        let old = Instant::now() - SCAN_TIMEOUT - Duration::from_millis(1);
+        let mut bg = BgScan {
+            tx,
+            rx,
+            in_flight: true,
+            started_at: Some(old),
+            alive: true,
+            reported_dead: false,
+            pending: Vec::new(),
+        };
+        bg.request();
+        assert!(bg.in_flight(), "a fresh request replaces the stale one");
+        let events = bg.poll();
+        assert_eq!(warning_count(&events), 1, "the dropped scan is reported");
+    }
+
+    #[test]
+    fn worker_disconnect_is_reported_once_and_not_retried() {
+        let (tx, _req_rx) = channel::<()>();
+        let (res_tx, rx) = channel::<Result<ScanResult, String>>();
+        drop(res_tx);
+        let mut bg = BgScan {
+            tx,
+            rx,
+            in_flight: true,
+            started_at: Some(Instant::now()),
+            alive: true,
+            reported_dead: false,
+            pending: Vec::new(),
+        };
+        let first = bg.poll();
+        assert_eq!(warning_count(&first), 1);
+        assert!(!bg.in_flight());
+        assert!(bg.poll().is_empty(), "the stop is reported only once");
+        bg.request();
+        assert!(!bg.in_flight(), "a stopped worker is not retried");
+        assert!(bg.poll().is_empty());
     }
 }

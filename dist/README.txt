@@ -145,8 +145,8 @@ What is not implemented
 Notes
   - Synapsis is a clean-room project. It does not use, install, replace or modify Razer Synapse or Razer drivers.
   - Clicking "Rescan HID" or opening the app only reads device information. Hardware is written only when you press an action button.
-  - Checked on the Round 23 final build: 129 unit tests, 34 self-check checks, 3 watch-check checks, probe exit 0, handle loop check 300/300 pushes with handles 149 -> 149.
-  - This dist/synapsis.exe was rebuilt from the final release build: 12,537,344 bytes, SHA-256 37ffe842136c92dbd63162939bdf6c995dc4a0d8f3b3bdad17e5d05f390e6b7b. It is a Windows GUI program (PE subsystem 2): a double-click opens only the app window, and command-line runs attach to the terminal. No helper program (ffmpeg, ffprobe, sc, reg, explorer, control) opens a console window. The screenshots are in the project screenshots/ folder, not in dist/; Round 22 notes are in project docs/round22/round22-summary.md and verification/round22-*.
+  - Checked on the Round 23 final build: 131 unit tests, 34 self-check checks, 3 watch-check checks, probe exit 0, handle loop check 300/300 pushes with handles 149 -> 149.
+  - This dist/synapsis.exe was rebuilt from the final release build: 12,543,488 bytes, SHA-256 a0017b352f4061c9a9e28fefd3f705851960575ba167c6a0d8ee6e8dc6e39654. It is a Windows GUI program (PE subsystem 2): a double-click opens only the app window, and command-line runs attach to the terminal. No helper program (ffmpeg, ffprobe, sc, reg, explorer, control) opens a console window. The screenshots are in the project screenshots/ folder, not in dist/; Round 22 notes are in project docs/round22/round22-summary.md and verification/round22-*.
 
 Round 14 - Razer layout rebuild
   - Real Razer Synapse, Chroma and Cortex pages captured at 1920x1082 on 20 Dec 2026 for the Kraken V4 (22 PNGs in screenshots/razer-study-round14/); docs/razer-layout.md is the layout spec. Razer GUI apps were closed afterwards.
@@ -254,13 +254,14 @@ Round 23 (2026-12-20) - visualizer stall fixed
   - The 2 s process and companion-app scan (process list, Razer apps, Chroma SDK modules)
     now runs on a background thread (synapsis-bg-scan) and posts its result back; the UI
     only applies the result with the same code. What the scan finds is unchanged.
-  - Visualizer with the buffer on: 25.00 fps over 82.7 s (2069 frames), max frame gap
+  - Visualizer with the buffer on: 25.00 fps over 73.0 s (1826 frames), max frame gap
     49 ms, 0 gaps over 55 ms. Before: 24.06-24.62 fps with gaps of 101-164 ms every 2 s.
-  - Idle with the buffer on stays under 15% (13.6% in a locked-screen sample; Round 22 DXGI
+    A stale scan (over 10 s) or a stopped worker is logged; the next tick retries a stale scan.
+  - Idle with the buffer on stays under 15% (14.2% in a locked-screen sample; Round 22 DXGI
     numbers 7.1% idle / 22.0% motion are unchanged - the capture path was not touched).
-  - Checks on the Round 23 final build: cargo test --release 129 passed, 0 failed;
+  - Checks on the Round 23 final build: cargo test --release 131 passed, 0 failed;
     --self-check 34 passed; --watch-check 3 passed; --probe-devices exit 0; --handle-loop-check
     300/300, handles 149 -> 149.
   - Still open: DXGI was not re-run (screen locked); the rest needs Joseph's eyes and hardware.
-- dist/synapsis.exe: 12,537,344 bytes, SHA-256
-  37ffe842136c92dbd63162939bdf6c995dc4a0d8f3b3bdad17e5d05f390e6b7b
+- dist/synapsis.exe: 12,543,488 bytes, SHA-256
+  a0017b352f4061c9a9e28fefd3f705851960575ba167c6a0d8ee6e8dc6e39654

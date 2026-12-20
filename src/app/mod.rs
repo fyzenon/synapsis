@@ -1255,15 +1255,19 @@ impl SynapsisApp {
     /// direct scan used: process/fullscreen detection, companion apps, then the
     /// automatic profile switch. The scan itself never runs here.
     fn poll_bg_scan(&mut self) {
-        for result in self.bg_scan.poll() {
-            match result {
-                Ok(scan) => {
+        for event in self.bg_scan.poll() {
+            match event {
+                bg_scan::ScanEvent::Result(Ok(scan)) => {
                     self.engine.apply_detection(scan.names, scan.fullscreen, &self.data);
                     self.apply_companion_apps(scan.razer, scan.chroma, false);
                     self.handle_auto_switch();
                 }
-                Err(msg) => {
+                bg_scan::ScanEvent::Result(Err(msg)) => {
                     self.engine.log(LogLevel::Warn, format!("Process scan failed: {msg}"));
+                    self.handle_auto_switch();
+                }
+                bg_scan::ScanEvent::Warning(msg) => {
+                    self.engine.log(LogLevel::Warn, format!("Background scan: {msg}"));
                 }
             }
         }
