@@ -37,6 +37,9 @@ pub const LOG_FILE_CAP_BYTES: u64 = 2 * 1024 * 1024;
 /// per-frame hex lines go to `synapsis-frames.log` so they cannot rotate errors out of the main log.
 pub const STREAM_SUMMARY_INTERVAL: Duration = Duration::from_secs(5);
 const STREAM_FRAME_LOG_PREFIX: &str = "Kraken stream frame #";
+/// Round 22: visualizer per-frame TX/RX lines also go to `synapsis-frames.log`,
+/// so a 25 fps visualizer no longer rewrites the main `synapsis.log` 50 times/s.
+const VISUALIZER_FRAME_LOG_PREFIX: &str = "Visualizer frame";
 
 /// `<name>.1` next to the log file: the single rotated backup kept for a capped log.
 fn rotated_log_path(path: &Path) -> PathBuf {
@@ -448,7 +451,7 @@ impl DriverEngine {
 
     fn push_log_entry(&mut self, level: LogLevel, text: String, hex: Option<String>) {
         let stream_frame = matches!(&level, LogLevel::Tx | LogLevel::Rx)
-            && text.starts_with(STREAM_FRAME_LOG_PREFIX);
+            && (text.starts_with(STREAM_FRAME_LOG_PREFIX) || text.starts_with(VISUALIZER_FRAME_LOG_PREFIX));
         self.seq += 1;
         let entry = LogEntry {
             seq: self.seq,
@@ -3748,13 +3751,18 @@ mod tests {
             "Kraken stream frame #6 (Spectrum Cycling) t=0.240s: WriteFile failed (error 5).",
         );
         engine.log(LogLevel::Warn, "Kraken stream stopped after 6 frames: send failed: WriteFile failed (error 5).");
+        // Round 22: visualizer TX/RX frame lines also go to the frames log only.
+        engine.log(LogLevel::Tx, "Visualizer frame [Kraken 64-byte live] frame=00010203");
+        engine.log(LogLevel::Rx, "Visualizer frame -> 64-byte output report written (no reply expected).");
         let main_text = std::fs::read_to_string(&main).unwrap();
         assert!(main_text.contains("Kraken stream started: test"), "{main_text}");
         assert!(main_text.contains("WriteFile failed (error 5)"), "{main_text}");
         assert!(main_text.contains("Kraken stream stopped after 6 frames"), "{main_text}");
         assert!(!main_text.contains("no reply expected"), "{main_text}");
+        assert!(!main_text.contains("Visualizer frame"), "{main_text}");
         let frames_text = std::fs::read_to_string(&frames).unwrap();
         assert!(frames_text.contains("Kraken stream frame #5"), "{frames_text}");
+        assert!(frames_text.contains("Visualizer frame"), "{frames_text}");
         assert!(frames_text.contains("no reply expected"), "{frames_text}");
         assert!(!frames_text.contains("WriteFile failed"), "{frames_text}");
         let _ = std::fs::remove_dir_all(&dir);

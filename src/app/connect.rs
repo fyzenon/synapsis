@@ -26,7 +26,9 @@ fn chroma_sdk_probe() -> &'static Vec<(String, bool, String)> {
             out.push((format!("{label} {p}"), exists, if exists { "present".into() } else { "not found".into() }));
         }
         for svc in ["Razer Chroma SDK Server", "Razer Chroma SDK Service"] {
-            let res = std::process::Command::new("sc").args(["query", svc]).output();
+            let mut sc = std::process::Command::new("sc");
+            sc.args(["query", svc]);
+            let res = crate::win_proc::hidden(sc).output();
             match res {
                 Ok(o) => {
                     let text = String::from_utf8_lossy(&o.stdout).to_string();
@@ -51,7 +53,7 @@ fn chroma_sdk_probe() -> &'static Vec<(String, bool, String)> {
 fn connect_sdk_version() -> &'static str {
     static VER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     VER.get_or_init(|| {
-        let out = std::process::Command::new("reg")
+        let out = crate::win_proc::hidden(std::process::Command::new("reg"))
             .args(["query", r"HKLM\SOFTWARE\WOW6432Node\Razer\ChromaBroadcast", "/v", "ProductVersion"])
             .output();
         match out {

@@ -43,7 +43,15 @@ pub struct Loopback {
 impl Loopback {
     /// Start loopback capture of the default Windows playback endpoint.
     /// Returns None when the endpoint cannot be opened; the reason is in `last_error`.
+    /// Keeps RING_SECONDS (130 s) of PCM for clip game sound.
     pub fn start() -> Option<Loopback> {
+        Loopback::start_seconds(RING_SECONDS)
+    }
+
+    /// Round 22: start loopback with a custom ring length in seconds. The
+    /// visualizer only needs the last 40 ms, so it uses a 2 s ring (~0.8 MB).
+    /// The ring is pre-sized to its cap so it never grows or doubles.
+    pub fn start_seconds(ring_secs: usize) -> Option<Loopback> {
         let ring = Arc::new(Mutex::new(Ring { data: VecDeque::new(), cap: 1, total: 0 }));
         let info = Arc::new(Mutex::new(LoopInfo::default()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -55,7 +63,7 @@ impl Loopback {
             .spawn(move || {
                 // Round 21: a panic in the audio capture thread is logged and shown as a short
                 // notice; the UI keeps running and the thread stops cleanly.
-                let _ = crate::crash::guard_background("audio loopback thread", (), move || capture_thread(r2, i2, s2));
+                let _ = crate::crash::guard_background("audio loopback thread", (), move || capture_thread(r2, i2, s2, ring_secs.max(1)));
             })
             .ok()?;
         // Give the thread a moment to open the endpoint and publish the format.
@@ -113,6 +121,18 @@ impl Loopback {
         Some(r.data.iter().skip(skip).copied().collect())
     }
 
+    /// Round 22: copy only the last `want` bytes of PCM (used by the visualizer,
+    /// which needs 2048 frames and not a whole second).
+    pub fn snapshot_tail_bytes(&self, want: usize) -> Option<Vec<u8>> {
+        let r = self.ring.lock().ok()?;
+        if r.data.is_empty() {
+            return None;
+        }
+        let take = want.min(r.data.len());
+        let skip = r.data.len() - take;
+        Some(r.data.range(skip..).copied().collect())
+    }
+
     /// Write PCM as a WAV file (same format as the endpoint mix format).
     pub fn write_wav(&self, path: &std::path::Path, pcm: &[u8]) -> Result<(), String> {
         let i = self.info();
@@ -147,7 +167,7 @@ impl Drop for Loopback {
 }
 
 #[cfg(windows)]
-fn capture_thread(ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, stop: Arc<AtomicBool>) {
+fn capture_thread(ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, stop: Arc<AtomicBool>, ring_secs: usize) {
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator, MMDeviceEnumerator,
         AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
@@ -234,7 +254,10 @@ fn capture_thread(ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, stop: Arc<
             Ok(r) => r,
             Err(_) => return,
         };
-        r.cap = bps * RING_SECONDS;
+        // Round 22: pre-size the ring to its cap (rate x ring_secs) so it never
+        // grows or doubles past the cap.
+        r.cap = bps * ring_secs;
+        r.data = VecDeque::with_capacity(r.cap);
     }
     // 1 second shared-mode buffer, loopback flag: Windows sends a copy of the
     // audio it plays to this client even when no capture device exists.
@@ -269,7 +292,9 @@ fn capture_thread(ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, stop: Arc<
             Err(_) => break,
         };
         if next == 0 {
-            std::thread::sleep(Duration::from_millis(8));
+            // Round 22: 16 ms idle sleep instead of 8 ms halves wakeups while no
+            // audio plays; 16 ms adds no audible delay to the capture.
+            std::thread::sleep(Duration::from_millis(16));
             continue;
         }
         while next > 0 {
@@ -281,6 +306,12 @@ fn capture_thread(ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, stop: Arc<
             }
             let bytes = frames as usize * block_align as usize;
             if let Ok(mut r) = ring.lock() {
+                // Trim first so the pre-sized ring never reallocates.
+                let len = r.data.len();
+                if len + bytes > r.cap {
+                    let drop_n = len + bytes - r.cap;
+                    r.data.drain(..drop_n);
+                }
                 if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
                     // Silent packet: keep timing by pushing zeros.
                     r.data.extend(std::iter::repeat(0u8).take(bytes));
@@ -289,11 +320,6 @@ fn capture_thread(ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, stop: Arc<
                     r.data.extend(slice);
                 }
                 r.total += bytes as u64;
-                let len = r.data.len();
-                if len > r.cap {
-                    let drop_n = len - r.cap;
-                    r.data.drain(..drop_n);
-                }
             }
             let _ = unsafe { capture.ReleaseBuffer(frames) };
             next = match unsafe { capture.GetNextPacketSize() } {
@@ -309,7 +335,7 @@ fn capture_thread(ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, stop: Arc<
 }
 
 #[cfg(not(windows))]
-fn capture_thread(_ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, _stop: Arc<AtomicBool>) {
+fn capture_thread(_ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, _stop: Arc<AtomicBool>, _ring_secs: usize) {
     if let Ok(mut i) = info.lock() {
         i.error = Some("WASAPI loopback is only implemented on Windows.".into());
     }

@@ -1,0 +1,3 @@
+synapsis: 6.8% of one core (max WS 301.3 MB, max private 455.1 MB)
+ffmpeg: 6.1% of one core (max WS 145.2 MB, max private 147.8 MB)
+total: 12.8% of one core

@@ -82,7 +82,7 @@ fn load_thumbnail(ctx: &egui::Context, app: &mut SynapsisApp, path: &Path, ffmpe
     app.clips_ui.thumbs_tried.insert(path.to_path_buf(), Instant::now());
     const W: usize = 192;
     const H: usize = 108;
-    let out = Command::new(ffmpeg)
+    let out = crate::win_proc::hidden(Command::new(ffmpeg))
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(path)
         .args(["-frames:v", "1", "-vf", &format!("scale={W}:{H}"), "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
@@ -104,12 +104,14 @@ fn open_path(path: &Path, reveal: bool) {
     } else {
         cmd.arg(path);
     }
-    let _ = cmd.spawn();
+    let _ = crate::win_proc::hidden(cmd).spawn();
 }
 
 fn open_folder(dir: &Path) {
     let _ = std::fs::create_dir_all(dir);
-    let _ = Command::new("explorer.exe").arg(dir).spawn();
+    let mut cmd = Command::new("explorer.exe");
+    cmd.arg(dir);
+    let _ = crate::win_proc::hidden(cmd).spawn();
 }
 
 fn rename_clip(old: &Path, new_name: &str) -> Result<PathBuf, String> {
@@ -473,7 +475,7 @@ fn settings_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings, d
             c.bitrate_mbps = br.round().clamp(5.0, 50.0) as u32;
             changed = true;
         }
-        ui.label(note(ui, &format!("Bitrate {} Mbps · 1920x1080 · 60 fps target · capture: DXGI Desktop Duplication when it delivers frames, else GDI fallback · encoder {}.", c.bitrate_mbps, if c.encoder == "x264" { "libx264" } else { "h264_amf" })));
+        ui.label(note(ui, &format!("Bitrate {} Mbps · 1920x1080 · 60 fps target · capture: DXGI Desktop Duplication (GPU scale/convert) when it delivers frames, else GDI fallback · 2 fps while the screen is idle · encoder {}.", c.bitrate_mbps, if c.encoder == "x264" { "libx264" } else { "h264_amf" })));
         ui.add_space(6.0);
 
         ui.label(label("AUDIO"));
@@ -547,7 +549,7 @@ fn how_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings) {
         ui.set_width(ui.available_width());
         card_heading_row(ui, "HOW IT WORKS", "Light on the PC: capture -> GPU H.264 -> RAM ring -> MP4 on save.");
         ui.add_space(4.0);
-        kv_row(ui, "Capture", "DXGI Desktop Duplication (2560x1440) when it delivers frames; GDI fallback otherwise");
+        kv_row(ui, "Capture", "DXGI Desktop Duplication on the GPU (AMF vpp_amf scale to 1920x1080); 2 fps idle / 60 fps on motion; GDI fallback when locked");
         kv_row(ui, "Encoder", if cfg.encoder == "x264" { "libx264 (CPU)" } else { "AMD AMF h264_amf (GPU)" });
         kv_row(ui, "Output", "1920x1080, 60 fps target, H.264 + AAC mic + AAC game sound, MP4");
         kv_row(ui, "Game sound", "WASAPI loopback of the default playback endpoint (separate AAC track)");

@@ -1794,12 +1794,16 @@ fn audio_status_box(app: &SynapsisApp, ui: &mut egui::Ui, key: &str) {
 }
 
 fn open_windows_sound_properties() {
-    let _ = std::process::Command::new("control.exe").arg("mmsys.cpl").spawn();
+    let mut cmd = std::process::Command::new("control.exe");
+    cmd.arg("mmsys.cpl");
+    let _ = crate::win_proc::hidden(cmd).spawn();
 }
 
 /// Open the Windows Volume Mixer (Settings > System > Sound > Volume mixer).
 fn open_windows_volume_mixer() {
-    let _ = std::process::Command::new("explorer.exe").arg("ms-settings:apps-volume").spawn();
+    let mut cmd = std::process::Command::new("explorer.exe");
+    cmd.arg("ms-settings:apps-volume");
+    let _ = crate::win_proc::hidden(cmd).spawn();
 }
 
 fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {

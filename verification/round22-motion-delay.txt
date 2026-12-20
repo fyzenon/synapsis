@@ -1,0 +1,11 @@
+Round 22 rate switch delay (final build, locked screen so GDI fallback)
+
+Run 1 (app start): [00:05.825] motion detected -> 60 fps; [00:06.050] first full-rate frame arrived 223 ms after the switch started; [00:07.679] screen idle for 1.5 s -> 2 fps.
+Run 2 (window resized 17 times over 2.5 s; motion_start_ticks 639333827565824868, motion_end_ticks 639333827591132781, process start ticks 639333827213284723):
+motion start at engine-proc clock 35.254 s
+[00:35.548] screen motion detected - capture switched to 60 fps full rate  -> detection 0.29 s after motion start
+[00:35.788] first full-rate frame arrived 237 ms after the switch started -> about 0.53 s from motion to full-rate frames
+[00:38.514] screen idle for 1.5 s - capture dropped to 2 fps (idle rate)
+
+Monitor: thumbnail check every 250 ms; extra check within 50 ms of new keyboard/mouse input (GetLastInputInfo).
+Clip tick: 120 ms. Idle drop-back policy: 1.5 s after the last screen change.

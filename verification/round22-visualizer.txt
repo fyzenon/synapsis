@@ -1,0 +1,8 @@
+Round 22 visualizer fps with the replay buffer on (final build, wired Kraken V4, tone loop; buffer on, locked -> GDI fallback idle)
+
+Frames log: synapsis-frames.log (TX + RX lines; main log has 0 "Visualizer frame" lines)
+TX frames: 706 over 28.614 s = 24.64 fps; frame interval median 39.0 ms, mean 40.59 ms, min 3 ms, max 122 ms.
+Gaps > 90 ms end at: 17.829, 19.835, 21.835, 23.836, 25.836, 27.831, 29.832, 31.831, 33.832, 35.838, 37.837, 39.838, 41.844, 43.845, 45.844, 47.845, 49.846, 51.846, 53.846, 55.847 s (every 2.00 s).
+Cause: the 2 s process refresh + companion app scan on the UI thread (detect_chroma_sdk_apps opens every process and lists its modules), one stall of 100-122 ms each 2 s.
+CPU during streaming with buffer on: Synapsis 60.4%, ffmpeg 3.2% of one core.
+Round 21 soak baseline: 21.6 fps average.

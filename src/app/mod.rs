@@ -3817,9 +3817,10 @@ impl eframe::App for SynapsisApp {
         if input_active {
             self.last_input_at = now;
         }
+        // Round 22: the visualizer is NOT in `animating`; it schedules its own
+        // 40 ms repaint in `visualizer::tick`, so the UI no longer repaints at 60 fps.
         let animating = now < self.warmup_until
             || self.engine.kraken_stream_active()
-            || self.viz_on
             || self.macro_play_started.is_some()
             || now.duration_since(self.last_input_at) < Duration::from_millis(INPUT_BOOST_MS);
         self.anim_time += elapsed;
@@ -3934,6 +3935,9 @@ impl eframe::App for SynapsisApp {
                     crate::clipper::NoticeKind::Error => {
                         self.engine.log(LogLevel::Warn, format!("Clipping: {}", n.text));
                         self.err(n.text);
+                    }
+                    crate::clipper::NoticeKind::Log => {
+                        self.engine.log(LogLevel::Info, format!("Clipping: {}", n.text));
                     }
                     crate::clipper::NoticeKind::Info => {
                         self.engine.log(LogLevel::Info, format!("Clipping: {}", n.text));

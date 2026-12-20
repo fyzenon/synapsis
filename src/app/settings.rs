@@ -457,7 +457,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }
         }
         if open_folder {
-            let _ = std::process::Command::new("explorer.exe").arg(app.store.dir.as_os_str()).spawn();
+            let mut cmd = std::process::Command::new("explorer.exe");
+            cmd.arg(app.store.dir.as_os_str());
+            let _ = crate::win_proc::hidden(cmd).spawn();
             app.engine.log(LogLevel::Info, format!("Migration: opened data folder {}.", app.store.dir.display()));
         }
         card_gap(ui);
@@ -473,7 +475,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             card_note(ui, "Disabled: this build cannot release Razer devices to Windows Dynamic Lighting. Razer lighting stays under Synapsis (Devices, Effects, Studio, Visualizer, Chroma Connect bridge).");
             ui.add_space(4.0);
             if secondary_button(ui, "Open Windows Dynamic Lighting settings").clicked() {
-                let _ = std::process::Command::new("explorer.exe").arg("ms-settings:personalization-lighting").spawn();
+                let mut cmd = std::process::Command::new("explorer.exe");
+                cmd.arg("ms-settings:personalization-lighting");
+                let _ = crate::win_proc::hidden(cmd).spawn();
                 app.engine.log(LogLevel::Info, "Opened Windows Dynamic Lighting settings (ms-settings:personalization-lighting).");
             }
             card_note(ui, "The button opens the Windows Settings page; it reads what Windows Dynamic Lighting sees and does not change Synapsis lighting.");

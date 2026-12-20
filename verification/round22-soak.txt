@@ -1,0 +1,8 @@
+t=   0s WS= 307.5 MB private= 460.0 MB handles=905 threads=12 ffmpeg=1 (WS=131.7 MB)
+t=  15s WS= 332.1 MB private= 460.1 MB handles=904 threads=12 ffmpeg=1 (WS=117.6 MB)
+t=  30s WS= 313.0 MB private= 460.0 MB handles=905 threads=12 ffmpeg=1 (WS=131.6 MB)
+t=  45s WS= 330.0 MB private= 460.0 MB handles=905 threads=12 ffmpeg=1 (WS=117.5 MB)
+t=  60s WS= 332.5 MB private= 460.0 MB handles=905 threads=12 ffmpeg=1 (WS=117.5 MB)
+t=  75s WS= 335.4 MB private= 460.0 MB handles=905 threads=12 ffmpeg=1 (WS=117.5 MB)
+t=  90s WS= 338.0 MB private= 460.0 MB handles=905 threads=12 ffmpeg=1 (WS=117.5 MB)
+t= 105s WS= 340.9 MB private= 460.0 MB handles=912 threads=12 ffmpeg=1 (WS=117.5 MB)

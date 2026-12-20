@@ -11,5 +11,6 @@ pub mod crash;
 pub mod loopback;
 pub mod driver;
 pub mod tray;
+pub mod win_proc;
 
 pub use app::SynapsisApp;

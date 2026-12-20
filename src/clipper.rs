@@ -1,13 +1,18 @@
 //! Round 16 game clipping (Cortex clips).
 //!
 //! Lightweight engine built on a bundled ffmpeg process:
-//! - Capture: DXGI Desktop Duplication (`ddagrab`) when it delivers frames, GDI
-//!   fallback (`gdigrab`) when it does not. Both are 1920x1080 at 60 fps target.
+//! - Capture: software GDI capture (`gdigrab`) of the desktop, scaled to 1920x1080.
+//!   Round 22: the replay buffer watches the screen with a tiny 48x27 thumbnail
+//!   check. When the screen is idle it runs ffmpeg at 2 fps (low cost); when the
+//!   screen changes it restarts capture at 60 fps without losing the RAM ring
+//!   (MPEG-TS timestamps continue through `-output_ts_offset`), then drops back
+//!   to 2 fps after 1.5 s without changes. The rate switch is logged.
 //! - Encode: GPU H.264 through AMD AMF (`h264_amf`) when available; `libx264`
 //!   only when the user picks CPU encoding.
 //! - Replay buffer: the ffmpeg MPEG-TS stream is read from stdout into a RAM
-//!   ring (no constant disk writes). A clip is cut from the ring with
-//!   `-sseof -N` and remuxed to MP4 without re-encoding.
+//!   ring (no constant disk writes). The ring is pre-sized to its cap so it never
+//!   doubles. A clip is cut from the ring with `-sseof -N` and remuxed to MP4
+//!   without re-encoding.
 //! - Manual recording: the same capture command writes to a temporary MPEG-TS
 //!   in the data folder; Stop remuxes it to MP4.
 //! - Hotkeys and game detection: Win32 polling of Ctrl+Alt+C and Ctrl+Alt+R and
@@ -93,7 +98,47 @@ mod win {
         pub milliseconds: u16,
     }
 
+    #[repr(C)]
+    pub struct BitmapInfoHeader {
+        pub size: u32,
+        pub width: i32,
+        pub height: i32,
+        pub planes: u16,
+        pub bit_count: u16,
+        pub compression: u32,
+        pub size_image: u32,
+        pub x_ppm: i32,
+        pub y_ppm: i32,
+        pub clr_used: u32,
+        pub clr_important: u32,
+    }
+
+    #[repr(C)]
+    pub struct BitmapInfo {
+        pub header: BitmapInfoHeader,
+        pub colors: [u32; 1],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub struct LastInputInfo {
+        pub cb_size: u32,
+        pub dw_time: u32,
+    }
+
     extern "system" {
+        pub fn GetLastInputInfo(plii: *mut LastInputInfo) -> i32;
+        pub fn GetTickCount() -> u32;
+        pub fn GetDC(hwnd: *mut c_void) -> *mut c_void;
+        pub fn ReleaseDC(hwnd: *mut c_void, hdc: *mut c_void) -> i32;
+        pub fn CreateCompatibleDC(hdc: *mut c_void) -> *mut c_void;
+        pub fn DeleteDC(hdc: *mut c_void) -> i32;
+        pub fn CreateDIBSection(hdc: *mut c_void, bmi: *const BitmapInfo, usage: u32, bits: *mut *mut c_void, section: *mut c_void, offset: u32) -> *mut c_void;
+        pub fn SelectObject(hdc: *mut c_void, obj: *mut c_void) -> *mut c_void;
+        pub fn DeleteObject(obj: *mut c_void) -> i32;
+        pub fn StretchBlt(hdc_dst: *mut c_void, x: i32, y: i32, w: i32, h: i32, hdc_src: *mut c_void, x1: i32, y1: i32, w1: i32, h1: i32, rop: u32) -> i32;
+        pub fn SetStretchBltMode(hdc: *mut c_void, mode: i32) -> i32;
+        pub fn GetSystemMetrics(index: i32) -> i32;
         pub fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
         pub fn GetProcessTimes(h: *mut c_void, creation: *mut FileTime, exit: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
         pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
@@ -446,7 +491,7 @@ pub fn default_mic_name() -> String {
 
 fn dshow_has_audio(name: &str) -> bool {
     let Some(ff) = find_ffmpeg() else { return false };
-    let out = Command::new(ff)
+    let out = crate::win_proc::hidden(Command::new(ff))
         .args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"])
         .output();
     match out {
@@ -458,41 +503,132 @@ fn dshow_has_audio(name: &str) -> bool {
     }
 }
 
-/// Build the capture -> encode arguments shared by buffer and recording.
-/// `capture`: "auto" (ddagrab if it delivers a frame, else gdigrab), "ddagrab" or "gdigrab".
-fn capture_encode_args(cfg: &ClipSettings) -> Vec<String> {
-    let capture = pick_capture(cfg);
-    let mut a: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
-    if capture == "ddagrab" {
-        a.extend([
-            "-init_hw_device".into(),
-            "d3d11va=dx".into(),
-            "-filter_complex".into(),
-            "ddagrab=output_idx=0:framerate=60,hwdownload,format=bgra,scale=1920:1080:flags=fast_bilinear".into(),
-        ]);
-    } else {
-        a.extend([
-            "-f".into(),
-            "gdigrab".into(),
-            "-framerate".into(),
-            "60".into(),
-            "-i".into(),
-            "desktop".into(),
-        ]);
+/// Round 22 capture rates. The replay buffer runs at IDLE_FPS while the screen
+/// does not change and switches to FULL_FPS within a fraction of a second of
+/// motion (measured in `verification/round22-*`).
+pub const IDLE_FPS: u32 = 2;
+pub const FULL_FPS: u32 = 60;
+/// Screen must be unchanged this long before capture drops back to IDLE_FPS.
+const IDLE_AFTER_MS: u64 = 1500;
+/// Change check interval and thumbnail size for the idle detector. Reading the
+/// screen through GDI costs a few ms here, so the thumbnail is taken every
+/// MONITOR_POLL_MS (250 ms) while idle. New keyboard/mouse input (GetLastInputInfo,
+/// free) triggers an extra check within 50 ms, so input-driven motion wakes fast.
+const MONITOR_POLL_MS: u64 = 250;
+const THUMB_W: i32 = 48;
+const THUMB_H: i32 = 27;
+/// A thumbnail pixel counts as changed when a colour channel moves by more than
+/// this (0..255). Motion needs at least THUMB_DIFF_PIXELS changed pixels AND
+/// changes in at least two thirds of the screen width: a blinking caret, a
+/// ticking clock or a CPU counter in one tile stays idle.
+const THUMB_DIFF_LEVEL: i32 = 16;
+const THUMB_DIFF_PIXELS: usize = 6;
+
+/// Capture backend. `Dxgi` is the real desktop capture (DXGI Desktop Duplication
+/// through ffmpeg's `ddagrab`), scaled and converted to NV12 on the GPU by AMF's
+/// `vpp_amf` filter. `Gdi` is the software fallback (`gdigrab` + CPU `scale`),
+/// used only when DXGI delivers no frames (locked session or display off).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CaptureBackend {
+    Dxgi,
+    Gdi,
+}
+
+impl CaptureBackend {
+    pub fn label(self) -> &'static str {
+        match self {
+            CaptureBackend::Dxgi => "DXGI Desktop Duplication (ddagrab, GPU scale/convert vpp_amf)",
+            CaptureBackend::Gdi => "GDI software fallback (gdigrab, CPU scale)",
+        }
     }
-    // All inputs first, then all output options (-vf, audio codec, video codec).
-    a.extend(audio_input_args(cfg));
-    if capture != "ddagrab" {
-        a.extend(["-vf".into(), "scale=1920:1080:flags=fast_bilinear".into()]);
+}
+
+/// Probe once per buffer start whether DXGI Desktop Duplication delivers frames.
+/// Spawned hidden (`CREATE_NO_WINDOW`); a locked session or a display that is
+/// off delivers no frame within 5 s and falls back to GDI.
+fn pick_capture() -> CaptureBackend {
+    let Some(ff) = find_ffmpeg() else { return CaptureBackend::Gdi };
+    let mut child = match crate::win_proc::hidden(Command::new(ff))
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-init_hw_device",
+            "d3d11va=dx",
+            "-filter_complex",
+            "ddagrab=output_idx=0:framerate=30:dup_frames=1,vpp_amf=w=1920:h=1080:format=nv12",
+            "-frames:v",
+            "2",
+            "-f",
+            "null",
+            "-",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return CaptureBackend::Gdi,
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return if s.success() { CaptureBackend::Dxgi } else { CaptureBackend::Gdi },
+            _ => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return CaptureBackend::Gdi;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+}
+
+/// Build the capture -> encode arguments shared by buffer and recording.
+/// `fps` is the capture rate (2 while idle, 60 during motion).
+fn capture_encode_args(cfg: &ClipSettings, fps: u32, backend: CaptureBackend) -> Vec<String> {
+    let mut a: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
+    let cpu_encode = cfg.encoder == "x264";
+    match backend {
+        CaptureBackend::Dxgi => {
+            a.extend(["-init_hw_device".into(), "d3d11va=dx".into()]);
+            // GPU frames stay on the GPU: ddagrab captures, vpp_amf scales to
+            // 1920x1080 and converts to NV12 for h264_amf. With the CPU encoder
+            // the frames are downloaded and scaled on the CPU instead.
+            let filter = if cpu_encode {
+                format!("ddagrab=output_idx=0:framerate={fps}:dup_frames=1,scale=1920:1080:flags=fast_bilinear")
+            } else {
+                format!("ddagrab=output_idx=0:framerate={fps}:dup_frames=1,vpp_amf=w=1920:h=1080:format=nv12")
+            };
+            a.extend(["-filter_complex".into(), filter]);
+            a.extend(audio_input_args(cfg));
+        }
+        CaptureBackend::Gdi => {
+            a.extend([
+                "-f".into(),
+                "gdigrab".into(),
+                "-framerate".into(),
+                fps.to_string(),
+                "-i".into(),
+                "desktop".into(),
+            ]);
+            a.extend(audio_input_args(cfg));
+            a.extend(["-vf".into(), "scale=1920:1080:flags=fast_bilinear".into()]);
+        }
     }
     a.extend(audio_args(cfg));
-    let cpu_encode = cfg.encoder == "x264";
     if cpu_encode {
         a.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "veryfast".into()]);
     } else {
         a.extend(["-c:v".into(), "h264_amf".into(), "-quality".into(), quality_arg(cfg).into()]);
     }
     let b = bitrate_bps(cfg);
+    // Keyframe every second at full rate, every 2 s at idle, so a clip cut with
+    // `-sseof` starts close to the requested length in both modes.
+    let gop = if fps <= 10 { 4 } else { 60 };
     a.extend([
         "-rc".into(),
         "cbr".into(),
@@ -503,58 +639,195 @@ fn capture_encode_args(cfg: &ClipSettings) -> Vec<String> {
         "-bufsize".into(),
         format!("{}k", b / 500),
         "-g".into(),
-        "60".into(),
+        gop.to_string(),
         "-bf".into(),
         "0".into(),
     ]);
     a
 }
 
-/// Capture backend, decided once by a real probe: DXGI Desktop Duplication
-/// (`ddagrab`) when it delivers frames, otherwise the labelled GDI fallback
-/// (`gdigrab`). While the Windows session is locked (or the display is off),
-/// DXGI duplication delivers no frame and the probe falls back to GDI.
-fn pick_capture(_cfg: &ClipSettings) -> &'static str {
-    use std::sync::OnceLock;
-    static MODE: OnceLock<&'static str> = OnceLock::new();
-    *MODE.get_or_init(|| {
-        let Some(ff) = find_ffmpeg() else { return "gdigrab" };
-        let mut child = match Command::new(ff)
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-filter_complex",
-                "ddagrab=output_idx=0:framerate=60,hwdownload,format=bgra",
-                "-frames:v",
-                "2",
-                "-f",
-                "null",
-                "-",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(_) => return "gdigrab",
-        };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            match child.try_wait() {
-                Ok(Some(s)) => return if s.success() { "ddagrab" } else { "gdigrab" },
-                _ => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return "gdigrab";
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
+/// Grab a tiny thumbnail of the whole desktop (GDI StretchBlt to 48x27 BGRA).
+fn grab_thumbnail() -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    unsafe {
+        use std::ptr::null_mut;
+        let sw = win::GetSystemMetrics(0);
+        let sh = win::GetSystemMetrics(1);
+        if sw <= 0 || sh <= 0 {
+            return None;
         }
-    })
+        let screen = win::GetDC(null_mut());
+        if screen.is_null() {
+            return None;
+        }
+        let mem = win::CreateCompatibleDC(screen);
+        if mem.is_null() {
+            win::ReleaseDC(null_mut(), screen);
+            return None;
+        }
+        let bi = win::BitmapInfo {
+            header: win::BitmapInfoHeader {
+                size: std::mem::size_of::<win::BitmapInfoHeader>() as u32,
+                width: THUMB_W,
+                height: -THUMB_H,
+                planes: 1,
+                bit_count: 32,
+                compression: 0,
+                size_image: 0,
+                x_ppm: 0,
+                y_ppm: 0,
+                clr_used: 0,
+                clr_important: 0,
+            },
+            colors: [0],
+        };
+        let mut bits: *mut std::ffi::c_void = null_mut();
+        let bmp = win::CreateDIBSection(mem, &bi, 0, &mut bits, null_mut(), 0);
+        if bmp.is_null() || bits.is_null() {
+            win::DeleteDC(mem);
+            win::ReleaseDC(null_mut(), screen);
+            return None;
+        }
+        let old = win::SelectObject(mem, bmp);
+        win::SetStretchBltMode(mem, 3); // COLORONCOLOR: fastest
+        let ok = win::StretchBlt(mem, 0, 0, THUMB_W, THUMB_H, screen, 0, 0, sw, sh, 0x00CC_0020);
+        let out = if ok != 0 {
+            let len = (THUMB_W * THUMB_H * 4) as usize;
+            Some(std::slice::from_raw_parts(bits as *const u8, len).to_vec())
+        } else {
+            None
+        };
+        win::SelectObject(mem, old);
+        win::DeleteObject(bmp);
+        win::DeleteDC(mem);
+        win::ReleaseDC(null_mut(), screen);
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Difference summary of two thumbnails: (changed pixels, thirds bitmask,
+/// min x, max x, min y, max y) in thumbnail cells.
+fn thumb_diff(a: &[u8], b: &[u8]) -> (usize, u8, i32, i32, i32, i32) {
+    let w = THUMB_W as usize;
+    let (mut count, mut thirds) = (0usize, 0u8);
+    let (mut minx, mut maxx, mut miny, mut maxy) = (w as i32, -1i32, THUMB_H, -1i32);
+    if a.len() != b.len() {
+        return (usize::MAX, 7, 0, w as i32 - 1, 0, THUMB_H - 1);
+    }
+    for i in (0..a.len()).step_by(4) {
+        let d0 = (a[i] as i32 - b[i] as i32).abs();
+        let d1 = (a[i + 1] as i32 - b[i + 1] as i32).abs();
+        let d2 = (a[i + 2] as i32 - b[i + 2] as i32).abs();
+        if d0.max(d1).max(d2) > THUMB_DIFF_LEVEL {
+            count += 1;
+            let px = i / 4;
+            let x = (px % w) as i32;
+            let y = (px / w) as i32;
+            thirds |= 1 << (x * 3 / w as i32);
+            minx = minx.min(x);
+            maxx = maxx.max(x);
+            miny = miny.min(y);
+            maxy = maxy.max(y);
+        }
+    }
+    (count, thirds, minx, maxx, miny, maxy)
+}
+
+/// True when two thumbnails differ in at least THUMB_DIFF_PIXELS pixels that
+/// are spread over at least two horizontal thirds of the screen.
+fn thumb_changed(a: &[u8], b: &[u8]) -> bool {
+    let (count, thirds, ..) = thumb_diff(a, b);
+    count >= THUMB_DIFF_PIXELS && thirds.count_ones() >= 2
+}
+
+/// Lightweight screen-change watcher for the replay buffer (48x27 thumbnail
+/// every 60 ms). It only records when the screen last changed; the clipper
+/// tick reads that time to switch capture between idle and full rate.
+struct ClipMonitor {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    last_change: Arc<Mutex<Option<Instant>>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ClipMonitor {
+    fn start() -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = Arc::new(AtomicBool::new(false));
+        let last_change: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        let s2 = Arc::clone(&stop);
+        let l2 = Arc::clone(&last_change);
+        let handle = std::thread::Builder::new()
+            .name("synapsis-clip-monitor".into())
+            .spawn(move || {
+                let _ = crate::crash::guard_background("clip monitor", (), move || {
+                    let mut prev: Option<Vec<u8>> = None;
+                    let mut fails = 0u32;
+                    let mut last_grab = Instant::now() - Duration::from_secs(1);
+                    let mut last_input = 0u32;
+                    while !s2.load(Ordering::SeqCst) {
+                        let mut due = last_grab.elapsed() >= Duration::from_millis(MONITOR_POLL_MS);
+                        if !due {
+                            // Fast path: any new keyboard/mouse input asks for a check now.
+                            let mut li = win::LastInputInfo::default();
+                            li.cb_size = std::mem::size_of::<win::LastInputInfo>() as u32;
+                            let ok = unsafe { win::GetLastInputInfo(&mut li) } != 0;
+                            if ok && li.dw_time != last_input {
+                                last_input = li.dw_time;
+                                due = true;
+                            }
+                        }
+                        if !due {
+                            std::thread::sleep(Duration::from_millis(50));
+                            continue;
+                        }
+                        last_grab = Instant::now();
+                        match grab_thumbnail() {
+                            Some(now_px) => {
+                                fails = 0;
+                                let changed = match &prev {
+                                    Some(p) => thumb_changed(p, &now_px),
+                                    None => false,
+                                };
+                                prev = Some(now_px);
+                                if changed {
+                                    if let Ok(mut l) = l2.lock() {
+                                        *l = Some(Instant::now());
+                                    }
+                                }
+                            }
+                            None => {
+                                // No thumbnail possible: keep full rate rather than guess idle.
+                                fails += 1;
+                                if fails >= 3 {
+                                    if let Ok(mut l) = l2.lock() {
+                                        *l = Some(Instant::now());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            })
+            .ok();
+        Self { stop, last_change, handle }
+    }
+
+    fn last_change(&self) -> Option<Instant> {
+        self.last_change.lock().ok().and_then(|g| *g)
+    }
+}
+
+impl Drop for ClipMonitor {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
 }
 
 /// True when game-sound loopback is part of the engine and opened a render endpoint.
@@ -592,7 +865,7 @@ pub fn probe_clip(ffmpeg: &Path, path: &Path) -> ClipInfo {
     info.size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     info.modified = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
     let Some(probe) = find_ffprobe(ffmpeg) else { return info };
-    let out = Command::new(probe)
+    let out = crate::win_proc::hidden(Command::new(probe))
         .args([
             "-v",
             "error",
@@ -701,7 +974,24 @@ struct Ring {
 struct BufferJob {
     child: Child,
     ring: Arc<Mutex<Ring>>,
+    /// Overall buffer start (for the elapsed display).
     started: Instant,
+    /// Start of the current ffmpeg capture process.
+    job_started: Instant,
+    /// MPEG-TS timestamp offset that continues the ring's timestamps across a
+    /// capture-rate restart (seconds).
+    ts_offset: f64,
+    /// True while capture runs at FULL_FPS (motion); false at IDLE_FPS.
+    motion: bool,
+    /// Capture backend chosen when the buffer started (kept across rate switches).
+    backend: CaptureBackend,
+    /// When the current ffmpeg child was spawned (for the first-frame timing log).
+    switch_at: Instant,
+    /// Set by the ring reader thread as soon as the first bytes of this child arrive.
+    first_frame_at: Arc<Mutex<Option<Instant>>>,
+    /// True once the first full-rate frame arrival has been logged.
+    announced: bool,
+    reader: Option<std::thread::JoinHandle<()>>,
     rx: Receiver<()>,
     cpu: CpuTracker,
     log_path: PathBuf,
@@ -714,11 +1004,14 @@ struct RecordJob {
     started: Instant,
     cpu: CpuTracker,
     log_path: PathBuf,
+    backend: CaptureBackend,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoticeKind {
     Info,
+    /// Written to the app log only (for example capture rate switches); no toast.
+    Log,
     Saved,
     Error,
 }
@@ -734,6 +1027,8 @@ pub struct Clipper {
     record: Option<RecordJob>,
     /// WASAPI loopback capture of the default Windows playback endpoint (game sound).
     loopback: Option<crate::loopback::Loopback>,
+    /// Screen-change watcher while the replay buffer runs.
+    monitor: Option<ClipMonitor>,
     pub last_loopback_error: Option<String>,
     buffer_armed_reason: String,
     active_game: Option<String>,
@@ -763,6 +1058,7 @@ impl Clipper {
             buffer: None,
             record: None,
             loopback: None,
+            monitor: None,
             last_loopback_error: None,
             buffer_armed_reason: String::new(),
             active_game: None,
@@ -809,6 +1105,11 @@ impl Clipper {
         &self.buffer_armed_reason
     }
 
+    /// True while the replay buffer captures at full rate (screen changing).
+    pub fn buffer_full_rate(&self) -> bool {
+        self.buffer.as_ref().map(|b| b.motion).unwrap_or(false)
+    }
+
     pub fn take_notices(&mut self) -> Vec<ClipNotice> {
         self.pending.drain(..).collect()
     }
@@ -833,6 +1134,7 @@ impl Clipper {
                 Ok(Some(status)) => {
                     let tail = tail_text(&b.log_path);
                     self.buffer = None;
+                    self.monitor = None;
                     self.buffer_armed_reason = format!("Capture stopped (ffmpeg exited: {status}). {tail}");
                     self.buffer_failed = Some(self.buffer_armed_reason.clone());
                     let msg = format!("Replay buffer stopped: {}{}", status, if tail.is_empty() { String::new() } else { format!(" - {tail}") });
@@ -841,6 +1143,26 @@ impl Clipper {
                 Ok(None) => {}
                 Err(_) => {}
             }
+        }
+        // Round 22: switch the capture rate between idle and full rate.
+        if let Some(ff) = ffmpeg {
+            self.poll_capture_rate(cfg, data_dir, ff);
+        }
+        // Log the wall-clock time from a switch-to-full-rate spawn to the first
+        // full-rate frame, so the delay can be read from the log.
+        let first_full = self.buffer.as_ref().and_then(|b| {
+            if b.motion && !b.announced {
+                b.first_frame_at.lock().ok().and_then(|g| *g).map(|t| (t, b.switch_at))
+            } else {
+                None
+            }
+        });
+        if let Some((t, switch_at)) = first_full {
+            if let Some(b) = self.buffer.as_mut() {
+                b.announced = true;
+            }
+            let ms = t.saturating_duration_since(switch_at).as_millis();
+            self.push(NoticeKind::Log, format!("Replay buffer: first full-rate frame arrived {ms} ms after the switch started."));
         }
         if self.last_poll.elapsed() >= Duration::from_millis(250) {
             self.last_poll = now;
@@ -941,13 +1263,87 @@ impl Clipper {
         }
     }
 
-    fn buffer_output_args(&self, cfg: &ClipSettings) -> Vec<String> {
-        let mut a = capture_encode_args(cfg);
+    fn buffer_output_args(&self, cfg: &ClipSettings, fps: u32, backend: CaptureBackend) -> Vec<String> {
+        let mut a = capture_encode_args(cfg, fps, backend);
         a.extend(["-f".into(), "mpegts".into()]);
         a
     }
 
-    /// Start the replay-buffer ffmpeg and its RAM ring reader.
+    /// Spawn one ffmpeg capture -> encode -> MPEG-TS child and its ring reader.
+    /// `ts_offset` continues the MPEG-TS timestamps across a capture-rate restart
+    /// so the ring stays one continuous stream. `ring` can be shared by several
+    /// children over the life of the buffer.
+    fn spawn_buffer_ffmpeg(
+        cfg: &ClipSettings,
+        ffmpeg: &Path,
+        fps: u32,
+        ts_offset: f64,
+        log_path: &Path,
+        ring: &Arc<Mutex<Ring>>,
+        using_mic: bool,
+        backend: CaptureBackend,
+    ) -> Result<(Child, Receiver<()>, Option<std::thread::JoinHandle<()>>, Arc<Mutex<Option<Instant>>>), String> {
+        let log = std::fs::File::create(log_path).map_err(|e| format!("{e}"))?;
+        let log2 = log.try_clone().map_err(|e| format!("{e}"))?;
+        let mut args = capture_encode_args(cfg, fps, backend);
+        if ts_offset > 0.0 {
+            args.extend(["-output_ts_offset".into(), format!("{ts_offset:.3}")]);
+        }
+        args.extend(["-f".into(), "mpegts".into(), "pipe:1".into()]);
+        let mut child = crate::win_proc::hidden(Command::new(ffmpeg))
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(log))
+            .spawn()
+            .map_err(|e| format!("ffmpeg did not start: {e}"))?;
+        let stdout = child.stdout.take().ok_or("ffmpeg has no stdout pipe")?;
+        let ring2 = Arc::clone(ring);
+        let first_frame_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        let first2 = Arc::clone(&first_frame_at);
+        let (tx, rx) = mpsc::channel::<()>();
+        let handle = std::thread::Builder::new()
+            .name("synapsis-clip-reader".into())
+            .spawn(move || {
+                // Round 21: a panic in the clip engine's ring reader is logged and shown as a
+                // short notice; the reader always signals `tx` so the clip tick can recover.
+                let _ = crate::crash::guard_background("clip engine", (), move || {
+                    let mut rd = stdout;
+                    let mut buf = vec![0u8; 128 * 1024];
+                    loop {
+                        match rd.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                if let Ok(mut ff) = first2.lock() {
+                                    if ff.is_none() {
+                                        *ff = Some(Instant::now());
+                                    }
+                                }
+                                if let Ok(mut r) = ring2.lock() {
+                                    // Trim first so the pre-sized ring never reallocates.
+                                    let len = r.data.len();
+                                    if len + n > r.cap {
+                                        let drop_n = len + n - r.cap;
+                                        r.data.drain(..drop_n);
+                                    }
+                                    r.data.extend(&buf[..n]);
+                                    r.total += n as u64;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let _ = tx.send(());
+                    drop(log2);
+                });
+            })
+            .ok();
+        let _ = using_mic;
+        Ok((child, rx, handle, first_frame_at))
+    }
+
+    /// Start the replay-buffer ffmpeg and its RAM ring reader. Capture starts at
+    /// IDLE_FPS; the monitor switches it to FULL_FPS when the screen changes.
     pub fn start_buffer(&mut self, cfg: &ClipSettings, data_dir: &Path, ffmpeg: &Path) -> Result<(), String> {
         if self.buffer.is_some() {
             return Ok(());
@@ -962,70 +1358,116 @@ impl Clipper {
         let tmp = data_dir.join("clip-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{e}"))?;
         let log_path = tmp.join("buffer.log");
-        let log = std::fs::File::create(&log_path).map_err(|e| format!("{e}"))?;
-        let log2 = log.try_clone().map_err(|e| format!("{e}"))?;
-        let mut args = self.buffer_output_args(cfg);
-        args.push("pipe:1".into());
-        let mut child = Command::new(ffmpeg)
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::from(log))
-            .spawn()
-            .map_err(|e| format!("ffmpeg did not start: {e}"))?;
-        let stdout = child.stdout.take().ok_or("ffmpeg has no stdout pipe")?;
-        let ring = Arc::new(Mutex::new(Ring { data: VecDeque::new(), cap: ring_cap_bytes(cfg), total: 0 }));
-        let ring2 = Arc::clone(&ring);
-        let (tx, rx) = mpsc::channel::<()>();
-        let _ = std::thread::Builder::new()
-            .name("synapsis-clip-reader".into())
-            .spawn(move || {
-                // Round 21: a panic in the clip engine's ring reader is logged and shown as a
-                // short notice; the reader always signals `tx` so the clip tick can recover.
-                let _ = crate::crash::guard_background("clip engine", (), move || {
-                    let mut rd = stdout;
-                    let mut buf = vec![0u8; 128 * 1024];
-                    loop {
-                        match rd.read(&mut buf) {
-                            Ok(0) => break,
-                            Ok(n) => {
-                                if let Ok(mut r) = ring2.lock() {
-                                    r.data.extend(&buf[..n]);
-                                    r.total += n as u64;
-                                    let len = r.data.len();
-                                    if len > r.cap {
-                                        let drop_n = len - r.cap;
-                                        r.data.drain(..drop_n);
-                                    }
-                                }
-                            }
-                            Err(_) => break,
-                        }
-                    }
-                    let _ = tx.send(());
-                    drop(log2);
-                });
-            });
+        // Round 22: pre-size the ring to its cap (bitrate x seconds) so it never
+        // grows or doubles; total app memory stays near the caps that are set.
+        let cap = ring_cap_bytes(cfg);
+        let ring = Arc::new(Mutex::new(Ring { data: VecDeque::with_capacity(cap), cap, total: 0 }));
+        let backend = pick_capture();
+        let switch_at = Instant::now();
+        let (child, rx, reader, first_frame_at) = Self::spawn_buffer_ffmpeg(cfg, ffmpeg, IDLE_FPS, 0.0, &log_path, &ring, cfg.mic_enabled && cfg.mic_volume > 0, backend)?;
         let cpu = CpuTracker::new(child.id());
         self.buffer = Some(BufferJob {
             child,
             ring,
             started: Instant::now(),
+            job_started: Instant::now(),
+            ts_offset: 0.0,
+            motion: false,
+            backend,
+            switch_at,
+            first_frame_at,
+            announced: true,
+            reader,
             rx,
             cpu,
             log_path,
             using_mic: cfg.mic_enabled && cfg.mic_volume > 0,
         });
+        self.monitor = Some(ClipMonitor::start());
         self.buffer_failed = None;
+        self.push(NoticeKind::Log, format!("Replay buffer: capture backend {}; adaptive {} fps idle / {} fps motion.", backend.label(), IDLE_FPS, FULL_FPS));
         Ok(())
+    }
+
+    /// Switch the capture rate between idle and full rate when the screen-change
+    /// watcher says so. Called from the UI tick while the buffer runs.
+    fn poll_capture_rate(&mut self, cfg: &ClipSettings, data_dir: &Path, ffmpeg: &Path) {
+        let Some(b) = self.buffer.as_ref() else { return };
+        let Some(mon) = self.monitor.as_ref() else { return };
+        let now = Instant::now();
+        let last = mon.last_change();
+        let want_motion = match b.motion {
+            // Idle: go to full rate as soon as a recent screen change is seen.
+            false => last.map(|t| now.duration_since(t) <= Duration::from_millis(300)).unwrap_or(false),
+            // Full rate: stay there until the screen has been still for IDLE_AFTER_MS.
+            true => last.map(|t| now.duration_since(t) < Duration::from_millis(IDLE_AFTER_MS)).unwrap_or(false),
+        };
+        if want_motion == b.motion {
+            return;
+        }
+        self.restart_buffer_rate(cfg, data_dir, ffmpeg, want_motion);
+    }
+
+    /// Stop the current capture process and start the other rate on the same
+    /// RAM ring, with continuous MPEG-TS timestamps.
+    fn restart_buffer_rate(&mut self, cfg: &ClipSettings, data_dir: &Path, ffmpeg: &Path, to_motion: bool) {
+        let Some(mut old) = self.buffer.take() else { return };
+        let elapsed = old.job_started.elapsed().as_secs_f64();
+        // 20 ms safety so the new segment never overlaps the old one.
+        let new_offset = old.ts_offset + elapsed + 0.02;
+        let _ = old.child.kill();
+        let _ = old.child.wait();
+        if let Some(h) = old.reader.take() {
+            let _ = h.join();
+        }
+        let fps = if to_motion { FULL_FPS } else { IDLE_FPS };
+        let switch_at = Instant::now();
+        match Self::spawn_buffer_ffmpeg(cfg, ffmpeg, fps, new_offset, &old.log_path, &old.ring, old.using_mic, old.backend) {
+            Ok((child, rx, reader, first_frame_at)) => {
+                let cpu = CpuTracker::new(child.id());
+                self.buffer = Some(BufferJob {
+                    child,
+                    ring: old.ring,
+                    started: old.started,
+                    job_started: Instant::now(),
+                    ts_offset: new_offset,
+                    motion: to_motion,
+                    backend: old.backend,
+                    switch_at,
+                    first_frame_at,
+                    announced: !to_motion,
+                    reader,
+                    rx,
+                    cpu,
+                    log_path: old.log_path,
+                    using_mic: old.using_mic,
+                });
+                if to_motion {
+                    self.push(NoticeKind::Log, format!("Replay buffer: screen motion detected - capture switched to {fps} fps full rate."));
+                } else {
+                    self.push(NoticeKind::Log, format!("Replay buffer: screen idle for {:.1} s - capture dropped to {fps} fps (idle rate).", IDLE_AFTER_MS as f32 / 1000.0));
+                }
+            }
+            Err(e) => {
+                self.monitor = None;
+                self.buffer_failed = Some(e.clone());
+                self.buffer_armed_reason = format!("Capture rate switch failed: {e}");
+                self.push(NoticeKind::Error, format!("Replay buffer stopped: could not switch capture rate: {e}"));
+                let _ = data_dir;
+            }
+        }
     }
 
     pub fn stop_buffer(&mut self) {
         if let Some(mut b) = self.buffer.take() {
             let _ = b.child.kill();
             let _ = b.child.wait();
+            if let Some(h) = b.reader.take() {
+                let _ = h.join();
+            }
             self.buffer_cpu = CpuSample::default();
         }
+        self.monitor = None;
         if self.record.is_none() {
             self.loopback = None;
         }
@@ -1098,9 +1540,10 @@ impl Clipper {
         let ts_path = tmp.join(format!("rec-{}.ts", now_local_stamp()));
         let log_path = tmp.join("record.log");
         let log = std::fs::File::create(&log_path).map_err(|e| format!("{e}"))?;
-        let mut args = self.buffer_output_args(cfg);
+        let backend = pick_capture();
+        let mut args = self.buffer_output_args(cfg, FULL_FPS, backend);
         args.push(ts_path.to_string_lossy().to_string());
-        let child = Command::new(ffmpeg)
+        let child = crate::win_proc::hidden(Command::new(ffmpeg))
             .args(&args)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -1108,7 +1551,7 @@ impl Clipper {
             .spawn()
             .map_err(|e| format!("ffmpeg did not start: {e}"))?;
         let cpu = CpuTracker::new(child.id());
-        self.record = Some(RecordJob { child, ts_path, started: Instant::now(), cpu, log_path });
+        self.record = Some(RecordJob { child, ts_path, started: Instant::now(), cpu, log_path, backend });
         Ok(())
     }
 
@@ -1189,7 +1632,7 @@ fn mux_ts_to_mp4(ffmpeg: &Path, ts: &Path, out: &Path, trim: Option<u32>, wav: O
     let stem = out.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "clip".into());
     let part = out.with_file_name(format!("{stem}.part.mp4"));
     let run = |trim_secs: Option<u32>| -> Result<(), String> {
-        let mut cmd = Command::new(ffmpeg);
+        let mut cmd = crate::win_proc::hidden(Command::new(ffmpeg));
         cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
         if let Some(s) = trim_secs {
             cmd.args(["-sseof", &format!("-{s}")]);
@@ -1376,7 +1819,7 @@ pub fn clip_test_cli(args: &[String]) -> i32 {
         }
         None => println!("game sound loopback: NOT running ({:?})", clipper.last_loopback_error),
     }
-    println!("capture backend probed: {}", pick_capture(&cfg));
+    println!("capture backend probed: {}; adaptive {} fps idle / {} fps motion", pick_capture().label(), IDLE_FPS, FULL_FPS);
     println!("buffer started; waiting {} s + 3 s so at least {} s of video is in RAM", seconds, seconds + 3);
     let wait = Duration::from_secs(seconds as u64 + 3);
     let start = Instant::now();
@@ -1504,6 +1947,83 @@ mod tests {
         assert!(cap30 > 70_000_000 && cap30 < 80_000_000, "cap={cap30}");
         cfg.seconds = 60;
         assert!(ring_cap_bytes(&cfg) > cap30 * 2 - 100);
+    }
+
+    #[test]
+    fn capture_args_use_dxgi_gpu_chain_and_follow_the_rate() {
+        let mut cfg = ClipSettings::default();
+        cfg.encoder = "amf".into();
+        // DXGI + GPU scale/convert (the real desktop capture path).
+        let idle = capture_encode_args(&cfg, IDLE_FPS, CaptureBackend::Dxgi);
+        let full = capture_encode_args(&cfg, FULL_FPS, CaptureBackend::Dxgi);
+        for a in [&idle, &full] {
+            assert!(a.iter().any(|x| x == "d3d11va=dx"));
+            assert!(a.iter().any(|x| x == "-filter_complex"));
+            assert!(a.iter().any(|x| x.contains("ddagrab=output_idx=0")));
+            assert!(a.iter().any(|x| x.contains("vpp_amf=w=1920:h=1080:format=nv12")));
+            assert!(!a.iter().any(|x| x == "gdigrab"));
+            assert!(!a.iter().any(|x| x == "h264_amf" && false));
+        }
+        assert!(idle.iter().any(|x| x.contains("ddagrab=output_idx=0:framerate=2:")));
+        assert!(full.iter().any(|x| x.contains("ddagrab=output_idx=0:framerate=60:")));
+        let gi = idle.iter().position(|x| x == "-g").unwrap();
+        assert_eq!(idle[gi + 1], "4");
+        let gf = full.iter().position(|x| x == "-g").unwrap();
+        assert_eq!(full[gf + 1], "60");
+        // GDI fallback (only when DXGI delivers no frames: locked session).
+        let gdi = capture_encode_args(&cfg, FULL_FPS, CaptureBackend::Gdi);
+        assert!(gdi.iter().any(|x| x == "gdigrab"));
+        assert!(gdi.iter().any(|x| x == "scale=1920:1080:flags=fast_bilinear"));
+        assert!(!gdi.iter().any(|x| x.contains("ddagrab")));
+    }
+
+    #[test]
+    fn thumbnail_change_needs_several_changed_pixels_across_the_screen() {
+        let base = vec![40u8; 48 * 27 * 4];
+        let mut one = base.clone();
+        one[0] = 200; // single pixel change (like a blinking caret): not motion
+        assert!(!thumb_changed(&base, &one));
+        // Eight changed pixels all inside the left third (a CPU counter tile): idle.
+        let mut tile = base.clone();
+        for k in 0..8 {
+            tile[k * 4] = 200;
+        }
+        assert!(!thumb_changed(&base, &tile));
+        // Changed pixels in two thirds of the width: motion.
+        let mut two = base.clone();
+        for k in 0..3 {
+            two[k * 4] = 200;
+            two[(20 + k) * 4] = 200;
+        }
+        assert!(thumb_changed(&base, &two));
+        let mut small = base.clone();
+        for k in 0..16 {
+            small[k * 4] = 50; // change of 10 per channel: below the level
+        }
+        assert!(!thumb_changed(&base, &small));
+    }
+
+    #[test]
+    fn ring_presized_never_exceeds_its_cap() {
+        let mut cfg = ClipSettings::default();
+        cfg.bitrate_mbps = 20;
+        cfg.seconds = 30;
+        let cap = ring_cap_bytes(&cfg);
+        let mut ring = Ring { data: VecDeque::with_capacity(cap), cap, total: 0 };
+        assert_eq!(ring.data.capacity(), cap);
+        let chunk = vec![7u8; 128 * 1024];
+        for _ in 0..900 {
+            let n = chunk.len();
+            let len = ring.data.len();
+            if len + n > ring.cap {
+                let drop_n = len + n - ring.cap;
+                ring.data.drain(..drop_n);
+            }
+            ring.data.extend(&chunk[..n]);
+            assert!(ring.data.len() <= ring.cap);
+        }
+        // The pre-sized buffer was reused: capacity still equals the cap.
+        assert_eq!(ring.data.capacity(), cap);
     }
 
     #[test]

@@ -26,14 +26,20 @@ pub fn tick(app: &mut SynapsisApp, ctx: &egui::Context, now: Instant) {
         app.stop_visualizer("left the visualizer page");
         return;
     }
-    if let Some(due) = app.viz_next {
-        if now < due {
-            ctx.request_repaint_after(Duration::from_millis(10));
+    // Round 22: fixed 40 ms frame grid. The UI no longer repaints at 60 fps while
+    // the visualizer runs; the tick asks for a repaint exactly when the next frame
+    // is due, so 25 fps holds with the replay buffer on too.
+    let step = Duration::from_millis(1000 / VIZ_FPS as u64);
+    let next = match app.viz_next {
+        Some(due) if now < due => {
+            ctx.request_repaint_after(due - now);
             return;
         }
-    }
-    app.viz_next = Some(now + Duration::from_millis(1000 / VIZ_FPS as u64));
-    ctx.request_repaint_after(Duration::from_millis(1000 / VIZ_FPS as u64));
+        Some(due) if now.duration_since(due) < step * 2 => due + step,
+        _ => now + step,
+    };
+    app.viz_next = Some(next);
+    ctx.request_repaint_after(next.saturating_duration_since(now).max(Duration::from_millis(1)));
 
     let key = if app.viz_target.is_empty() {
         app.lighting_devices().first().map(|d| d.key.clone()).unwrap_or_default()
@@ -50,7 +56,8 @@ pub fn tick(app: &mut SynapsisApp, ctx: &egui::Context, now: Instant) {
         app.stop_visualizer("no HID interface");
         return;
     };
-    let Some(pcm) = app.viz_loop.as_ref().and_then(|lb| lb.snapshot_bytes(1)) else {
+    // Only the last 2048 frames (16 KB) are analysed: no 384 KB copy per frame.
+    let Some(pcm) = app.viz_loop.as_ref().and_then(|lb| lb.snapshot_tail_bytes(2048 * 8)) else {
         app.viz_error = Some("No audio is playing on the default Windows playback endpoint, so there is nothing to react to.".into());
         app.viz_peak *= 0.8;
         app.viz_bands = [0.0; 9];
@@ -146,7 +153,7 @@ fn start_visualizer(app: &mut SynapsisApp) {
         app.viz_error = Some(format!("{} is not a Kraken V4 model; the visualizer streams only to the wired Kraken V4.", dev.spec.name));
         return;
     }
-    let lb = match crate::loopback::Loopback::start() {
+    let lb = match crate::loopback::Loopback::start_seconds(2) {
         Some(lb) => lb,
         None => {
             app.viz_error = Some("WASAPI loopback could not open the default Windows playback endpoint.".into());

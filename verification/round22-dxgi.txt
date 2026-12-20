@@ -1,0 +1,33 @@
+Round 22 DXGI capture evidence (unlocked desktop, 2026-12-20 ~16:43-16:46)
+
+Backend log line:
+[00:00.785] INFO Clipping: Replay buffer: capture backend DXGI Desktop Duplication (ddagrab, GPU scale/convert vpp_amf); adaptive 2 fps idle / 60 fps motion.
+[00:00.786] INFO Clipping: Replay buffer running for everything. It keeps the last 30 s in memory.
+[00:01.121] INFO Clipping: Replay buffer: screen motion detected - capture switched to 60 fps full rate.
+[00:02.897] INFO Clipping: Replay buffer: screen idle for 1.5 s - capture dropped to 2 fps (idle rate).
+
+Running ffmpeg command line (Win32_Process, idle mode):
+"C:\Users\joema\Downloads\synapsis\dist\ffmpeg/ffmpeg.exe" -hide_banner -loglevel error -init_hw_device d3d11va=dx -filter_complex ddagrab=output_idx=0:framerate=2:dup_frames=1,vpp_amf=w=1920:h=1080:format=nv12 -c:v h264_amf -quality quality -rc cbr -b:v 20000k -maxrate 20000k -bufsize 40000k -g 4 -bf 0 -output_ts_offset 2.106 -f mpegts pipe:1
+
+Idle CPU (30 s, screen static, Clips page):
+synapsis: 6.9% of one core (max WS 303.3 MB, max private 454.9 MB)
+ffmpeg: 0.2% of one core (max WS 66.5 MB, max private 129.9 MB)
+total: 7.1% of one core
+No motion (rate switch) events during the 30 s sample.
+
+Motion CPU (12 s window move/resize every 120 ms; 10 s CPU sample inside; full rate 60 fps):
+synapsis: 15.0% of one core (max WS 335.1 MB, max private 467.1 MB)
+ffmpeg: 7.0% of one core (max WS 69.9 MB, max private 130.4 MB)
+total: 22.0% of one core
+Log: [01:17.022] screen motion detected -> 60 fps; [01:30.606] screen idle for 1.5 s -> 2 fps.
+
+Clip saved while the picture moved (Save clip now):
+Clip_20261220_164556.mp4 29.2 s, 25.7 MB, 1920x1080 h264, 837 frames, avg_frame_rate 167400/5839.
+Frame gaps: 29 x ~0.5 s (2 fps idle), 1 switch gap (1.118 s), 806 gaps <= 25 ms (60 fps run).
+
+Direct ffmpeg 60 fps desktop-motion tests (8 s, CPU of one core):
+ddagrab + hwdownload + scale + h264_amf: 78.1-82.2%
+ddagrab + vpp_amf + h264_amf dup_frames=1: 10.9%
+ddagrab + vpp_amf + h264_amf dup_frames=0: 5.3%
+gdigrab 60 + scale + h264_amf: 90.2%
+scale_d3d11: Failed to configure output pad (AVHWFramesContext Could not create the texture 80070057)
