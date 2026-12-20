@@ -678,6 +678,12 @@ pub struct SynapsisApp {
     /// window to close for real; a normal close button press hides to the tray instead.
     allow_exit: bool,
     pub start_hidden_startup: bool,
+    /// Razer Synapse, Chroma and Cortex app processes detected by the read-only scan.
+    pub razer_apps: Vec<crate::driver::platform::RazerAppProcess>,
+    /// Signature of the Razer app list the user dismissed with Continue.
+    razer_warning_dismissed_for: Vec<(String, u32)>,
+    /// Third-party apps that control lighting through the Razer Chroma SDK now.
+    pub chroma_apps: Vec<crate::driver::platform::ChromaSdkApp>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -923,12 +929,16 @@ impl SynapsisApp {
             tray_rx,
             allow_exit: false,
             start_hidden_startup,
+            razer_apps: Vec::new(),
+            razer_warning_dismissed_for: Vec::new(),
+            chroma_apps: Vec::new(),
         };
         app.profiles_selected = app.data.active_profile_id.clone();
         app.linked_profile = app.data.active_profile_id.clone();
         app.macros_selected = app.data.macros.first().map(|m| m.id.clone());
         app.rebuild_devices();
         app.studio_selected_layer = app.data.studio.layers.first().map(|l| l.id.clone());
+        app.scan_companion_apps(false);
         // Page order on open: explicit --page first, else the last page saved by navigate().
         let requested = std::env::var("SYNAPSIS_START_PAGE")
             .ok()
@@ -963,6 +973,103 @@ impl SynapsisApp {
 
     pub fn dirty(&mut self) {
         self.store.dirty = true;
+    }
+
+    /// Short device name for connection notices: "Razer Kraken V4" -> "Kraken V4".
+    pub fn short_device_name(name: &str) -> String {
+        name.strip_prefix("Razer ").unwrap_or(name).to_string()
+    }
+
+    /// Show a short connection notice when the user's notification setting allows this link.
+    fn device_connection_notice(&mut self, name: &str, wireless: bool, connected: bool) {
+        let notify = self.data.settings.connection_notifications;
+        let allowed = if wireless { notify.allows_wireless() } else { notify.allows_wired() };
+        if !allowed {
+            return;
+        }
+        let short = Self::short_device_name(name);
+        let text = format!("{} {}", short, if connected { "connected" } else { "disconnected" });
+        self.engine.log(
+            LogLevel::Info,
+            format!("Connection notice: {} ({} link, setting {}).", text, if wireless { "wireless" } else { "wired" }, notify.label()),
+        );
+        if connected {
+            self.ok(text);
+        } else {
+            self.info(text);
+        }
+    }
+
+    fn is_wireless_key(key: &str) -> bool {
+        let pid = key.strip_prefix("det-").and_then(|h| u16::from_str_radix(h, 16).ok());
+        pid == Some(0x056C) || pid.map(|p| driver::protocol::k64_wireless_flag(p) == driver::protocol::K64_WIRELESS_FLAG).unwrap_or(false)
+    }
+
+    pub fn chroma_takeover(&self) -> Option<&crate::driver::platform::ChromaSdkApp> {
+        self.chroma_apps.first()
+    }
+
+    pub fn chroma_takeover_reason(&self) -> Option<String> {
+        self.chroma_takeover().map(|app| {
+            format!(
+                "Lighting is controlled by {} through the Razer Chroma SDK. Synapsis lighting controls are paused while it runs.",
+                app.name
+            )
+        })
+    }
+
+    fn razer_warning_signature(&self) -> Vec<(String, u32)> {
+        self.razer_apps.iter().map(|a| (a.name.clone(), a.pid)).collect()
+    }
+
+    pub fn razer_warning_visible(&self) -> bool {
+        !self.razer_apps.is_empty() && self.razer_warning_signature() != self.razer_warning_dismissed_for
+    }
+
+    /// Read-only scan for Razer apps that may interfere and for Chroma SDK apps that control
+    /// lighting now. Nothing is closed and no Razer setting is changed here.
+    fn scan_companion_apps(&mut self, log_initial: bool) {
+        let razer = crate::driver::platform::detect_razer_apps();
+        let old_razer = std::mem::replace(&mut self.razer_apps, razer);
+        if self.razer_apps.is_empty() {
+            self.razer_warning_dismissed_for.clear();
+        } else if self.razer_apps != old_razer {
+            let names: Vec<String> = self.razer_apps.iter().map(|a| format!("{} ({})", a.label, a.name)).collect();
+            self.engine.log(
+                LogLevel::Info,
+                format!("Razer apps detected (read-only, nothing closed): {}.", names.join(", ")),
+            );
+        } else if log_initial && !self.razer_apps.is_empty() {
+            let names: Vec<String> = self.razer_apps.iter().map(|a| format!("{} ({})", a.label, a.name)).collect();
+            self.engine.log(LogLevel::Info, format!("Razer apps detected (read-only, nothing closed): {}.", names.join(", ")));
+        }
+
+        let chroma = crate::driver::platform::detect_chroma_sdk_apps();
+        if chroma != self.chroma_apps {
+            let had = !self.chroma_apps.is_empty();
+            if !chroma.is_empty() {
+                let names: Vec<String> = chroma.iter().map(|a| format!("{} (pid {})", a.name, a.pid)).collect();
+                self.engine.log(
+                    LogLevel::Info,
+                    format!("Chroma SDK app controlling lighting: {}. Synapsis lighting controls are paused until it stops.", names.join(", ")),
+                );
+                if !had && self.engine.kraken_stream_active() {
+                    self.engine.stop_kraken_stream("a Chroma SDK app took control of the lighting");
+                }
+            } else {
+                self.engine.log(
+                    LogLevel::Info,
+                    "Chroma SDK controller stopped; Synapsis lighting controls are enabled again.",
+                );
+            }
+            self.chroma_apps = chroma;
+        } else if log_initial && !self.chroma_apps.is_empty() {
+            let names: Vec<String> = self.chroma_apps.iter().map(|a| format!("{} (pid {})", a.name, a.pid)).collect();
+            self.engine.log(
+                LogLevel::Info,
+                format!("Chroma SDK app controlling lighting: {}. Synapsis lighting controls are paused until it stops.", names.join(", ")),
+            );
+        }
     }
 
     /// Replace all app data (reset or backup import) and reset every runtime-only field that
@@ -1047,6 +1154,9 @@ impl SynapsisApp {
     /// Reason the lighting Push action is disabled for this device and state, or None when it
     /// sends real reports.
     pub fn lighting_push_disable_reason(&self, key: &str, spec: &DeviceSpec, effect: &EffectSpec, enabled: bool) -> Option<String> {
+        if let Some(reason) = self.chroma_takeover_reason() {
+            return Some(reason);
+        }
         if let Some(reason) = lighting_push_capability_reason(spec, effect, enabled) {
             return Some(reason);
         }
@@ -1055,6 +1165,9 @@ impl SynapsisApp {
 
     /// Reason the Chroma Studio frame push is disabled for this device, or None when it can send.
     pub fn studio_push_disable_reason(&self, key: &str, spec: &DeviceSpec) -> Option<String> {
+        if let Some(reason) = self.chroma_takeover_reason() {
+            return Some(reason);
+        }
         if !spec.capabilities.lighting {
             return Some(format!("{} has no Chroma lighting capability in the catalog.", spec.name));
         }
@@ -1358,8 +1471,17 @@ impl SynapsisApp {
                 driver::WirelessLinkState::Unknown(why) => format!("unknown ({why})"),
             };
             self.engine.log(LogLevel::Info, format!("Dongle link state read from GET 0x20 on 0x056C: {word}."));
+            let name = self
+                .devices
+                .iter()
+                .find(|d| d.spec.pid == 0x056C)
+                .map(|d| d.spec.name.clone())
+                .unwrap_or_else(|| "Razer Kraken V4".into());
             if self.dongle_link == DongleLinkState::Linked && prev != DongleLinkState::Linked {
+                self.device_connection_notice(&name, true, true);
                 self.apply_dongle_when_linked();
+            } else if prev == DongleLinkState::Linked && self.dongle_link == DongleLinkState::NotLinked {
+                self.device_connection_notice(&name, true, false);
             }
         }
     }
@@ -1431,15 +1553,20 @@ impl SynapsisApp {
         );
         let mut parts: Vec<String> = Vec::new();
         let mut all_ok = true;
-        match self.push_lighting_key_result(&key) {
-            Ok(msg) => {
-                self.engine.log(LogLevel::Info, format!("Dongle queue [Lighting] fired: {msg}"));
-                parts.push(format!("Lighting sent: {msg}"));
-            }
-            Err(err) => {
-                all_ok = false;
-                self.engine.log(LogLevel::Warn, format!("Dongle queue [Lighting] fired but failed: {err}"));
-                parts.push(format!("Lighting failed: {err}"));
+        if let Some(reason) = self.chroma_takeover_reason() {
+            self.engine.log(LogLevel::Info, format!("Dongle queue [Lighting] skipped: {reason}"));
+            parts.push(format!("Lighting skipped: {reason}"));
+        } else {
+            match self.push_lighting_key_result(&key) {
+                Ok(msg) => {
+                    self.engine.log(LogLevel::Info, format!("Dongle queue [Lighting] fired: {msg}"));
+                    parts.push(format!("Lighting sent: {msg}"));
+                }
+                Err(err) => {
+                    all_ok = false;
+                    self.engine.log(LogLevel::Warn, format!("Dongle queue [Lighting] fired but failed: {err}"));
+                    parts.push(format!("Lighting failed: {err}"));
+                }
             }
         }
         let audio_cats: Vec<String> = self.dongle_pending.iter().filter(|c| *c != "Lighting").cloned().collect();
@@ -1458,7 +1585,8 @@ impl SynapsisApp {
         if all_ok {
             self.dongle_pending.clear();
             self.engine.log(LogLevel::Info, "Dongle queue: all queued playback, lighting and THX writes were sent to the linked headset; microphone settings were not changed.");
-            self.ok(format!("Wireless headset linked: queued 0x056C lighting, playback and THX settings sent. Microphone settings wait for Apply. {}", parts.join(" ")));
+            // The short connection notice ("Kraken V4 connected") is shown by the link-state change.
+            let _ = parts;
         } else {
             self.engine.log(LogLevel::Warn, format!("Dongle queue: queued writes fired but did not complete; queue kept for the next link change ({}).", parts.join(" ")));
             self.err(format!("Wireless link reported, but queued 0x056C writes did not complete. Queue kept. {}", parts.join(" ")));
@@ -1541,7 +1669,7 @@ impl SynapsisApp {
             );
         }
         // Physical replug: no user action. Re-read wired Kraken devices that arrived and restore
-        // the app's own state (device info, lighting, audio/mic/THX and Windows endpoints).
+        // the app's own playback/THX state (never Windows volume/mute or microphone state).
         for (key, _) in &added {
             self.restore_wired_device_after_arrival(key, trigger);
         }
@@ -1565,8 +1693,13 @@ impl SynapsisApp {
                 removed.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ")
             ));
         }
-        let msg = format!("Device change ({}): {}.", trigger, parts.join("; "));
-        self.toast(ToastKind::Info, msg);
+        self.engine.log(LogLevel::Info, format!("Device change ({trigger}): {}.", parts.join("; ")));
+        for (key, name) in &removed {
+            self.device_connection_notice(name, Self::is_wireless_key(key), false);
+        }
+        for (key, name) in &added {
+            self.device_connection_notice(name, Self::is_wireless_key(key), true);
+        }
     }
 
     /// Re-read a wired Kraken device that just arrived on a real hotplug event and restore the
@@ -1595,11 +1728,15 @@ impl SynapsisApp {
             Err(err) => self.engine.log(LogLevel::Warn, format!("Hotplug restore ({trigger}) {}: device info read failed: {err}", dev.spec.name)),
         }
         let mut ok = true;
-        match self.push_lighting_key_result(key) {
-            Ok(msg) => self.engine.log(LogLevel::Info, format!("Hotplug restore ({trigger}) {} [Lighting] sent: {msg}", dev.spec.name)),
-            Err(err) => {
-                ok = false;
-                self.engine.log(LogLevel::Warn, format!("Hotplug restore ({trigger}) {} [Lighting] failed: {err}", dev.spec.name));
+        if let Some(reason) = self.chroma_takeover_reason() {
+            self.engine.log(LogLevel::Info, format!("Hotplug restore ({trigger}) {} [Lighting] skipped: {reason}", dev.spec.name));
+        } else {
+            match self.push_lighting_key_result(key) {
+                Ok(msg) => self.engine.log(LogLevel::Info, format!("Hotplug restore ({trigger}) {} [Lighting] sent: {msg}", dev.spec.name)),
+                Err(err) => {
+                    ok = false;
+                    self.engine.log(LogLevel::Warn, format!("Hotplug restore ({trigger}) {} [Lighting] failed: {err}", dev.spec.name));
+                }
             }
         }
         match self.push_audio_auto_result(key) {
@@ -1610,7 +1747,7 @@ impl SynapsisApp {
             }
         }
         if ok {
-            self.ok(format!("{} reconnected: device re-read and profile state restored automatically.", dev.spec.name));
+            self.engine.log(LogLevel::Info, format!("{} reconnected: device re-read and playback/THX state restored automatically; Windows volume and microphone state were not changed.", dev.spec.name));
         } else {
             self.err(format!("{} reconnected: device re-read; profile restore reported one or more failures (see log).", dev.spec.name));
         }
@@ -1628,6 +1765,9 @@ impl SynapsisApp {
     // -----------------------------------------------------------------------
 
     pub fn push_lighting_key_result(&mut self, key: &str) -> Result<String, String> {
+        if let Some(reason) = self.chroma_takeover_reason() {
+            return Err(reason);
+        }
         let Some(dev) = self.device(key).cloned() else {
             return Err("Device no longer exists.".into());
         };
@@ -1848,28 +1988,7 @@ impl SynapsisApp {
         if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
-        if let Some(reason) = self.engine.audio_endpoint_block(&self.data) {
-            parts.push(format!("HID and THX audio settings were sent. Windows volume/mute were not changed: {reason}"));
-        } else if !crate::driver::audio_endpoints::endpoint_pid_supported(dev.spec.pid) {
-            parts.push("Windows audio endpoints are not mapped for this model.".into());
-        } else {
-            match crate::driver::audio_endpoints::apply_kraken(
-                dev.spec.pid,
-                audio.master_volume,
-                audio.master_muted,
-                audio.mic_volume,
-                audio.mic_muted,
-            ) {
-                Ok(msg) => {
-                    self.engine.log(LogLevel::Info, format!("{}: {msg}", dev.spec.name));
-                    parts.push(msg);
-                }
-                Err(err) => {
-                    self.engine.log(LogLevel::Warn, format!("{}: Windows audio endpoint write failed: {err}", dev.spec.name));
-                    return Err(format!("{}: {} Endpoint error: {err}", dev.spec.name, parts.join(" ")));
-                }
-            }
-        }
+        parts.push("Windows playback volume, mute and microphone level were not changed: only Apply writes Windows levels.".into());
         Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
     }
 
@@ -2980,6 +3099,103 @@ impl SynapsisApp {
         }
     }
 
+    fn render_razer_warning(&mut self, ctx: &egui::Context) {
+        if !self.razer_warning_visible() {
+            return;
+        }
+        let screen = ctx.screen_rect();
+        egui::Area::new(Id::new("razer_warning_dim"))
+            .order(Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
+            });
+        let apps = self.razer_apps.clone();
+        let labels: Vec<&str> = {
+            let mut v: Vec<&str> = Vec::new();
+            for a in &apps {
+                if !v.contains(&a.label) {
+                    v.push(a.label);
+                }
+            }
+            v
+        };
+        let listing: Vec<String> = apps.iter().map(|a| format!("{} ({})", a.label, a.name)).collect();
+        let mut continue_clicked = false;
+        let mut close_synapsis = false;
+        let mut close_apps = false;
+        egui::Area::new(Id::new("razer_warning_modal"))
+            .order(Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(SURFACE)
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(150, 110, 35)))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::same(22))
+                    .show(ui, |ui| {
+                        ui.set_width(560.0);
+                        ui.label(RichText::new("RAZER APPS RUNNING").size(10.5).strong().color(AMBER).monospace());
+                        ui.label(h2(format!("{} may interfere with Synapsis", labels.join(", "))));
+                        ui.add_space(4.0);
+                        ui.label(body(
+                            "Razer Synapse, Razer Chroma or Razer Cortex can fight Synapsis for lighting, audio and device control. Synapsis has not closed or changed them. Choose what to do:"
+                        ));
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(format!("Detected now: {}", listing.join(", "))).size(11.5).color(TEXT_DIM));
+                        ui.add_space(12.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if primary_button(ui, "Continue").clicked() {
+                                continue_clicked = true;
+                            }
+                            if secondary_button(ui, "Close Synapsis").clicked() {
+                                close_synapsis = true;
+                            }
+                            if danger_button(ui, "Close App(s)").clicked() {
+                                close_apps = true;
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.label(note(ui, "Continue dismisses this notice and keeps everything running. Close App(s) closes only the Razer apps listed above; Razer services are not touched. Close Synapsis exits Synapsis and leaves the Razer apps open."));
+                    });
+            });
+        if continue_clicked {
+            self.razer_warning_dismissed_for = self.razer_warning_signature();
+            self.engine.log(
+                LogLevel::Info,
+                format!("Razer warning: Continue selected; dismissed for {}. Razer apps were not changed.", listing.join(", ")),
+            );
+        }
+        if close_apps {
+            match crate::driver::platform::close_razer_apps() {
+                Ok(closed) if closed.is_empty() => {
+                    self.info("No Razer apps to close.");
+                }
+                Ok(closed) => {
+                    self.engine.log(LogLevel::Info, format!("Razer warning: Close App(s) selected; closed {}. Razer services were not touched.", closed.join(", ")));
+                    self.info(format!("Closed {}. Razer services were not touched.", closed.join(", ")));
+                    self.scan_companion_apps(false);
+                    if self.razer_apps.is_empty() {
+                        self.razer_warning_dismissed_for.clear();
+                    }
+                }
+                Err(err) => {
+                    self.engine.log(LogLevel::Warn, format!("Razer warning: Close App(s) failed: {err}"));
+                    self.err(format!("Close App(s) failed: {err}"));
+                }
+            }
+        }
+        if close_synapsis {
+            self.engine.log(
+                LogLevel::Info,
+                "Razer warning: Close Synapsis selected; closing window and exiting the process. Razer apps were not closed or changed.",
+            );
+            self.allow_exit = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Content
     // -----------------------------------------------------------------------
@@ -3009,19 +3225,44 @@ impl SynapsisApp {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.set_width(width);
-                                match self.page {
-                                    Page::Dashboard => dashboard::ui(self, ui),
-                                    Page::Devices => devices::ui(self, ui),
-                                    Page::Effects => effects::ui(self, ui),
-                                    Page::Studio => studio::ui(self, ui),
-                                    Page::Performance => performance::ui(self, ui),
-                                    Page::Macros => macros::ui(self, ui),
-                                    Page::Linked => linked::ui(self, ui),
-                                    Page::Profiles => profiles::ui(self, ui),
-                                    Page::Connect => connect::ui(self, ui),
-                                    Page::DriverLab => driver_lab::ui(self, ui),
-                                    Page::Settings => settings::ui(self, ui),
+                                let takeover = self.chroma_apps.first().cloned();
+                                let lighting_page = match self.page {
+                                    Page::Effects | Page::Studio | Page::Devices => true,
+                                    _ => false,
+                                };
+                                let controls_locked = lighting_page
+                                    && takeover.is_some()
+                                    && match self.page {
+                                        Page::Effects | Page::Studio => true,
+                                        Page::Devices => self.device_detail && self.device_tab == DeviceDetailTab::Lighting,
+                                        _ => false,
+                                    };
+                                if let Some(app) = takeover.as_ref() {
+                                    if lighting_page {
+                                        banner(
+                                            ui,
+                                            AMBER,
+                                            &format!("Lighting controlled by {} (Razer Chroma SDK)", app.name),
+                                            &format!("{} is controlling the lighting now. Synapsis lighting controls are paused and shown grayed out. They come back as soon as the app stops.", app.name),
+                                        );
+                                        ui.add_space(8.0);
+                                    }
                                 }
+                                ui.add_enabled_ui(!controls_locked, |ui| {
+                                    match self.page {
+                                        Page::Dashboard => dashboard::ui(self, ui),
+                                        Page::Devices => devices::ui(self, ui),
+                                        Page::Effects => effects::ui(self, ui),
+                                        Page::Studio => studio::ui(self, ui),
+                                        Page::Performance => performance::ui(self, ui),
+                                        Page::Macros => macros::ui(self, ui),
+                                        Page::Linked => linked::ui(self, ui),
+                                        Page::Profiles => profiles::ui(self, ui),
+                                        Page::Connect => connect::ui(self, ui),
+                                        Page::DriverLab => driver_lab::ui(self, ui),
+                                        Page::Settings => settings::ui(self, ui),
+                                    }
+                                });
                                 ui.add_space(24.0);
                             });
                     });
@@ -3160,6 +3401,13 @@ impl eframe::App for SynapsisApp {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame).as_secs_f32().min(2.0);
         self.last_frame = now;
+        // Start hidden: the viewport is created invisible, but some Windows backends show
+        // the first frame anyway; hide it once on the first update so the tray icon is the
+        // only visible sign until the user opens it.
+        if self.start_hidden_startup {
+            self.start_hidden_startup = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         // Close button / Alt+F4: hide to tray instead of exiting. Only the tray menu's
         // Exit Synapsis (or an OS shutdown) sets allow_exit and closes the process for real.
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
@@ -3228,6 +3476,7 @@ impl eframe::App for SynapsisApp {
         if now.duration_since(self.last_process_scan) >= Duration::from_secs(2) {
             self.last_process_scan = now;
             self.engine.refresh_processes(&self.data);
+            self.scan_companion_apps(false);
             self.handle_auto_switch();
         }
         if self.watcher.take_change() {
@@ -3258,6 +3507,7 @@ impl eframe::App for SynapsisApp {
         self.render_content(ctx);
         self.render_toast(ctx);
         self.render_modals(ctx);
+        self.render_razer_warning(ctx);
         self.capture_window_geometry(ctx);
         if self.window_dirty && now.duration_since(self.window_last_save) >= Duration::from_millis(800) {
             self.window_last_save = now;
@@ -3301,6 +3551,13 @@ impl eframe::App for SynapsisApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_device_name_strips_only_the_razer_brand() {
+        assert_eq!(SynapsisApp::short_device_name("Razer Kraken V4"), "Kraken V4");
+        assert_eq!(SynapsisApp::short_device_name("Razer BlackWidow V4 Pro"), "BlackWidow V4 Pro");
+        assert_eq!(SynapsisApp::short_device_name("Kraken V4"), "Kraken V4");
+    }
 
     #[test]
     fn detail_tabs_hide_empty_pages_and_show_mic_only_for_kraken_v4() {

@@ -1,0 +1,23 @@
+Volume-on-open proof (final release build, 2026-12-20)
+Playback set to 40% unmuted; capture 75% unmuted. App launched fresh data dir /tmp/synapsis-r13-volume --page effects.
+--- before launch ---
+render_found=true name="Speakers (Razer Kraken V4 - Game)" volume=40% muted=false
+capture_found=true name="Microphone (Razer Kraken V4 - Chat)" volume=75% muted=false
+--- after 6.5 s with app open ---
+render_found=true name="Speakers (Razer Kraken V4 - Game)" volume=40% muted=false
+capture_found=true name="Microphone (Razer Kraken V4 - Chat)" volume=75% muted=false
+--- diff ---
+IDENTICAL: Windows playback 40% unmuted and capture 75% unmuted did not change.
+--- startup log selected INFO lines (no Windows audio/endpoint write lines) ---
+[00:00.000] INFO Synapsis started. Scans are read-only; selected actions send HID reports to detected devices.
+[00:00.000] INFO Renderer: wgpu Vulkan on AMD Radeon RX 9060 XT (DiscreteGpu).
+[00:00.010] INFO HID scan (read-only, no handles opened): 34 interfaces, 5 Razer.
+[00:00.562] INFO Device probe: Razer Kraken V4 0x056C [Kraken 64-byte HID (GET only)] via \\?\hid#vid_1532&pid_056c&mi_05&col04#8&159b7f&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030} | link state (0x20) = 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+[00:00.650] INFO Chroma SDK app controlling lighting: Wallpaper Engine (pid 3284). Synapsis lighting controls are paused until it stops.
+[00:00.652] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.653] INFO Dongle queue: link state changed to linked (GET 0x20); firing queued writes for 0x056C (active profile settings): Lighting Breathing at 100%; Audio EQ Game (bands [1,2,1,-2,0,2,3,1,1,-1] dB), game/chat 10/20, mic EQ Mic boost, headset mic mute off, sidetone off at 50/15, THX spatial on, bass off 55, normalizatio
+[00:00.653] INFO Dongle queue [Lighting] skipped: Lighting is controlled by Wallpaper Engine through the Razer Chroma SDK. Synapsis lighting controls are paused while it runs.
+[00:02.571] INFO Dongle queue [Audio, THX] fired: Razer Kraken V4: Playback audio sent (3 reports, 64-byte Kraken frame): EQ Game, game/chat 10/20, wireless timeout off; microphone settings were not written. Read-back from headset: EQ Game, EQ bands [1 dB, 2 dB, 1 dB, -2 dB, 0 dB, 2 dB, 3 dB, 1 dB, 1 dB, -1 dB], mic EQ Mic boost
+[00:02.571] INFO Dongle queue: all queued playback, lighting and THX writes were sent to the linked headset; microphone settings were not changed.
+--- Windows audio write lines (expected none) ---
+none

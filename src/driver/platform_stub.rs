@@ -39,6 +39,33 @@ pub struct ProcessInfo {
     pub pid: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RazerAppProcess {
+    pub label: &'static str,
+    pub name: String,
+    pub pid: u32,
+    pub exe: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChromaSdkApp {
+    pub name: String,
+    pub pid: u32,
+    pub exe: String,
+}
+
+pub fn detect_razer_apps() -> Vec<RazerAppProcess> {
+    Vec::new()
+}
+
+pub fn close_razer_apps() -> Result<Vec<String>, String> {
+    Err("Closing apps is implemented for Windows only.".into())
+}
+
+pub fn detect_chroma_sdk_apps() -> Vec<ChromaSdkApp> {
+    Vec::new()
+}
+
 pub fn scan_hid_interfaces() -> Result<Vec<HidInterface>, String> {
     Err("HID enumeration and transport are implemented for Windows only.".into())
 }

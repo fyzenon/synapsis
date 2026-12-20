@@ -1,0 +1,15 @@
+[00:00.000] INFO Window: first run, default size 1360x880 (size and position are saved between runs).
+[00:00.031] INFO Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).
+[00:00.663] INFO UI: opened page 'profiles'.
+[00:06.399] INFO Tray: close button hid the window to the tray; process 12576 keeps running. Saved window 1600x960 at (120, 50), maximised=false, page 'profiles'.
+[00:20.196] INFO Tray: Open Synapsis selected (left/double click or menu); window restored to page 'profiles' (1600x960 at (120, 50), maximised=false).
+[00:52.826] INFO Tray: Exit Synapsis selected; closing window and exiting the process (no tray icon or process left).
+[00:52.833] INFO Application closed: lighting streams stopped, held HID sessions closed, window 1600x960 at (120, 50) maximised=false saved, last page 'profiles' saved.
+[00:00.000] INFO Window: restored saved size 1600x960 at (120, 50).
+[00:00.033] INFO Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).
+[00:00.652] INFO UI: opened page 'profiles'.
+[00:10.950] INFO Tray: Exit Synapsis selected; closing window and exiting the process (no tray icon or process left).
+[00:10.968] INFO Application closed: lighting streams stopped, held HID sessions closed, window 1600x960 at (120, 50) maximised=true saved, last page 'profiles' saved.
+[00:00.000] INFO Window: restored saved size 1600x960 at (120, 50).
+[00:00.053] INFO Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).
+[00:00.743] INFO UI: opened page 'profiles'.

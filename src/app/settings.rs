@@ -5,7 +5,7 @@ use eframe::egui::{self, Color32, Frame, CornerRadius, Margin, RichText, Stroke}
 use super::theme::*;
 use super::widgets::*;
 use super::SynapsisApp;
-use crate::core::state::{export_all, import_all, APP_VERSION};
+use crate::core::state::{export_all, import_all, ConnectionNotify, APP_VERSION};
 use crate::driver::{self, LogLevel};
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
@@ -54,6 +54,41 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 app.ok(if sh { "Start hidden in the tray ON: next normal launch opens only the tray icon." } else { "Start hidden in the tray OFF: next launch opens the window." });
             }
             ui.label(note(ui, &format!("HKCU Run value: {}. An explicit --page or --hidden launch overrides the hidden-start setting for checks.", if crate::tray::autostart_registered() { "Synapsis present" } else { "not set" })));
+        });
+
+    ui.add_space(10.0);
+
+    Frame::new()
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0_f32, BORDER))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("CONNECTION NOTIFICATIONS").size(11.5).strong().color(ACCENT));
+            ui.label(note(ui, "Short in-app notices when a headset connects or disconnects, for example Kraken V4 connected and Kraken V4 disconnected."));
+            ui.add_space(6.0);
+            let mut notify = app.data.settings.connection_notifications;
+            if choice_chips(
+                ui,
+                &mut notify,
+                &[
+                    (ConnectionNotify::WiredOnly, "Wired only"),
+                    (ConnectionNotify::WirelessOnly, "Wireless only"),
+                    (ConnectionNotify::Both, "Both"),
+                    (ConnectionNotify::Off, "None"),
+                ],
+            ) {
+                app.data.settings.connection_notifications = notify;
+                app.engine.log(
+                    LogLevel::Info,
+                    format!("Settings: connection notifications set to {}.", notify.label()),
+                );
+                app.dirty();
+                app.ok(format!("Connection notifications: {}. Example: '{} connected'.", notify.label(), "Kraken V4"));
+            }
+            ui.add_space(4.0);
+            ui.label(note(ui, &format!("Current setting: {}. Wired means the USB cable; wireless means the 0x056C dongle link.", notify.label())));
         });
 
     ui.add_space(12.0);
@@ -120,7 +155,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     app.info("Settings updated.");
                 }
                 ui.add_space(8.0);
-                banner(ui, CYAN, "Read-only scanning.", "Scanning uses SetupAPI and Toolhelp snapshots. Synapsis never closes Razer apps and never changes Razer services. Windows audio endpoints are opened only when you press Apply to headset or Read Windows levels in a Kraken V4 base-model Audio tab, and never while a linked game, known Call of Duty process, or fullscreen foreground app is detected, or Audio Guard is ON.");
+                banner(ui, CYAN, "Read-only scanning.", "Scanning uses SetupAPI and Toolhelp snapshots. Synapsis closes Razer apps only when you press Close App(s) in the Razer app warning, and never changes Razer services. Windows audio endpoints are written only when you press Apply to headset in a Kraken V4 base-model Audio or Mic tab; Read Windows levels is read-only. Endpoints are never written while a linked game, known Call of Duty process, or fullscreen foreground app is detected, or Audio Guard is ON.");
             });
 
         // --- Local data -----------------------------------------------------

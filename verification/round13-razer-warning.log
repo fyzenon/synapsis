@@ -1,0 +1,10 @@
+[01:35.982] INFO Razer apps detected (read-only, nothing closed): Razer Cortex (RazerCortex.exe).
+[01:38.919] INFO Razer apps detected (read-only, nothing closed): Razer Cortex (RazerCortex.Shell.exe), Razer Cortex (RazerCortex.exe), Razer Synapse (Razer Central.exe).
+[02:10.643] INFO Razer warning: Continue selected; dismissed for Razer Cortex (RazerCortex.Shell.exe), Razer Cortex (RazerCortex.exe), Razer Synapse (Razer Central.exe). Razer apps were not changed.
+[00:00.607] INFO Razer apps detected (read-only, nothing closed): Razer Cortex (RazerCortex.Shell.exe), Razer Cortex (RazerCortex.exe), Razer Synapse (Razer Central.exe).
+[00:07.291] INFO Razer warning: Close App(s) selected; closed Razer Cortex (RazerCortex.Shell.exe 8408), Razer Cortex (RazerCortex.exe 9240), Razer Synapse (Razer Central.exe 18692). Razer services were not touched.
+[00:51.774] INFO Razer apps detected (read-only, nothing closed): Razer Cortex (RazerCortex.exe).
+[00:54.774] INFO Razer apps detected (read-only, nothing closed): Razer Cortex (RazerCortex.exe), Razer Cortex (RazerCortex.Shell.exe), Razer Synapse (Razer Central.exe).
+[01:00.590] INFO Razer warning: Close Synapsis selected; closing window and exiting the process. Razer apps were not closed or changed.
+[00:00.590] INFO Razer apps detected (read-only, nothing closed): Razer Cortex (RazerCortex.exe), Razer Synapse (Razer Central.exe).
+[00:07.355] INFO Razer warning: Close App(s) selected; closed Razer Cortex (RazerCortex.exe 23240), Razer Synapse (Razer Central.exe 5892). Razer services were not touched.

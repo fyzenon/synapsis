@@ -32,7 +32,12 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, GetProcessHandleCount, WaitForSingleObject};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, Process32FirstW, Process32NextW,
+    MODULEENTRY32W, PROCESSENTRY32W, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_TERMINATE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -76,6 +81,191 @@ pub struct HidCaps {
 pub struct ProcessInfo {
     pub name: String,
     pub pid: u32,
+}
+
+/// A running Razer app that may interfere with Synapsis (Synapse, Chroma or Cortex).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RazerAppProcess {
+    pub label: &'static str,
+    pub name: String,
+    pub pid: u32,
+    pub exe: String,
+}
+
+/// A running third-party app that controls lighting through the Razer Chroma SDK.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChromaSdkApp {
+    pub name: String,
+    pub pid: u32,
+    pub exe: String,
+}
+
+/// Razer GUI app process names. Services (`*Service.exe`) are not listed, so Close App(s)
+/// closes apps only and never stops Razer services.
+const RAZER_APP_NAMES: &[(&str, &str)] = &[
+    ("razerappengine.exe", "Razer Synapse"),
+    ("razer synapse.exe", "Razer Synapse"),
+    ("razersynapse.exe", "Razer Synapse"),
+    ("razer synapse 3.exe", "Razer Synapse"),
+    ("synapse.exe", "Razer Synapse"),
+    ("razer central.exe", "Razer Synapse"),
+    ("razerchroma.exe", "Razer Chroma"),
+    ("razorchroma.exe", "Razer Chroma"),
+    ("razer chroma.exe", "Razer Chroma"),
+    ("chroma.exe", "Razer Chroma"),
+    ("razerchromastudio.exe", "Razer Chroma"),
+    ("razercortex.exe", "Razer Cortex"),
+    ("cortexlauncher.exe", "Razer Cortex"),
+    ("razercortex.shell.exe", "Razer Cortex"),
+    ("razercortexboosthelper.exe", "Razer Cortex"),
+    ("razergamebooster.exe", "Razer Cortex"),
+];
+
+fn process_image_path(pid: u32) -> Option<String> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
+fn process_module_names(pid: u32) -> Vec<String> {
+    let mut names = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return names;
+        }
+        let mut entry: MODULEENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<MODULEENTRY32W>() as u32;
+        if Module32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let name = wide_to_string(entry.szModule.as_ptr(), 256).to_ascii_lowercase();
+                if !name.is_empty() {
+                    names.push(name);
+                }
+                if Module32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+    }
+    names
+}
+
+fn xml_title(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let lower = text.to_ascii_lowercase();
+    let start = lower.find("<title>")? + 7;
+    let end_rel = lower[start..].find("</title>")?;
+    let title = text[start..start + end_rel].trim();
+    if title.is_empty() { None } else { Some(title.to_string()) }
+}
+
+/// Detect running Razer Synapse, Razer Chroma and Razer Cortex app processes. Read-only.
+pub fn detect_razer_apps() -> Vec<RazerAppProcess> {
+    let mut out = Vec::new();
+    for proc in list_processes() {
+        let name = proc.name.to_ascii_lowercase();
+        if let Some((_, label)) = RAZER_APP_NAMES.iter().find(|(n, _)| *n == name) {
+            out.push(RazerAppProcess {
+                label,
+                name: proc.name.clone(),
+                pid: proc.pid,
+                exe: process_image_path(proc.pid).unwrap_or_default(),
+            });
+        }
+    }
+    out.sort_by_key(|a| (a.label, a.pid));
+    out
+}
+
+/// Close the detected Razer app processes. Called only from the warning's Close App(s) button.
+/// Razer services are not touched. Returns the labels that were closed.
+pub fn close_razer_apps() -> Result<Vec<String>, String> {
+    let apps = detect_razer_apps();
+    let mut closed = Vec::new();
+    let mut denied = Vec::new();
+    for app in &apps {
+        let mut ok = false;
+        unsafe {
+            let h = OpenProcess(PROCESS_TERMINATE, 0, app.pid);
+            if !h.is_null() {
+                ok = TerminateProcess(h, 1) != 0;
+                CloseHandle(h);
+            }
+        }
+        if ok {
+            closed.push(format!("{} ({} {})", app.label, app.name, app.pid));
+        } else {
+            denied.push(format!("{} ({} {})", app.label, app.name, app.pid));
+        }
+    }
+    if closed.is_empty() && denied.is_empty() {
+        return Ok(closed);
+    }
+    if !denied.is_empty() {
+        return Err(format!("Could not close: {}.", denied.join(", ")));
+    }
+    Ok(closed)
+}
+
+/// Detect running third-party apps that control lighting through the Razer Chroma SDK.
+/// A process counts when it has a Chroma SDK module loaded (for example `RzChromaSDK64.dll`,
+/// `ledextensions64.dll`) or when its executable folder holds the SDK's `ChromaAppInfo.xml`.
+/// Wallpaper Engine runs from a `bin` folder, so its `ledextensions` / `RzChromaSDK64` module
+/// must be loaded for it to count. The display name comes from `ChromaAppInfo.xml`.
+pub fn detect_chroma_sdk_apps() -> Vec<ChromaSdkApp> {
+    let mut out = Vec::new();
+    let own_pid = std::process::id();
+    for proc in list_processes() {
+        if proc.pid == own_pid || proc.pid == 0 {
+            continue;
+        }
+        let exe = match process_image_path(proc.pid) {
+            Some(p) if !p.is_empty() => p,
+            _ => continue,
+        };
+        let exe_path = std::path::Path::new(&exe);
+        let exe_dir = exe_path.parent();
+        let parent_dir = exe_dir.and_then(|d| d.parent());
+        let same_xml = exe_dir.map(|d| d.join("ChromaAppInfo.xml")).filter(|p| p.exists());
+        let parent_xml = parent_dir.map(|d| d.join("ChromaAppInfo.xml")).filter(|p| p.exists());
+        let modules = process_module_names(proc.pid);
+        let has_chroma_module = modules.iter().any(|m| {
+            m.contains("rzchroma") || m.contains("chromasdk") || m.contains("ledextensions")
+        });
+        let exe_name = proc.name.to_ascii_lowercase();
+        let is_wallpaper_engine = exe_name.starts_with("wallpaper");
+        let controlling = if is_wallpaper_engine {
+            has_chroma_module && (same_xml.is_some() || parent_xml.is_some())
+        } else {
+            has_chroma_module || same_xml.is_some()
+        };
+        if !controlling {
+            continue;
+        }
+        let title = same_xml
+            .as_ref()
+            .and_then(|p| xml_title(p))
+            .or_else(|| parent_xml.as_ref().and_then(|p| xml_title(p)))
+            .or_else(|| exe_path.file_stem().map(|s| s.to_string_lossy().to_string()))
+            .unwrap_or_else(|| proc.name.clone());
+        out.push(ChromaSdkApp { name: title, pid: proc.pid, exe });
+    }
+    out.sort_by_key(|a| (a.name.to_ascii_lowercase(), a.pid));
+    out.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    out
 }
 
 unsafe fn wide_to_string(ptr: *const u16, max_units: usize) -> String {

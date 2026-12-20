@@ -1,0 +1,80 @@
+[00:00.648] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.648] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:12.190] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:22.529] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:32.877] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:43.217] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:53.555] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:03.899] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:14.273] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:24.614] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:34.988] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:45.555] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:54.767] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[02:06.713] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[02:17.314] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.774] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.774] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:12.307] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:22.708] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:33.129] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:43.534] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:53.757] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.696] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.697] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:12.232] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:22.625] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:28.046] INFO Settings: connection notifications set to Wired only.
+[00:32.614] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:33.710] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:41.963] INFO Settings: connection notifications set to Both.
+[00:42.620] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:42.624] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:52.838] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x01 (check hook file, not hardware).
+[00:53.822] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:53.823] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[01:03.963] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:14.274] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:24.584] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:34.980] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:45.289] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:55.598] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.671] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.671] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:12.060] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:22.392] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:32.727] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:43.052] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:52.978] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:03.673] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:14.026] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:24.999] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:35.508] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:46.009] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[01:56.503] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[02:07.238] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[02:17.616] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[02:27.972] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[02:38.327] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.646] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.646] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.681] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.682] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.644] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.644] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.661] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.661] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.706] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.706] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.662] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.662] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:01.077] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:01.077] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.645] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.646] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.652] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.652] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.664] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.665] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:00.635] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.635] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).

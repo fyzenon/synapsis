@@ -1,5 +1,101 @@
 # Synapsis notes
 
+## Round 13 (volume-on-open, notices, Razer warning, Chroma takeover, tray)
+
+### Volume on open
+
+- Windows Core Audio writers live only behind `audio_endpoints::apply_kraken`,
+  called from `push_audio_key_result` (user value change / Apply on Audio or
+  Mic) and Driver Lab user actions. Startup, read-only probe, hotplug
+  restore, dongle queue and profile load use `push_audio_auto_result` or
+  `push_audio_profile_result`, which send HID audio/THX only and never call
+  Windows endpoint setters. No read-back call writes a value.
+- Proof on the final release build (`verification/round13-volume-proof.log`):
+  playback set to 40% unmuted and capture left at 75% unmuted, app launched
+  fresh (`--page effects`), read after 6.5 s: identical 40% / 75% unmuted,
+  no `Windows audio updated` line in the log. Baseline restored to 70% / 75%.
+
+### Connection notifications
+
+- `ConnectionNotify` in `src/core/state.rs`: `WiredOnly` (`wired_only`),
+  `WirelessOnly` (`wireless_only`), `Both` (`both`, default), `Off` (`off`,
+  label `None`). Old saved state without the field migrates to `Both`.
+- `SynapsisApp::device_connection_notice` logs and shows short in-app notices
+  (`Kraken V4 connected` / `Kraken V4 disconnected`); `short_device_name`
+  strips only the `Razer ` prefix. The long wireless link toast and hotplug
+  restore success toast were removed; dongle link transitions and hotplug
+  add/remove call the short notice path. Settings has a Connection
+  notifications card with four choice chips.
+- Live matrix (`verification/round13-notifications.log`): real startup with
+  linked dongle logs `Kraken V4 connected (wireless link, setting Both)`;
+  clicking `Wired only` saved `wired_only`; `dongle-link-hook.txt=unlinked`
+  changed link state with no notice (suppressed); switching to `Both` and
+  `linked` produced the notice. This hook is a check helper, not a hardware
+  unplug. Wired notifications share the same function and are unit-tested.
+
+### Razer app warning
+
+- `detect_razer_apps` in `src/driver/platform_windows.rs` enumerates GUI
+  processes by name (Synapse, Chroma, Cortex, Razer Central; services
+  excluded) read-only. The modal re-shows when the detected signature
+  changes after Continue. Continue records the dismissed signature and
+  changes nothing; Close Synapsis sets `allow_exit` and closes the app only;
+  Close App(s) calls `OpenProcess(PROCESS_TERMINATE)` + `TerminateProcess` on
+  the detected GUI PIDs only, never services.
+- Live proof with Razer Cortex started for the test
+  (`verification/round13-razer-warning.log`): Continue logged dismissal with
+  apps still running; Close Synapsis exited Synapsis with Razer apps still
+  running; Close App(s) closed Razer Cortex, RazerCortex.Shell and Razer
+  Central and left Razer services running. Screenshot:
+  `screenshots/round13-1920x1080-razer-warning.png`.
+
+### Chroma SDK takeover
+
+- `detect_chroma_sdk_apps` scans processes read-only: a module name
+  containing `rzchroma`, `chromasdk` or `ledextensions`, or an executable
+  folder with partner `ChromaAppInfo.xml` (title parsed from the XML; WPE's
+  `bin` executable picks up the parent XML). Verified live with Wallpaper
+  Engine (PID 18724/3284 loading `RzChromaSDK64.dll` and
+  `ledextensions64.dll`, title `Wallpaper Engine`) and with the local
+  `chroma_test_client` (loads `RzChromaSDK64.dll`, calls `Init` -> 0).
+- While `chroma_apps` is non-empty: lighting pages show `Lighting controlled
+  by {app} (Razer Chroma SDK)`, controls are wrapped in
+  `add_enabled_ui(false)` (Effects, Studio, Devices lighting detail),
+  push buttons report the takeover reason, lighting writes are blocked,
+  automatic dongle/hotplug lighting is skipped and a running stream stops.
+  When the list becomes empty the banner clears, controls return and the
+  log records `Chroma SDK controller stopped; Synapsis lighting controls are
+  enabled again.`
+- Live sequence (`verification/round13-chroma.log`): WPE detected at launch
+  and lighting queue skipped with screenshots at 1920 and 1280; WPE stopped
+  -> controls enabled; Chroma Test Client started -> `Chroma Test Client`
+  detected; test client exited -> controls enabled again (screenshots
+  `round13-1920x1080-chroma-{wpe-takeover,returned,test-client-takeover}.png`).
+  WPE was restored through Steam with `-showbrowse` so its Chroma plugin
+  loaded again; it was not started directly.
+
+### Tray, startup and state
+
+- Tray proofs: WM_CLOSE hides to tray while the process stays; tray
+  left-click/Open restores the saved 1600x960 window at (120,50), page
+  `profiles`; the tray menu has one Open Synapsis and one Exit Synapsis;
+  Exit leaves 0 processes and no tray icon; relaunch restores normal and
+  maximized (`maximised=true`) state and last page. Logs:
+  `verification/round13-tray.log`, `screenshots/round13-tray-menu.png`.
+- Start with Windows toggled HKCU Run `Synapsis` ON/OFF live. Start hidden in
+  the tray was found to still show the first frame on this Windows backend
+  even with `with_visible(false)`; `SynapsisApp::update` now sends one
+  `ViewportCommand::Visible(false)` on the first frame when
+  `start_hidden_startup` is set. Retest: hidden launch has no visible
+  `Synapsis` window (only the 6x6 winit helper), a second launch keeps 1
+  process, logs `Second launch ... brought the existing window to the
+  front` and makes the window visible/foreground; settings then restored to
+  OFF and the Run value removed. Logs:
+  `verification/round13-start-hidden.log`.
+- Screenshots: all 11 pages at 1920x1080 and 1280x720 on the final binary
+  (`screenshots/round13-{1920x1080,1280x720}-*.png`), including missing
+  1280x720 Macros, Driver Lab and Settings.
+
 ## Round 12 (top bar removal, wireless fixes, read-only startup)
 
 ### Wireless 0x056C write path and THX failure

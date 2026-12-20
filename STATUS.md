@@ -1,79 +1,127 @@
 # Synapsis status
 
-Current build: `dist/synapsis.exe`, 11,588,608 bytes, SHA-256
-`fd1dabf17dbb790a00bc55002397165cfd2cc360b8f6b820d3571c11c1f3f3f5`
-(release build, 2026-12-20, Round 11).
+Current build: `dist/synapsis.exe`, 11,770,880 bytes, SHA-256
+`4b3d6214dca8a63fb7b36477dcb12152396472590ab6211b0033acf5d9575990`
+(release build, 2026-12-20, Round 13).
 
-## What works on the wired Razer Kraken V4 (0x056B)
+## Round 13 - what changed
 
-- Lighting: all 12 Chroma Effects. Static sends one frame after the first
-  push of a new session; animated effects stream at 25 fps from the app over
-  one held HID session. Round 11 capture: Static one frame `#44F08A` x 9,
-  Spectrum Cycling 82 frames at 25.00 fps, LED0 `#FF0000`, 280-degree hue span.
-- Audio and microphone: HID EQ, game/chat, mic EQ, headset mute, sidetone;
-  THX V3 Spatial Audio, Bass Boost, normalization, voice clarity, mic voice
-  clarity, high-pass, mic preview, noise cancellation, sensitivity and
-  normalization; Windows playback/microphone volume and mute.
-- Profiles: load writes lighting, HID audio, THX V3, 0x9E/0x1E sync and
-  Windows endpoints with read-back.
-- Hotplug: the hidden top-level watcher window registers for HID device
-  interface notifications and receives WM_DEVICECHANGE. Detach closes the
-  held session and stops the stream; arrival re-reads the device (firmware
-  1.6.0.0, serial 862615D33600016) and restores the active profile lighting,
-  HID audio and Windows endpoints with no user action.
-- Device probe: read-only GET probe per connected Razer device decides the
-  visible tabs. Wired 0x056B answered lighting/chroma/brightness, 4 audio and
-  4 mic GETs and the THX container -> Lighting, Audio, Mic, Info. Unlinked
-  dongle 0x056C got no reply to GET 0x20 -> early stop, only Info.
-- Dongle queue: with no linked headset on 0x056C, load/apply keeps every
-  setting in the profile, logs and shows which settings wait (Lighting,
-  Audio/Mic/THX, with the full list), and fires the queued writes when GET
-  0x20 changes to linked. With no real headset the writes send a frame to
-  0x056C, fail with no reply, and stay queued.
+- **Volume on open:** startup, probe, hotplug, dongle queue, profile load and
+  read-back never write Windows playback volume, mute, microphone volume or
+  mute. Only a user value change (slider / Apply button on Devices Audio or
+  Mic) calls the Windows endpoint writers. Proof on the final build:
+  `verification/round13-volume-proof.log` - playback 40% unmuted and capture
+  75% unmuted before launch, identical after 6.5 s with the app open, no
+  Windows audio write line in the log. Baseline restored to 70% / 75%.
+- **Short connection notices:** the long wireless "linked/queued" toasts are
+  gone. Wired and wireless attach/detach show short in-app notices such as
+  `Kraken V4 connected` / `Kraken V4 disconnected` (brand prefix stripped).
+  Settings > Connection notifications has four choices: Wired only,
+  Wireless only, Both (default), None. Logged as
+  `Connection notice: Kraken V4 connected (wireless link, setting Both).`
+  Proof: `verification/round13-notifications.log`,
+  `screenshots/round13-1920x1080-settings-notifications.png`.
+- **Razer app warning:** read-only scan detects Razer Synapse, Chroma and
+  Cortex GUI processes. A modal lists the detected apps, says they may
+  interfere with Synapsis, and offers Continue (dismiss; nothing changed),
+  Close Synapsis (exits Synapsis; Razer apps untouched) and Close App(s)
+  (terminates only the detected GUI apps; Razer services are not touched).
+  Nothing is closed without a button press. Live proof with Razer Cortex
+  started for the test: all three buttons checked, apps closed only by
+  Close App(s), services stayed running. Log:
+  `verification/round13-razer-warning.log`; screenshot
+  `screenshots/round13-1920x1080-razer-warning.png`.
+- **Chroma SDK takeover:** read-only detection finds processes that loaded
+  RzChromaSDK/Chroma modules or partner `ChromaAppInfo.xml` apps (for
+  example `wallpaper64.exe` = Wallpaper Engine). Lighting pages (Effects,
+  Studio, Devices Lighting) show a banner `Lighting controlled by
+  {app} (Razer Chroma SDK)`, gray out the controls and skip automatic
+  lighting writes while the controller runs. Detection is live: controls
+  return when the controller stops. Live proof against Wallpaper Engine
+  (Joseph's running copy, Chroma SDK on): `screenshots/round13-{1920x1080,
+  1280x720}-chroma-wpe-takeover.png`; return and own Chroma Test Client
+  takeover: `screenshots/round13-1920x1080-chroma-returned.png`,
+  `round13-1920x1080-chroma-test-client-takeover.png`; log:
+  `verification/round13-chroma.log`. Wallpaper Engine was briefly stopped
+  for the return proof and is restored through Steam (`-showbrowse`) with
+  its Chroma plugin loaded.
+- **Tray and startup:** close button hides to tray with process still
+  running; tray left-click/Open restores the saved window state and page;
+  the tray menu has one Open Synapsis and one Exit Synapsis, after which no
+  process or tray icon remains; normal and maximized geometry, last page and
+  saved position restore on relaunch; Start with Windows registers/removes
+  HKCU Run; Start hidden in the tray starts with no visible window (fixed a
+  first-frame visibility bug on the final build); a second launch keeps one
+  process and brings the existing window to the front. Proof:
+  `verification/round13-tray.log`, `verification/round13-start-hidden.log`,
+  `screenshots/round13-tray-menu.png`.
+- **UI screenshots:** all 11 pages captured fresh on the final build at
+  1920x1080 and 1280x720 (`screenshots/round13-{1920x1080,1280x720}-*.png`,
+  22 files), including the previously missing Macros, Driver Lab and
+  Settings 1280x720 captures, plus the Chroma and Razer proof shots.
 
 ## Current checks (final build)
 
-- Unit tests: 109 passed, 0 failed (`cargo test --offline --lib`).
+- Unit tests: 112 passed, 0 failed (`cargo test`; 2 new Round 13 tests:
+  `connection_notifications_default_both_and_old_state_migrates_to_both`,
+  `short_device_name_strips_only_the_razer_brand`).
 - `--self-check`: 32 passed, 0 failed (exit 0).
 - `--watch-check`: 3 passed, 0 failed (exit 0).
-- `--handle-loop-check`: 300/300 live pushes passed; process handles
-  149 before, 149 after, delta 0. GUI open during the run: 1011 before and
-  after in the first run; 1010 -> 1011 (+1 transient) in the second run.
-- `--probe-devices`: report in `verification/round11-device-probe.txt`.
+- `--probe-devices`: exit 0; wireless dongle 0x056C linked, Lighting / Audio
+  / Mic / Info tabs, THX container found.
+- Logs: `verification/round13-unit-tests.log`, `round13-self-check.log`,
+  `round13-watch-check.log`, `round13-probe.txt`.
+
+## What works on the Razer Kraken V4 (wireless 0x056C linked; wired 0x056B absent)
+
+- Lighting: all 12 Chroma Effects, Studio custom frames and 9-LED pushes;
+  animated effects stream at 25 fps over one held HID session. While a
+  Chroma SDK app controls lighting, Synapsis pauses its lighting controls.
+- Audio and microphone: HID EQ, game/chat, mic EQ, headset mute, sidetone;
+  THX V3 Spatial Audio and enhancements; Windows playback/mic volume and
+  mute only on explicit user Apply/slider change.
+- Profiles: load writes lighting, HID audio and THX controls (no Windows
+  endpoints, no automatic microphone writes); THX speaker-EQ pre-clear fixed
+  for the wireless link.
+- Hotplug and dongle queue: watcher receives WM_DEVICECHANGE; detach closes
+  the held session; arrival restores active profile (no Windows endpoints,
+  no mic writes). Dongle queue fires when GET 0x20 becomes linked.
+- Tray, single instance, saved window state, Start with Windows and Start
+  hidden in the tray.
 
 ## Known limits
 
-- Physical unplug/replug was not done by the agent. The final binary was
-  tested through its real HID watcher window with documented synthetic
-  WM_DEVICECHANGE events and the snapshot enumeration hook while the headset
-  stayed plugged. A person must pull the USB cable to see a real event.
-- No headset was linked to the 0x056C dongle during the link test: the GET
-  0x20 change was produced by the documented `--inject-dongle-link` hook.
-  Queued writes fired a TX frame to 0x056C and failed with no reply.
+- Real "page returns" Chroma proof used Wallpaper Engine stopped briefly
+  (its process was ended and restored through Steam, not launched directly)
+  and the synthetic Chroma Test Client; while any controller process is
+  running, lighting stays paused. WPE was restored with its Chroma plugin
+  loaded before the end of the round.
+- Wired Razer Kraken V4 0x056B was not connected this round; wired
+  notification and probe paths are covered by shared code and unit tests,
+  and the live matrix used the linked wireless 0x056C dongle. Wired
+  notifications were not seen live.
+- The wireless connect/disconnect notice filter was proven live with the
+  documented `dongle-link-hook.txt` check file (Wired only suppressed the
+  wireless notice; Both showed `Kraken V4 connected`) plus real startup
+  notices. Physical unplug/replug was not done by the agent.
+- Razer warning was tested with Razer Cortex and Razer Central GUI processes
+  started for the test; services were left running. Close App(s) terminates
+  GUI apps only, not services.
 - Lighting read-back is the sent frame plus HID ack; LEDs were not watched
-  by eye. No other Razer models were connected, so the probe-driven tab rule
-  on other keyboards, mice and headsets is covered by unit tests only.
-- The 0x056B probe reports link state `00` (wired); the unlinked dongle gave
-  no reply rather than `[00]`. Both are treated as not linked.
-- No confirmed command for Kraken V4 performance (DPI/polling), idle
-  lighting, haptics, power saving, Not Disturb, Quick Effects or
-  `customSpatialOutput`. Chroma Connect, cloud sync, on-board memory and
-  firmware update are not implemented.
+  by eye. Chroma SDK app detection is process/module based (partner XML for
+  external apps), not a full Chroma Connect bridge; Chroma Connect page is
+  still an honest status page. No other Razer models were connected.
 
-## Evidence
+## Evidence index (Round 13)
 
-- Probe report: `verification/round11-device-probe.txt`.
-- Hotplug restore log: `verification/round11-hotplug-restore.log`.
-- Handle loop: `verification/round11-hotplug-loop-check.log`.
-- Dongle queue: `verification/round11-dongle-queue.log`;
-  `screenshots/round11-1920x1080-profiles-waiting.png`.
-- Lighting capture: `verification/round11-lighting-capture.txt` plus raw logs;
-  `screenshots/round11-1280x720-effects-{static,spectrum}.png`.
-- Self-check and watch-check logs: `verification/round11-self-check.log`,
-  `verification/round11-watch-check.log`.
-- GUI: `verification/round11-gui-1280.log`,
-  `verification/round11-gui-1920.log`,
-  `verification/round11-gui-1920-profiles-dongle.log`;
-  `screenshots/round11-*` (10 files).
-- Endpoint read-back after close: `verification/round11-endpoints-readback.txt`
-  (wired 70%/75% unmuted, dongle 34%/75% unmuted).
+- `verification/round13-volume-proof.log` - Windows endpoint before/after.
+- `verification/round13-notifications.log` - notices and setting filter.
+- `verification/round13-razer-warning.log` - detect, Continue, Close
+  Synapsis, Close App(s).
+- `verification/round13-chroma.log`, `round13-chroma-test-client.out` -
+  WPE takeover, test client start/stop, controls return.
+- `verification/round13-tray.log`, `round13-start-hidden.log` - tray,
+  single instance, state restore, autostart and hidden start.
+- `verification/round13-{unit-tests.log,self-check.log,watch-check.log,probe.txt}`
+  - final checks.
+- `screenshots/round13-*` - 22 page shots plus Chroma, Razer and tray shots.

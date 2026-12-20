@@ -1,0 +1,12 @@
+[00:07.617] INFO Settings: Start with Windows ON (registered in HKCU Run).
+[00:10.984] INFO Settings: Start hidden in the tray ON.
+[00:22.478] INFO Application closed: lighting streams stopped, held HID sessions closed, window 1920x1080 at (111, 80) maximised=false saved, last page 'settings' saved.
+[00:00.001] INFO Window: restored saved size 1920x1080 at (111, 80).
+[00:00.070] INFO Tray: started hidden in the tray (window not shown; use the tray icon or a second launch to open).
+Second launch (pid 13056) detected the running Synapsis instance and brought the existing window to the front; no second window or HID session was opened.
+[00:00.000] INFO Window: restored saved size 1920x1080 at (111, 80).
+[00:00.032] INFO Tray: started hidden in the tray (window not shown; use the tray icon or a second launch to open).
+Second launch (pid 23096) detected the running Synapsis instance and brought the existing window to the front; no second window or HID session was opened.
+[00:13.952] INFO Settings: Start with Windows OFF (removed from HKCU Run).
+[00:16.280] INFO Settings: Start hidden in the tray OFF.
+[00:19.208] INFO Application closed: lighting streams stopped, held HID sessions closed, window 1920x1080 at (111, 80) maximised=false saved, last page 'settings' saved.

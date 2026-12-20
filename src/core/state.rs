@@ -231,6 +231,36 @@ pub fn game_process_names(games: &[LinkedGame]) -> Vec<String> {
 // User settings
 // ---------------------------------------------------------------------------
 
+/// Which connection notifications Synapsis shows: wired, wireless, both or none.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionNotify {
+    WiredOnly,
+    WirelessOnly,
+    #[default]
+    Both,
+    Off,
+}
+
+impl ConnectionNotify {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WiredOnly => "Wired only",
+            Self::WirelessOnly => "Wireless only",
+            Self::Both => "Both",
+            Self::Off => "None",
+        }
+    }
+
+    pub fn allows_wired(self) -> bool {
+        matches!(self, Self::WiredOnly | Self::Both)
+    }
+
+    pub fn allows_wireless(self) -> bool {
+        matches!(self, Self::WirelessOnly | Self::Both)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct UserSettings {
@@ -244,6 +274,9 @@ pub struct UserSettings {
     pub start_with_windows: bool,
     /// Settings > Startup: start hidden in the tray instead of opening the window.
     pub start_hidden_in_tray: bool,
+    /// Settings > Notifications: show short device connection notices for wired, wireless,
+    /// both or none.
+    pub connection_notifications: ConnectionNotify,
     /// Last page shown, restored on reopen (Razer-style return to last page).
     pub last_page: String,
 }
@@ -256,6 +289,7 @@ impl Default for UserSettings {
             auto_switch_games: true,
             start_with_windows: false,
             start_hidden_in_tray: false,
+            connection_notifications: ConnectionNotify::Both,
             last_page: "dashboard".into(),
         }
     }
@@ -1181,6 +1215,33 @@ mod tests {
             PathBuf::from("second")
         );
         assert_eq!(resolve_data_dir(base.clone(), &s(&["--data-dir"])), base);
+    }
+
+    #[test]
+    fn connection_notifications_default_both_and_old_state_migrates_to_both() {
+        let s = UserSettings::default();
+        assert_eq!(s.connection_notifications, ConnectionNotify::Both);
+        assert!(ConnectionNotify::Both.allows_wired() && ConnectionNotify::Both.allows_wireless());
+        assert!(ConnectionNotify::WiredOnly.allows_wired() && !ConnectionNotify::WiredOnly.allows_wireless());
+        assert!(!ConnectionNotify::WirelessOnly.allows_wired() && ConnectionNotify::WirelessOnly.allows_wireless());
+        assert!(!ConnectionNotify::Off.allows_wired() && !ConnectionNotify::Off.allows_wireless());
+        // State saved before this option existed gets Both.
+        let old = r#"{"audio_guard":false,"block_during_games":false,"auto_switch_games":true,"start_with_windows":false,"start_hidden_in_tray":false,"last_page":"dashboard"}"#;
+        let parsed: UserSettings = serde_json::from_str(old).expect("old settings parse");
+        assert_eq!(parsed.connection_notifications, ConnectionNotify::Both);
+        for (v, name) in [
+            (ConnectionNotify::WiredOnly, "wired_only"),
+            (ConnectionNotify::WirelessOnly, "wireless_only"),
+            (ConnectionNotify::Both, "both"),
+            (ConnectionNotify::Off, "off"),
+        ] {
+            let mut st = UserSettings::default();
+            st.connection_notifications = v;
+            let json = serde_json::to_string(&st).unwrap();
+            assert!(json.contains(name), "{json}");
+            let back: UserSettings = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.connection_notifications, v);
+        }
     }
 
     #[test]
