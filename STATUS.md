@@ -228,3 +228,46 @@ Current build: `dist/synapsis.exe`, 11,805,184 bytes, SHA-256
 - Gaps that stay: quick effects list, custom mic EQ (0x17 rejected 0x05), lighting/DND
   switch-off command (none), wireless timeout 0xAC (dongle link only, dongle unlinked
   here), Chroma Connect bridge, firmware update.
+
+## Round 16 (2026-12-20): game clipping (Cortex clips)
+
+- New CLIPS page (sidebar item CLIPS, `--page clips`) backed by `src/clipper.rs` and
+  `src/app/clips.rs`. Settings live in `UserSettings.clips` (`ClipSettings`).
+- Capture: DXGI Desktop Duplication (`ddagrab`) was tried first but on this PC it opens
+  output 0 (2560x1440) and delivers no frame, so the engine uses the GDI capture fallback
+  (`gdigrab`, 60 fps target, scaled to 1920x1080). Encode: AMD AMF H.264 (`h264_amf`,
+  GPU) at 20 Mbps CBR by default, AMF quality preset selectable (speed/balanced/quality),
+  CPU fallback x264 optional. The capture engine is a bundled ffmpeg 9.1 essentials
+  build in `dist/ffmpeg/` (not committed to git). A pure in-app Media Foundation encoder
+  was not built this round.
+- Replay buffer: ffmpeg MPEG-TS on stdout is read into a RAM ring sized for the chosen
+  bitrate x length (15/30/60/120 s, default 30 s, about 75 MB at 20 Mbps). No disk writes
+  while buffering. Save clip (hotkey Ctrl+Alt+C) writes the ring to a temp TS, cuts the
+  last N seconds with `-sseof -N` and remuxes to MP4 without re-encoding.
+- Manual recording (hotkey Ctrl+Alt+R or buttons) writes a temp TS in the data folder and
+  remuxes to `REC_*.mp4` on stop.
+- Hotkeys: Ctrl+Alt+C and Ctrl+Alt+R by default, polled with GetAsyncKeyState, editable
+  on the CLIPS page.
+- Game detection: foreground process name against a built-in known-game list. Buffer
+  arms when a known game is in front, or for everything when "Games only" is off. The
+  foreground game name shows on the CLIPS page.
+- Audio: microphone (Razer Kraken V4 USB - Chat) as an AAC stereo track; mic volume
+  control (gain for the clip). Game sound loopback is NOT implemented: no loopback
+  capture device exists on this PC (a separate mic track is supported by MP4/AAC).
+- CLIPS UI: status tiles, settings card (length, quality, bitrate, mic, buffer, games
+  only/everything, hotkeys, save folder, storage cap, notice toggle), clips list with
+  real thumbnail (first frame via ffmpeg raw RGB), length, size, resolution, Play, Open
+  in folder, Rename, Delete; storage cap deletes oldest clips first; small "CLIP SAVED"
+  toast notice.
+- Proof (`verification/round16-clip-proof.log`, clips in `verification/clips-test/`):
+  buffer 15 s + 3 s -> CLIP Clip_20261220_014204.mp4, 15.00 s, 512,249 bytes, 1920x1080
+  H.264 + AAC stereo. Manual recording -> REC_20261220_014212.mp4, 6.07 s, 344,911
+  bytes, 1920x1080 H.264 + AAC stereo. CPU: buffer ffmpeg averaged 16.5% of one core
+  over the run (73% at startup, 6% at 15 s); manual recording ffmpeg 31.2% of one core;
+  whole-system CPU averaged 15%. The screen was static, so bitrate/fps were low.
+- Screenshots: screenshots/round16-1920x1080-clips*.png, round16-1280x720-clips*.png.
+- Tests: 117 pass (5 new clipper tests), self-check 32, watch-check 3, probe exit 0.
+- Still open (not done this round): game-sound loopback audio; DXGI Desktop Duplication
+  on this PC; quick effects list; custom mic EQ; lighting/DND switch-off command;
+  wireless timeout 0xAC; Chroma Connect bridge; firmware update path; 1280x720
+  screenshots from Round 15 not individually reviewed.

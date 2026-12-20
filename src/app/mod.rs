@@ -1,6 +1,7 @@
 //! Synapsis desktop UI: application state, shell (top bar, sidebar, status bar),
 //! overlays, and page dispatch.
 
+mod clips;
 mod connect;
 mod dashboard;
 mod devices;
@@ -52,6 +53,7 @@ pub enum Page {
     Linked,
     Profiles,
     Connect,
+    Clips,
     DriverLab,
     Settings,
 }
@@ -91,6 +93,7 @@ impl Page {
             Self::Linked => "linked",
             Self::Profiles => "profiles",
             Self::Connect => "connect",
+            Self::Clips => "clips",
             Self::DriverLab => "driver-lab",
             Self::Settings => "settings",
         }
@@ -107,6 +110,7 @@ impl Page {
             "linked" => Some(Page::Linked),
             "profiles" => Some(Page::Profiles),
             "connect" => Some(Page::Connect),
+            "clips" | "clip" | "clipper" | "game-clips" => Some(Page::Clips),
             "driver-lab" | "driverlab" | "lab" => Some(Page::DriverLab),
             "settings" => Some(Page::Settings),
             _ => None,
@@ -124,6 +128,7 @@ impl Page {
             Self::Linked => "Linked Games",
             Self::Profiles => "Profiles",
             Self::Connect => "Chroma Connect",
+            Self::Clips => "Clips",
             Self::DriverLab => "Driver Lab",
             Self::Settings => "Settings",
         }
@@ -140,6 +145,7 @@ impl Page {
             Self::Linked => "LG",
             Self::Profiles => "PR",
             Self::Connect => "CN",
+            Self::Clips => "CL",
             Self::DriverLab => "DL",
             Self::Settings => "SE",
         }
@@ -156,6 +162,7 @@ impl Page {
             Self::Linked => "Automation",
             Self::Profiles => "Workspace",
             Self::Connect => "Chroma ecosystem",
+            Self::Clips => "Game clipping",
             Self::DriverLab => "Protocol and safety",
             Self::Settings => "Application",
         }
@@ -599,6 +606,9 @@ pub struct SynapsisApp {
     pub engine: DriverEngine,
     pub devices: Vec<RuntimeDevice>,
     pub page: Page,
+    /// Round 16 game clipping engine (replay buffer, recording, hotkeys).
+    pub clipper: crate::clipper::Clipper,
+    pub clips_ui: clips::ClipsUi,
 
     // Devices
     pub selected_device: Option<String>,
@@ -878,6 +888,8 @@ impl SynapsisApp {
             engine,
             devices: Vec::new(),
             page: Page::Dashboard,
+            clipper: crate::clipper::Clipper::new(),
+            clips_ui: clips::ClipsUi::default(),
             selected_device: None,
             device_detail: false,
             devices_tab: DevicesTab::Mine,
@@ -969,6 +981,15 @@ impl SynapsisApp {
 
     pub fn toast(&mut self, kind: ToastKind, text: impl Into<String>) {
         self.toast = Some(Toast { kind, text: text.into(), at: Instant::now() });
+    }
+
+    /// Round 16: small "clip saved" notice (toast) plus a log line. The notice
+    /// follows the "Show the small clip saved notice" setting; errors always show.
+    pub fn notify_clip_saved(&mut self, text: &str) {
+        self.engine.log(LogLevel::Info, format!("Clipping: {text}"));
+        if self.data.settings.clips.show_notice {
+            self.ok(format!("CLIP SAVED · {text}"));
+        }
     }
 
     pub fn ok(&mut self, text: impl Into<String>) {
@@ -2930,6 +2951,7 @@ impl SynapsisApp {
                     Page::Effects | Page::Connect => "RAZER CHROMA".into(),
                     Page::Studio => "RAZER CHROMA STUDIO".into(),
                     Page::Performance => "RAZER CORTEX".into(),
+                    Page::Clips => "RAZER CORTEX CLIPS".into(),
                     Page::Linked => "LINKED GAMES".into(),
                     Page::Profiles => "PROFILES".into(),
                     Page::Macros => "MACROS".into(),
@@ -3003,10 +3025,11 @@ impl SynapsisApp {
 
                 // Modules list: same order a Razer user expects across the three apps.
                 ui.add_space(4.0);
-                let items: [(Page, &str); 10] = [
+                let items: [(Page, &str); 11] = [
                     (Page::Dashboard, "DASHBOARD"),
                     (Page::Devices, "DEVICES"),
                     (Page::Linked, "LINKED GAMES"),
+                    (Page::Clips, "CLIPS"),
                     (Page::Effects, "CHROMA EFFECTS"),
                     (Page::Studio, "CHROMA STUDIO"),
                     (Page::Connect, "CHROMA CONNECT"),
@@ -3344,6 +3367,7 @@ impl SynapsisApp {
                                         Page::Linked => linked::ui(self, ui),
                                         Page::Profiles => profiles::ui(self, ui),
                                         Page::Connect => connect::ui(self, ui),
+                                        Page::Clips => clips::ui(self, ui),
                                         Page::DriverLab => driver_lab::ui(self, ui),
                                         Page::Settings => settings::ui(self, ui),
                                     }
@@ -3527,6 +3551,7 @@ impl eframe::App for SynapsisApp {
                 }
                 crate::tray::TrayEvent::Exit => {
                     self.engine.log(LogLevel::Info, "Tray: Exit Synapsis selected; closing window and exiting the process (no tray icon or process left).");
+                    self.clipper.stop_all();
                     self.allow_exit = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -3582,6 +3607,30 @@ impl eframe::App for SynapsisApp {
         let dongle_present = self.devices.iter().any(|d| d.origin == DeviceOrigin::Detected && d.spec.pid == 0x056C && !d.interfaces.is_empty());
         if dongle_present && now.duration_since(self.last_dongle_check) >= Duration::from_secs(10) {
             self.start_dongle_link_probe();
+        }
+        // Round 16 game clipping: replay buffer arming, hotkeys and notices.
+        {
+            let clip_cfg = self.data.settings.clips.clone();
+            let ffmpeg = crate::clipper::find_ffmpeg();
+            let notices = self.clipper.tick(&clip_cfg, &self.store.dir, ffmpeg.as_deref());
+            for n in notices {
+                match n.kind {
+                    crate::clipper::NoticeKind::Saved => self.notify_clip_saved(&n.text),
+                    crate::clipper::NoticeKind::Error => {
+                        self.engine.log(LogLevel::Warn, format!("Clipping: {}", n.text));
+                        self.err(n.text);
+                    }
+                    crate::clipper::NoticeKind::Info => {
+                        self.engine.log(LogLevel::Info, format!("Clipping: {}", n.text));
+                        if clip_cfg.show_notice {
+                            self.info(n.text);
+                        }
+                    }
+                }
+            }
+            if clip_cfg.buffer_enabled || self.clipper.is_recording() || matches!(self.page, Page::Clips) {
+                ctx.request_repaint_after(Duration::from_millis(120));
+            }
         }
         self.store.maybe_autosave(&self.data);
         self.handle_input(ctx);

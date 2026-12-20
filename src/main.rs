@@ -98,6 +98,10 @@ fn main() -> ExitCode {
     // terminal console so checks print there.
     let data_dir = data_dir_from_args(&args);
     console::prepare(&args, &data_dir.join("synapsis.log"));
+    if args.iter().any(|a| a == "--clip-test") {
+        let code = synapsis::clipper::clip_test_cli(&args);
+        return ExitCode::from(code as u8);
+    }
     let mut start_page: Option<String> = None;
     let mut start_hidden = false;
     let mut i = 0usize;

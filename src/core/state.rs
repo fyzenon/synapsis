@@ -268,6 +268,58 @@ impl ConnectionNotify {
     }
 }
 
+/// Round 16 game clipping (Cortex clips) settings.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ClipSettings {
+    /// Replay buffer on/off (the buffer runs only while armed).
+    pub buffer_enabled: bool,
+    /// True: buffer arms only when a known game is in the foreground. False: everything.
+    pub games_only: bool,
+    /// Clip length in seconds: 15, 30, 60 or 120.
+    pub seconds: u32,
+    /// Save folder. Empty means Videos\Synapsis\Clips.
+    pub save_dir: String,
+    /// Hotkey that saves the last N seconds.
+    pub hotkey_clip: String,
+    /// Hotkey that starts and stops a manual recording.
+    pub hotkey_record: String,
+    /// Video bitrate in Mbps.
+    pub bitrate_mbps: u32,
+    /// AMF quality preset: speed, balanced or quality.
+    pub quality: String,
+    /// Include the microphone track in clips and recordings.
+    pub mic_enabled: bool,
+    /// Microphone volume for the clip, in percent (50 = as captured).
+    pub mic_volume: u8,
+    /// Encoder: amf (GPU) or x264 (CPU fallback).
+    pub encoder: String,
+    /// Storage cap in GB for the clips folder; oldest clips are removed first.
+    pub storage_cap_gb: f32,
+    /// Show the small in-app "clip saved" notice.
+    pub show_notice: bool,
+}
+
+impl Default for ClipSettings {
+    fn default() -> Self {
+        Self {
+            buffer_enabled: false,
+            games_only: true,
+            seconds: 30,
+            save_dir: String::new(),
+            hotkey_clip: "Ctrl+Alt+C".into(),
+            hotkey_record: "Ctrl+Alt+R".into(),
+            bitrate_mbps: 20,
+            quality: "quality".into(),
+            mic_enabled: true,
+            mic_volume: 100,
+            encoder: "amf".into(),
+            storage_cap_gb: 10.0,
+            show_notice: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct UserSettings {
@@ -286,6 +338,8 @@ pub struct UserSettings {
     pub connection_notifications: ConnectionNotify,
     /// Last page shown, restored on reopen (Razer-style return to last page).
     pub last_page: String,
+    /// Round 16 game clipping settings.
+    pub clips: ClipSettings,
 }
 
 impl Default for UserSettings {
@@ -298,6 +352,7 @@ impl Default for UserSettings {
             start_hidden_in_tray: false,
             connection_notifications: ConnectionNotify::Both,
             last_page: "dashboard".into(),
+            clips: ClipSettings::default(),
         }
     }
 }

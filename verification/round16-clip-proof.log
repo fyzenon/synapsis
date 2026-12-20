@@ -1,0 +1,29 @@
+ffmpeg: C:\Users\joema\Downloads\synapsis\dist\ffmpeg/ffmpeg.exe
+clips folder: C:\Users\joema\Downloads\synapsis\verification\clips-test
+settings: length=15s bitrate=20Mbps quality=quality encoder=amf mic=true
+buffer started; waiting 15 s + 3 s so at least 18 s of video is in RAM
+  t=1s ram=0.0MB ffmpeg_cpu=73.3% system_cpu=36.0%
+  t=2s ram=0.3MB ffmpeg_cpu=18.7% system_cpu=18.1%
+  t=3s ram=0.3MB ffmpeg_cpu=23.4% system_cpu=13.5%
+  t=4s ram=0.3MB ffmpeg_cpu=12.5% system_cpu=14.8%
+  t=5s ram=0.3MB ffmpeg_cpu=9.4% system_cpu=12.4%
+  t=6s ram=0.3MB ffmpeg_cpu=9.4% system_cpu=11.6%
+  t=7s ram=0.4MB ffmpeg_cpu=10.9% system_cpu=12.8%
+  t=8s ram=0.4MB ffmpeg_cpu=35.9% system_cpu=15.0%
+  t=9s ram=0.4MB ffmpeg_cpu=14.0% system_cpu=14.1%
+  t=10s ram=0.4MB ffmpeg_cpu=15.6% system_cpu=15.6%
+  t=11s ram=0.5MB ffmpeg_cpu=10.9% system_cpu=12.4%
+  t=12s ram=0.7MB ffmpeg_cpu=10.9% system_cpu=13.3%
+  t=13s ram=0.7MB ffmpeg_cpu=6.2% system_cpu=13.8%
+  t=14s ram=0.7MB ffmpeg_cpu=6.2% system_cpu=12.7%
+  t=15s ram=0.8MB ffmpeg_cpu=6.2% system_cpu=15.6%
+  t=16s ram=0.8MB ffmpeg_cpu=18.7% system_cpu=12.9%
+  t=17s ram=0.8MB ffmpeg_cpu=9.4% system_cpu=12.7%
+  t=18s ram=0.8MB ffmpeg_cpu=4.7% system_cpu=12.5%
+buffer cost: ffmpeg avg 16.5% of one core (last 4.7%), whole-system CPU avg 15.0% (last 12.5%)
+RAM ring now: 0.8 MB
+CLIP: C:\Users\joema\Downloads\synapsis\verification\clips-test\Clip_20261220_014204.mp4 | length 15.00 s | size 512249 bytes | 1920x1080 | modified true
+manual recording started; waiting 6 s
+record cost: ffmpeg 31.2% of one core, system CPU 20.1%
+RECORDING: C:\Users\joema\Downloads\synapsis\verification\clips-test\REC_20261220_014212.mp4 | length 6.07 s | size 344911 bytes | 1920x1080
+done

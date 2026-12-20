@@ -289,3 +289,13 @@
 - Chroma takeover test this round used the Chroma Test Client, not Wallpaper Engine.
 - Text scale +15%: theme.rs, widgets.rs, sidebar, top bar, status bar, notices, tabs.
 - Screenshots: screenshots/round15-1920x1080-*.png, screenshots/round15-1280x720-*.png.
+
+## Round 16 notes (2026-12-20)
+
+- Game clipping engine: src/clipper.rs (ffmpeg child processes, RAM ring, hotkeys,
+  foreground game detection, storage cap, probes) and src/app/clips.rs (CLIPS page).
+- ddagrab opens output 0 but yields no frame on this PC; gdigrab + h264_amf works and
+  was used for the proof clips.
+- ffmpeg lives in dist/ffmpeg (gitignored); SYNAPSIS_FFMPEG overrides the path.
+- Audio: mic AAC track only; game-sound loopback is not available on this machine.
+- Proof: verification/round16-clip-proof.log; clips in verification/clips-test/.

@@ -159,3 +159,9 @@ Round 15 (2026-12-20)
   app warning kept. Larger text, simpler sidebar.
 - dist/synapsis.exe: 11,823,616 bytes, SHA-256
   b4a97eab1173cc78740095d218ed99bb68486b5edae30f6d66c783bf7eb7f112
+
+Round 16 (2026-12-20)
+- New CLIPS page (game clipping). Needs dist/ffmpeg/ffmpeg.exe and ffprobe.exe next to
+  synapsis.exe (ffmpeg 9.1 essentials build).
+- Replay buffer keeps the last 15/30/60/120 s in RAM; Ctrl+Alt+C saves a clip,
+  Ctrl+Alt+R starts/stops a manual recording. Default folder Videos\Synapsis\Clips.

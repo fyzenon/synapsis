@@ -5,6 +5,7 @@
 //! guarded transports), and an egui desktop application.
 
 pub mod app;
+pub mod clipper;
 pub mod core;
 pub mod driver;
 pub mod tray;
