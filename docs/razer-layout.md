@@ -1,313 +1,288 @@
-# Razer app layout study (Round 12)
+# Razer layout spec (Round 14)
 
-Study date: 19 Dec 2026 on this PC, desktop 2560x1440. All captures in
-`screenshots/razer-study/` are native 1920x1080 window captures of the real apps
-(`Razer Synapse`, `Razer Chroma`, `Razer Cortex`).
+Capture date: 20 Dec 2026 on this PC, desktop 2560x1440, Razer Kraken V4 connected
+(wireless through the 0x056C dongle, battery 88%). All captures are native
+1920x1080-class client captures of the real apps and live in
+`screenshots/razer-study-round14/`. Razer Synapse and Razer Chroma ran from
+`RazerAppEngine.exe` (`--url-params=apps=synapse`, `--url-params=apps=chroma-app`);
+Razer Cortex ran as `RazerCortex.exe` / `RazerCortex.Shell.exe` with WebView2.
+The apps were relaunched for this round, driven to each page, captured, and then
+closed (GUI processes closed; Razer services left as found).
 
-## VPN and page loading (retry notes)
+## Captures in this round
 
-- Mullvad VPN was checked first: `mullvad.exe status` = `Disconnected`; no tunnel
-  adapter; `https://apps.razer.com/synapse/dashboard/` answered HTTP 200.
-- The apps load their pages from `apps.razer.com`. When the network is blocked, the
-  window shows only the black app bar with an empty grey body, or the previous page
-  content while the new tab is selected.
-- Synapse and Chroma were reloaded with the in-app refresh button after the VPN check.
-  Synapse then showed the connected `RAZER KRAKEN V4` page.
-- Pages that stayed blank or stale on the first click and rendered only after a
-  wait/second read (recorded as retries):
-  - Synapse: initial Dashboard after refresh; `GAMER ROOM`; `DEVICES & MODULES`;
-    `GLOBAL SHORTCUTS`; `LINKED GAMES`; `SETTINGS`; app explorer menu.
-  - Chroma: initial Chroma dashboard after refresh; `CONNECT` (first click gave a
-    blank body); `SENSA HD HAPTICS` (first click blank); `CHROMA` dashboard after
-    switching back (blank first); `DEVICES & MODULES`, `CHROMA APPS` (content stayed
-    on the previous tab for one read); `STUDIO` (blank first, then loaded with the
-    Wallpaper Engine modal).
-  - Synapse device tabs `SOUND`, `ENHANCEMENT`, `MIC`, `LIGHTING`, `POWER`, `DEMO`
-    loaded on first click.
-  - Cortex Launcher and Booster loaded on first click; no retry needed.
-- No blank or half-loaded capture was kept as a reference. Each PNG in
-  `screenshots/razer-study/` is a fully rendered page (the Synapse/Chroma app-level
-  rollout and old captures were overwritten after retry).
+| File | App / page | State |
+| --- | --- | --- |
+| `synapse-dashboard.png` | Synapse > Dashboard | Loaded first try |
+| `synapse-kraken-sound-1.png` | Kraken V4 > Sound (top) | Hero, stereo/THX pills, EQ card |
+| `synapse-kraken-sound-2.png` | Kraken V4 > Sound (scrolled) | Game profiles, Volume, Game/Chat balance, Sound properties |
+| `synapse-kraken-enhancement.png` | Kraken V4 > Enhancement | Do Not Disturb + Audio Enhancement |
+| `synapse-kraken-mic.png` | Kraken V4 > Mic | Microphone cards |
+| `synapse-kraken-lighting.png` | Kraken V4 > Lighting | Brightness, Switch off lighting, Effects |
+| `synapse-kraken-power.png` | Kraken V4 > Power | Wireless Power Saving |
+| `synapse-kraken-demo.png` | Kraken V4 > Demo | Stereo / THX pill switch and video cover |
+| `synapse-settings.png` | Synapse > Settings | Synapse tab stack |
+| `synapse-linked-games.png` | Synapse > Linked Games | Games tab grid with 6 game cards + add card |
+| `synapse-gamer-room.png` | Synapse > Gamer Room | Hero, tutorial, override cards |
+| `synapse-devices-modules.png` | Synapse > Devices & Modules | Available modules, updated recently |
+| `synapse-global-shortcuts.png` | Synapse > Global Shortcuts | Shortcuts heading + add tile |
+| `chroma-dashboard.png` | Chroma > Dashboard (top) | Apply lighting effects, immersive cards, devices |
+| `chroma-dashboard-bottom.png` | Chroma > Dashboard (scrolled) | Modules list |
+| `chroma-devices-modules.png` | Chroma > Devices & Modules | Available modules, updated recently |
+| `chroma-apps.png` | Chroma > Chroma Apps | App priority list (Wallpaper Engine, Chroma Test Client, Synapsis Chroma Test Client) |
+| `chroma-studio.png` | Chroma > Studio | Editor with Wallpaper Engine takeover modal |
+| `chroma-visualizer.png` | Chroma > Visualizer | Visualizer, Preview, Visualization, Background, Properties |
+| `chroma-connect.png` | Chroma > Connect | Chroma Connect intro, badge illustration, steps 1-3 |
+| `chroma-sensa.png` | Chroma > Sensa HD Haptics | Dynamic Haptics + Detected Sensa HD Devices |
+| `cortex-launcher.png` | Cortex > Launcher | My Library / Summary, clips, popular, game summary, blog |
 
-## Window size and frame
+Notes on limits in this round:
 
-- Synapse and Chroma are one process (`RazerAppEngine.exe`), separate top-level
-  windows. Both were placed at outer size 1922x1082 at (119,119), which gives a
-  1920x1080 client area at this desktop. Chroma Studio only rendered its canvas
-  after the Chroma window was recreated/resized to this size.
-- Both windows have native title controls top-right: minimise, maximise/restore,
-  close. They are resizable; a minimum size was not exposed by the app for testing
-  with MoveWindow. The layouts below are stable from roughly 1280 wide upward; the
-  content column is centred with wide side gutters on 1920.
-- Cortex (`RazerCortex.Shell.exe` + WebView2) opened at 1024x640 at (768,400) and
-  accepted a resize to 1922x1082 at (119,119) with its layout filling the window.
-- Native title bar is not part of the page design; the apps draw their own black
-  app bar immediately below it.
+- Razer Synapse pages loaded on the first click; no login or paid prompt appeared.
+- Chroma Studio showed the real Wallpaper Engine modal: "The Wallpaper Engine app
+  is currently controlling your device's lighting." Wallpaper Engine is running
+  with Chroma on this PC, so the Studio canvas was dimmed behind the modal.
+- Chroma Apps listed Wallpaper Engine plus the two test clients from the Round 13
+  takedown proof; no paid or login gate appeared.
+- Razer Cortex Launcher loaded. In this round the BOOSTER top tab did not switch
+  the page after several clicks and waits, so the fresh captures contain only the
+  Launcher. The Round 12 `screenshots/razer-study/cortex-booster.png` remains the
+  reference for the Booster page layout (summary block with Auto-Boost toggle and
+  green BOOST NOW button, Recommended Settings/Specials/Processes lists).
+- The Synapse app-grid (app explorer) button did not open a menu on the click in
+  this round; `screenshots/razer-study/synapse-app-explorer.png` stays the
+  reference for that overlay.
 
-## Synapse
+## Global frame (Synapse and Chroma)
 
-### Bars
+Both apps are one process with separate top-level windows. Each window has no
+visible native title bar inside the capture; content is 1922x1082 client at
+(119,119).
 
-1. **App bar** (black `#050505`, ~34 px high): left to right app tabs, each with a
-   small icon and uppercase label: `SYNAPSE` (selected, green icon and 2 px green
-   underline), `LINKED GAMES`, a device tab `KRAKEN V4` (headset icon; shown only
-   when the device is connected), `SETTINGS`. Window controls are at the far right.
-2. **Second header** (~42 px, dark `#1c1c1c`): left back `‹`, forward `›`, refresh
-   `⟳`; centre window title (`RAZER SYNAPSE`, `RAZER KRAKEN V4`, `LINKED GAMES`,
-   `SETTINGS`) in light grey uppercase 13 px; right icon row: share/export, 3x3 app
-   grid (app explorer menu), gear (settings), circular orange/white profile avatar.
-3. **Device tab strip** (~44 px, same dark as body top): left profile block with a
-   round profile icon, `Default` dropdown and `…` menu; centre tabs `SOUND`,
-   `ENHANCEMENT`, `MIC`, `LIGHTING`, `POWER`, `DEMO`, `HELP` in uppercase 11.5 px.
-   The selected tab is a solid green pill `#44D62C` with dark text and 14 px radius;
-   unselected tabs are plain grey text. Right side: battery percent (`97 %`), battery
-   icon, `?` help circle.
-4. **App pages** (`SYNAPSE` section) use a centred tab strip instead of the device
-   profile bar: `DASHBOARD`, `GAMER ROOM`, `DEVICES & MODULES`, `GLOBAL SHORTCUTS`
-   (same green pill for selected). `LINKED GAMES` uses `GAMES` and `DEVICES` pills
-   left-aligned? (they sit in the strip under the header).
+1. **App bar** (34 px, `#050505`): left-to-right app tabs with a small glyph and
+   uppercase label. Synapse: `SYNAPSE` (selected, green icon and 2 px green
+   underline), `LINKED GAMES`, a connected device tab `KRAKEN V4` with a headset
+   glyph, `SETTINGS`. Chroma: `CHROMA` (selected, green outline box around icon
+   and label), `STUDIO`, `VISUALIZER`, `CONNECT`, `SENSA HD HAPTICS`. Window
+   controls sit at the far right (minimise, maximise/restore, close).
+2. **Second header** (42 px, `#1c1c1c`): left `‹` `›` `⟳`; centred window title
+   in light grey uppercase 13 px (`RAZER SYNAPSE`, `RAZER KRAKEN V4`,
+   `LINKED GAMES`, `SETTINGS`, `RAZER CHROMA`, `RAZER CHROMA STUDIO`); right
+   share/export icon, 3x3 app grid, gear, round orange profile avatar.
+3. **Page strip / device tab strip** (44 px, `#1c1c1c`):
+   - Synapse app pages use a centred row of uppercase tabs, selected tab = solid
+     green pill `#44D62C` with dark text and 14 px radius; unselected = plain
+     grey text. Dashboard strip: `DASHBOARD`, `GAMER ROOM`, `DEVICES & MODULES`,
+     `GLOBAL SHORTCUTS`. Chroma strip: `DASHBOARD`, `DEVICES & MODULES`,
+     `CHROMA APPS`.
+   - Device pages use: left profile block (round profile glyph, `Default`
+     dropdown, `…`); centre `SOUND`, `ENHANCEMENT`, `MIC`, `LIGHTING`, `POWER`,
+     `DEMO`, `HELP`; selected tab is the same green pill; right battery percent
+     and icon (`88 %`) and a `?` help circle.
+4. **Page body** `#1c1c1c` (flat). Content column centred, about 1220 px wide on a
+   1920 window; wide side gutters. Vertical scrollbars are hidden/overlay.
 
-### Sidebar / device list
+## Shared control look
 
-- Synapse 4 here has **no left sidebar** on the device or dashboard pages. Navigation
-  is the top app bar + device tab strip. Device selection is the top app bar device
-  tab and the `DEVICES` card on the Dashboard (`97 % RAZER KRAKEN V4 Default`).
-  Settings has its own top tabs `SYNAPSE` and `GENERAL`; Linked Games has left-side
-  filter controls (`Views` dropdown `All games`, `Order` dropdown `Name (A - Z)`).
-- For Synapsis we keep a left sidebar (the brief asks for one with modules and a
-  device list), using the same dark surfaces, uppercase section headings and green
-  selection rule as the Synapse bars.
+- **Cards**: `#101010`–`#111111` fill, 1 px border `#202020`, radius 6 px,
+  padding 18–22 px, 16 px gap. Two-column pages align card tops. Help `?` is a
+  small faint circle at the card top-right.
+- **Card headings**: uppercase green `#44D62C`, 12–13 px, semi-bold
+  (`AUDIO EQUALIZER`, `BRIGHTNESS`, `SWITCH OFF LIGHTING`, `EFFECTS`,
+  `DO NOT DISTURB`, `AUDIO ENHANCEMENT`, `CHROMA VISUALIZER`).
+- **Text**: primary `#f2f2f2` 13–14 px; description `#9a9a9a` 12–13 px; disabled
+  `#5a5a5a`.
+- **Toggle**: pill track ~34x14 px, grey `#4a4a4a` off, green `#44D62C` on,
+  white knob at the right when on. Label sits left or above; a green underline
+  sometimes marks the active option.
+- **Slider**: thin 4 px track, green filled left part, dark grey remainder, round
+  green thumb ~10 px; value in a small green-outlined tooltip box above the thumb
+  (e.g. `25`); min and max labels at the ends (`0` `100`, `1` `15`).
+- **Buttons**: dark `#242424` with grey border and uppercase white label; green
+  outline for the selected choice; primary pill green `#44D62C` with near-black
+  text; outline button with uppercase green/white label (`LAUNCH CHROMA STUDIO`).
+- **Pills / choices**: rounded pill group, selected green filled or green
+  outlined (`STEREO` / `THX SPATIAL AUDIO`, `Quick Effects` / `Advanced Effects`).
+- **Checkboxes**: 16 px square; green fill with white tick when on, grey outline
+  when off.
+- **Status colours**: accent `#44D62C`, blue `#00a8ff`/`#0a84ff` app badges,
+  warning/in-use grey, orange avatar `#ff7a00`.
 
-### Cards, controls, colours (sampled from captures)
+## Synapse pages (build order)
 
-- Page background: `#1c1c1c` to `#1e1e1e` flat; a faint dotted canvas behind the
-  device hero.
-- Cards: `#0f0f0f`/`#111111`, 1 px border `#202020`, corner radius about 6 px,
-  padding 18-22 px, 16 px gap between cards. Two-column pages: left and right cards
-  start at the same top line, max content width about 1220 px centred.
-- Section headings inside cards: uppercase green `#44D62C`, 12-13 px, semi-bold
-  (`BRIGHTNESS`, `SWITCH OFF LIGHTING`, `EFFECTS`, `DO NOT DISTURB`,
-  `AUDIO ENHANCEMENT`). Card help icon `?` in a faint circle top-right.
-- Body text: white `#f2f2f2` 13-14 px for labels/values; explanatory text grey
-  `#9a9a9a` 12-13 px; disabled text `#5a5a5a`. Buttons: dark `#242424` with grey
-  border and uppercase white label, or green outline for the selected choice;
-  primary pill green `#44D62C` with near-black text.
-- Toggle: small pill track ~34x14 px, grey `#4a4a4a` off, green `#44D62C` on with
-  white/green knob at the right; label adjacent (e.g. `BRIGHTNESS` toggle on).
-- Sliders: thin 4 px track, green filled part `#44D62C`, dark grey remainder,
-  round green thumb ~10 px; value shown in a small green-outlined tooltip box above
-  the thumb (`25`); min/max labels at the ends (`0` `100`, `1` `15`).
-- Checkboxes: 16 px square, green fill with white tick when selected; grey outline
-  when not. Radio choice: rounded pill group with the selected one green-outlined
-  or filled (`Quick Effects` / `Advanced Effects`, `STEREO` / `THX SPATIAL AUDIO`).
-- Status colours: accent green `#44D62C`, blue `#00a8ff`/`#0a84ff` for app badges,
-  warning/in-use text grey, orange avatar badge `#ff7a00`.
-
-### Screen-by-screen order
-
-1. **Dashboard** (`SYNAPSE`): `DASHBOARD` selected. First row: `DEVICES` card with
-   battery ring/percent and `RAZER KRAKEN V4` + active profile (`Default`); then
-   `YOU MIGHT BE INTERESTED IN` promotional cards; `MODULES` list (Macro, Linked
-   Games, Feedback, Add WiFi Device, Synapse 3 Profile Migration, Tour); `ONLINE
-   SERVICES` list (Razer.com, Gold & Silver, Community, Support). At 1920 the first
-   row of cards is visible and the rest scrolls.
-2. **Gamer Room**: large hero card `RAZER GAMER ROOM / THE FUTURE IS BRIGHT` with
-   Aether lights image, `Learn More`; tutorial card `SYNAPSE OVERRIDE` with
-   `SKIP TUTORIAL`, `BACK`, `NEXT` and `1 / 2`; section cards for `SYNAPSE
-   OVERRIDE` ("Add a new device") and `CONTROLLED BY GAMER ROOM APP`.
-3. **Devices & Modules**: green heading `AVAILABLE MODULES`; dark list rows with
-   round icon, name (`Alexa`, `Exchange`), `More Information`, green `INSTALL`
-   button. Green heading `UPDATED RECENTLY`; rows `Razer Kraken V4`, `Linked
-   Games`, `Feedback`, `Macro` with `Last update: ...` and `Remove` (disabled).
-4. **Global Shortcuts**: green/grey heading `SHORTCUTS`, one paragraph and a dark
-   `ADD A SHORTCUT` tile with a `+` icon.
-5. **Linked Games** (`GAMES` selected): `Views`/`All games` and `Order`/`Name (A -
-   Z)` dropdowns, then a 2-column card grid of game cover cards (Bloodborne, Bloons
-   TD 6, CoD, Deadlock, ELDEN RING, ...). `DEVICES` tab next to `GAMES`.
+1. **Dashboard** (`DASHBOARD` pill selected): first row `DEVICES` card showing
+   the connected device with battery ring/percent, `RAZER KRAKEN V4` and active
+   profile `Default`; below, `YOU MIGHT BE INTERESTED IN` promo cards (not
+   supported by Synapsis); `MODULES` list with rows (Macro, Linked Games,
+   Feedback, Add WiFi Device, Synapse 3 Profile Migration, Tour) each with a
+   round icon and chevron; `ONLINE SERVICES` list (Razer.com, Gold & Silver,
+   Community, Support) — not supported by Synapsis, leave out.
+2. **Gamer Room**: hero card `RAZER GAMER ROOM / THE FUTURE IS BRIGHT` with
+   Aether lights image and `Learn More`; tutorial card `SYNAPSE OVERRIDE`
+   (`SKIP TUTORIAL`, `BACK`, `NEXT`, `1 / 2`); `SYNAPSE OVERRIDE` add-device card;
+   `CONTROLLED BY GAMER ROOM APP` card. Synapsis has no Gamer Room feature, so
+   this page is left out.
+3. **Devices & Modules**: green `AVAILABLE MODULES` heading, dark rows with round
+   icon, name (`Alexa`, `Exchange`), `More Information`, green `INSTALL` button;
+   green `UPDATED RECENTLY` heading, rows `Razer Kraken V4`, `Linked Games`,
+   `Feedback`, `Macro` with update date and disabled `Remove`.
+4. **Global Shortcuts**: green/grey `SHORTCUTS` heading, one paragraph, dark
+   `ADD A SHORTCUT` tile with `+`.
+5. **Linked Games** (`GAMES` selected; `DEVICES` tab next to it): second bar
+   left has `+`, grid and search icons; centre tabs `GAMES` (green pill) and
+   `DEVICES`; right `Views` / `All games` and `Order` / `Name (A - Z)` dropdowns.
+   Body: six-column grid of game cover cards (2 rows visible, 11 games) and a
+   dashed `+ ADD A GAME/PROGRAM OR DRAG AND DROP HERE` card. Left sidebar in the
+   app is not used on this page (Synapsis keeps its left sidebar).
 6. **Settings**: tabs `SYNAPSE` (selected) and `GENERAL`. `SYNAPSE` is a long
-   single-column stack of sections, each uppercase grey label: `AUTO-LAUNCH` with
-   checkboxes `Start Razer Synapse automatically when system starts` and `Minimize
-   to system tray on startup` (both checked in capture), note about disabling;
-   `NOTIFICATIONS` with checkbox; `RECOMMENDATIONS` with device category checkboxes
-   (Accessories, Audio, Chroma HDK, Keyboards, Keypads, Laptops, Mats, Mice,
-   Monitors, Streaming), `NEW RELEASES...`, `IGNORE CATEGORIES` + RESET, `TUTORIALS
-   RESET`, `KEYBOARD NAVIGATION` + VIEW ALL SHORTCUTS, `WINDOWS NOTIFICATIONS
-   RESET`, `SYNAPSE 3 PROFILE MIGRATION` + LAUNCH, `DEVICE LIGHTING` radio
-   `Chroma RGB` (selected) / `Dynamic Lighting` and warning with `Windows Dynamic
-   Lighting Settings` link. `GENERAL`: `LANGUAGE` dropdown English, `WHAT'S NEW` +
-   Release Notes button, `ABOUT` version and legal links, `CONNECT WITH US` social
-   buttons.
-7. **App explorer** (grid icon, menu): section `MODULES` with rows Add Wifi Device,
-   Linked Games, Synapse 3 Profile Migration, Feedback, Macro; `OTHER INSTALLED
-   APPS` with `Chroma App`; link `Discover more apps from Razer`; version string.
-8. **Kraken V4 device** (top-level device tab):
-   - **Sound**: centred device hero (headset drawing on dotted dark canvas), `Switch
-     Audio EQ`; pill switch `STEREO` / `THX SPATIAL AUDIO` (green selected);
-     `AUDIO EQUALIZER` card with help, description, `REQUIRES RAZER SYNAPSE`
-     badge, preset pills GAME/MOVIE/MUSIC/CUSTOM (CUSTOM green outline), Reset, 10
-     band green EQ graph 31Hz..16kHz +12..-12 dB; `GAME PROFILES` list with
-     `Follow Existing Audio EQ/THX Immersive Mode` and `Add Games & Programs`;
-     `VOLUME` card slider 0..100 (`34`) and `Volume Mixer`; `GAME/CHAT BALANCE`
-     card slider 1..15 (`5`) with MORE CHAT / MORE GAME; `SOUND PROPERTIES` card
-     with `Open Windows Sound Properties`.
-   - **Enhancement**: two cards: left `DO NOT DISTURB` green heading + toggle off +
-     description + note; right `AUDIO ENHANCEMENT` green heading + toggle on,
-     buttons `SOUND NORMALIZATION`, `BASS BOOST` (green outline selected), `VOICE
-     CLARITY`, description, value box `40`, green slider LOW..HIGH.
-   - **Mic**: page heading `MICROPHONE`; cards for microphone input volume slider
-     with mute, sidetone, microphone EQ, voice clarity, high-pass, preview,
-     ambient noise reduction, sensitivity, volume normalization (same green pill
-     and card style).
-   - **Lighting**: left column cards `BRIGHTNESS` (green heading, toggle on, value
-     box `25`, slider 0..100) and `SWITCH OFF LIGHTING` (checkboxes `When display
-     is turned Off` selected, `When idle for (minutes)` unselected, slider 1..15
-     value 1); right card `EFFECTS` with `Quick Effects` / `Advanced Effects`
-     pills (Advanced selected), note, `Chroma Studio` label + `Chroma Effect 1`
-     dropdown, `LAUNCH CHROMA STUDIO` outlined button, and `App in use:
-     Wallpaper Engine (Chroma Apps)` row with gear/help. (No device hero on this
-     tab; cards start directly below tab strip.)
-   - **Power**: single card `WIRELESS POWER SAVING` with toggle/help and text
-     "Device will turn off after (mins) of inactivity when running on battery.",
-     slider 15..60 value 15.
-   - **Demo**: pill switch `STEREO` / `THX SPATIAL AUDIO`, tagline `Experience the
-     difference.`, and a large video cover card.
+   single column of sections, each an uppercase grey label:
+   `AUTO-LAUNCH` with checkbox rows (`Start Razer Synapse automatically when
+   system starts`, `Minimize to system tray on startup`) + note;
+   `NOTIFICATIONS` with checkbox; `RECOMMENDATIONS` with category checkbox grid
+   and action links (`NEW RELEASES`, `IGNORE CATEGORIES` + `RESET`, `TUTORIALS`
+   `RESET`, `KEYBOARD NAVIGATION` `VIEW ALL SHORTCUTS`, `WINDOWS NOTIFICATIONS`
+   `RESET`, `SYNAPSE 3 PROFILE MIGRATION` `LAUNCH`); `DEVICE LIGHTING` radio
+   `Chroma RGB` (selected) / `Dynamic Lighting` + warning and link.
+   `GENERAL`: `LANGUAGE` dropdown English, `WHAT'S NEW` + Release Notes button,
+   `ABOUT` version + legal links, `CONNECT WITH US` social buttons.
+7. **Kraken V4 > Sound**: hero area on a dotted dark canvas with a headset line
+   drawing and `Switch Audio EQ`; pill switch `STEREO` / `THX SPATIAL AUDIO`
+   (selected one is green pill); `AUDIO EQUALIZER` card with help `?`, a short
+   description, `REQUIRES RAZER SYNAPSE` badge in the capture, preset pills
+   `GAME` `MOVIE` `MUSIC` `CUSTOM` (`CUSTOM` green outline), `Reset` link, and
+   10-band green EQ graph `31Hz`..`16kHz`, +12..-12 dB; `GAME PROFILES` card
+   listing `Follow Existing Audio EQ/THX Immersive Mode` rows and `Add Games &
+   Programs`; `VOLUME` card slider 0..100 (value box `34`) and `Volume Mixer`
+   link; `GAME/CHAT BALANCE` card slider 1..15 (`5`) with `MORE CHAT` /
+   `MORE GAME`; `SOUND PROPERTIES` card with `Open Windows Sound Properties`
+   button.
+8. **Kraken V4 > Enhancement**: two cards side by side. Left `DO NOT DISTURB`
+   green heading, toggle off, description and note. Right `AUDIO ENHANCEMENT`
+   green heading, toggle on, three choice buttons `SOUND NORMALIZATION`,
+   `BASS BOOST` (green outline selected), `VOICE CLARITY`, description, value
+   box `40`, green slider `LOW`..`HIGH`.
+9. **Kraken V4 > Mic**: heading `MICROPHONE`; card stack for microphone input
+   volume slider with mute, sidetone, microphone EQ, voice clarity, high-pass,
+   preview, ambient noise reduction sensitivity and volume normalization, same
+   green headings/pills/sliders.
+10. **Kraken V4 > Lighting**: left column `BRIGHTNESS` card (green heading,
+    toggle on, value box `25`, slider 0..100) and `SWITCH OFF LIGHTING` card
+    (checkboxes `When display is turned Off` selected, `When idle for (minutes)`
+    unselected, slider 1..15 value 1); right card `EFFECTS` with
+    `Quick Effects` / `Advanced Effects` pills (`Advanced Effects` selected),
+    note, `Chroma Studio` label + `Chroma Effect 1` dropdown, `LAUNCH CHROMA
+    STUDIO` outlined button, and `App in use: Wallpaper Engine (Chroma Apps)`
+    row with gear/help. Cards start directly below the device strip.
+11. **Kraken V4 > Power**: single card `WIRELESS POWER SAVING` with toggle/help
+    and text "Device will turn off after (mins) of inactivity when running on
+    battery.", slider 15..60 value 15.
+12. **Kraken V4 > Demo**: pill switch `STEREO` / `THX SPATIAL AUDIO`, tagline
+    `Experience the difference.`, large video cover card.
 
-## Chroma
+## Chroma pages (build order)
 
-### Bars
+App bar tabs `CHROMA`, `STUDIO`, `VISUALIZER`, `CONNECT`, `SENSA HD HAPTICS`.
 
-- **App bar** (same black 34 px bar as Synapse, same window controls): tabs with
-  small colour icons: `CHROMA` (selected, green outline box around icon+label),
-  `STUDIO`, `VISUALIZER`, `CONNECT`, `SENSA HD HAPTICS`.
-- **Second header** (dark `#1c1c1c`, ~42 px): back/forward/refresh left, centred
-  `RAZER CHROMA`, right share, app-grid, gear, profile avatar.
-- **Page strip**: for the `CHROMA` page, centred pills `DASHBOARD`, `DEVICES &
-  MODULES`, `CHROMA APPS`; selected is the green pill `#44D62C`. For `STUDIO` the
-  strip instead shows left `1. Chroma Effect 1` dropdown + `…`, centre green pill
-  `CHROMA STUDIO`, right `?`. `VISUALIZER` has centre pill `CHROMA VISUALIZER` and
-  right `?`; `SENSA HD HAPTICS` centre pills `DYNAMIC HAPTICS` and
-  `AUDIO-TO-HAPTICS PROFILES`.
-
-### Colours, cards, controls
-
-- Same surface system as Synapse: `#1c1c1c` body, `#101010` cards with 6 px
-  radius, green `#44D62C` heading/accents, white text, grey help text.
-- Effect chooser: a row of dark circular icon buttons with emoji-like drawn glyphs
-  and uppercase tiny grey labels; the selected card (`CHROMA APPS`) has a green
-  outline. Accordion headers are green uppercase with a small triangle `▾` and `?`.
-- Preview images on immersive cards are dark full-bleed thumbnails with uppercase
-  title overlays.
-- Bottom floating pill (dark `#111` border, radius 16): icon + `LIGHTING APP IN USE
-  : Wallpaper Engine (Chroma Apps)` + `?`.
-
-### Screen-by-screen order
-
-1. **Chroma → Dashboard**: `APPLY LIGHTING EFFECTS` accordion: 9 circles
-   `SPECTRUM CYCLING`, `STATIC GREEN`, `BREATHING GREEN`, `WAVE`, `FIRE`,
-   `STARLIGHT`, `WHEEL`, `ADVANCED EFFECTS`, `CHROMA APPS` (selected, note "No
-   supported app running at the moment"). `CHROMA IMMERSIVE EXPERIENCE`: 3 image
-   cards `MOOD ANALYZER` (Chroma effects to match your mood), `SCREEN SYNC` (your
-   display as Chroma effects), `CHROMA VISUALIZER` (audio-responsive effects).
-   `SENSA IMMERSIVE EXPERIENCE`: 1 card `IMPACT ENGINE` (feel what you hear).
-   `RAZER CHROMA DEVICES`: device card with battery `97%`, `RAZER KRAKEN V4`,
-   brightness `25%`. `THIRD PARTY DEVICES`: `0 WDL COMPATIBLE DEVICES` 50%.
+1. **Chroma > Dashboard** (`DASHBOARD` pill): `APPLY LIGHTING EFFECTS` accordion
+   with nine round effect buttons: `SPECTRUM CYCLING`, `STATIC GREEN`,
+   `BREATHING GREEN`, `WAVE`, `FIRE`, `STARLIGHT`, `WHEEL`, `ADVANCED EFFECTS`,
+   `CHROMA APPS` (selected card green outline; note "No supported app running
+   at the moment" in Round 12, here apps were running). `CHROMA IMMERSIVE
+   EXPERIENCE`: three image cards `MOOD ANALYZER`, `SCREEN SYNC`, `CHROMA
+   VISUALIZER`. `SENSA IMMERSIVE EXPERIENCE`: `IMPACT ENGINE` card. `RAZER
+   CHROMA DEVICES`: device card with battery `88%`, `RAZER KRAKEN V4`,
+   brightness `25%`. `THIRD PARTY DEVICES`: `0 WDL COMPATIBLE DEVICES`, 50%.
    `MODULES`: Chroma Studio (`Chroma Effect 1`), Chroma Visualizer, etc.
-2. **Chroma → Devices & Modules**: green `AVAILABLE MODULES` (Hue, More
-   information, green INSTALL); `UPDATED RECENTLY` rows Chroma Connect, Chroma
-   Studio, Chroma Visualizer, Razer Kraken V4, Sensa HD Haptics with update dates
-   and Remove buttons.
-3. **Chroma Apps**: intro card `WHAT ARE CHROMA APPS?` with two paragraphs;
+   Bottom floating pill: `LIGHTING APP IN USE : <app>` with `?`.
+2. **Chroma > Devices & Modules**: green `AVAILABLE MODULES` (Hue, More
+   information, green `INSTALL`); `UPDATED RECENTLY` rows Chroma Connect, Chroma
+   Studio, Chroma Visualizer, Razer Kraken V4, Sensa HD Haptics with dates and
+   `Remove`.
+3. **Chroma Apps**: intro card `WHAT ARE CHROMA APPS?` (two paragraphs);
    `CHROMA APPS` card with `Auto prioritize application in focus.` checkbox,
-   search box, `View`/All, `Show disabled apps` checked, `APP PRIORITY LIST` row
-   Wallpaper Engine + More information; `CHROMA WORKSHOP` cards Apps, Games,
-   Profiles each with `Visit website` button.
-4. **Studio**: full-width three-pane editor. Left sidebar `EFFECT LAYERS` (top)
-   lists `Wheel` (green selected) and `ADD EFFECT` 13 circular icons in a 3-column
-   grid: Ambient Awareness, Audio Meter, Breathing, Chroma Generate, Fire,
-   Reactive, Ripple, Spectrum Cycling, Starlight, Static, Tidal, Wave, Wheel.
-   Centre canvas: dark dotted checker with a line drawing of the Kraken V4
-   headset and green LED rings, top toolbar cursor/pen/fill/pan/trash, `Quick
-   Selections` dropdown, bottom-right controls incl. `188%`. Right inspector:
-   `Wheel` title, `COLOR` swatch, `PROPERTIES` Speed value `60` slider 0..360,
-   Center Point, Direction (clockwise selected), Playback Start/End dropdowns,
-   bottom green `SAVE` button. Modal over the canvas: "The Wallpaper Engine app is
-   currently controlling your device's lighting." with `Manage Chroma Apps`.
+   search, `View`/All, `Show disabled apps` checked, `APP PRIORITY LIST` rows
+   with app icon, name and `More information`; `CHROMA WORKSHOP` cards Apps,
+   Games, Profiles each with `Visit website`.
+4. **Studio**: full-width three-pane editor. Left sidebar `EFFECT LAYERS` with
+   `Wheel` (green selected) and `ADD EFFECT` 3-column grid of 13 round icons
+   (Ambient Awareness, Audio Meter, Breathing, Chroma Generate, Fire, Reactive,
+   Ripple, Spectrum Cycling, Starlight, Static, Tidal, Wave, Wheel). Centre
+   dotted checker canvas with headset line drawing and green LED rings, top
+   toolbar cursor/pen/fill/pan/trash, `Quick Selections` dropdown, bottom-right
+   zoom `188%`. Right inspector: `Wheel` title, `COLOR` swatch, `PROPERTIES`
+   Speed value `60` slider 0..360, `Center Point`, `Direction` (clockwise
+   selected), `Playback Start` / `End` dropdowns, green `SAVE` button. In this
+   round the Wallpaper Engine modal dimmed the canvas.
 5. **Visualizer**: two top cards `CHROMA VISUALIZER` (green heading, toggle off,
-   description, Default Playback Device dropdown, `Enable for selected apps`
-   checkbox) and `PREVIEW` (toggle off, empty dark preview area); bottom row
-   `VISUALIZATION` (Effect Spectrum Cycling dropdown, Brightness 100, green slider
-   1..100), `BACKGROUND` (Effect Off, disabled Reactive background checkbox,
-   disabled Brightness 30, 1..100), `PROPERTIES` (Decay 5 Slow..Fast, Scale 5
-   1..10) — each card has a `?`.
-6. **Connect**: card `CHROMA CONNECT` + description, `View supported devices`
-   link, numbered steps 1-3 (check badge, install software, enable Chroma Connect)
-   in a dark card; no third-party app rows when none is active.
-7. **Sensa HD Haptics**: `DYNAMIC HAPTICS` / `AUDIO-TO-HAPTICS PROFILES` pills;
-   description card; two image cards `SENSA HD GAMES` (View games link, disabled
-   slider 4) and `AUDIO-TO-HAPTICS` (Learn more link, disabled slider 4); `DETECTED
-   SENSA HD DEVICES` card ("Connect a Razer Sensa HD device to get started." +
-   View Razer Sensa HD devices link).
+   description, `Default Playback Device` dropdown, `Enable for selected apps`
+   checkbox) and `PREVIEW` (toggle off, dark preview area); bottom row
+   `VISUALIZATION` (Effect `Spectrum Cycling` dropdown, Brightness `100`, slider
+   1..100), `BACKGROUND` (Effect `Off`, disabled `Reactive background`
+   checkbox, disabled Brightness `30`, 1..100), `PROPERTIES` (Decay `5`
+   Slow..Fast, Scale `5` 1..10). Each card has a `?`.
+6. **Connect**: green heading `CHROMA CONNECT`, one-line description "A new
+   lighting ecosystem to link devices that are certified Works with Chroma™, to
+   sync effects with Razer Chroma Devices", `View supported devices` link,
+   centred Chroma badge illustration, numbered green circles 1–3 with steps
+   (check badge, install third-party software, enable Chroma Connect in that
+   software); no third-party rows when none is active.
+7. **Sensa HD Haptics**: pill strip `DYNAMIC HAPTICS` (green selected) and
+   `AUDIO-TO-HAPTICS PROFILES`; left `DYNAMIC HAPTICS` card with description,
+   `SENSA HD GAMES` and `AUDIO-TO-HAPTICS` rows (links, toggles, sliders);
+   right `DETECTED SENSA HD DEVICES` card ("Connect a Razer Sensa HD device to
+   get started." + `View Razer Sensa HD devices` link).
 
-## Cortex
+## Cortex pages
 
-Cortex is a separate WebView2 shell with its own top app bar.
+1. **Top bar** (black, ~36 px): left round green Razer Cortex logo; tabs
+   `LAUNCHER`, `BOOSTER`, `DEALS`, `REWARDS`, `GAME CLIPS` with green `BETA`,
+   `AVA` with green `BETA`; right small gamepad icon, gear, native window
+   controls.
+2. **Second bar** (dark `#161616`, ~40 px): left `‹` `›`; page tabs `MY LIBRARY`
+   (green, selected), `BOOSTER PRIME` with green `NEW` badge, `PLATFORMS`,
+   `IN-GAME`, `REMOTE PLAY`; right round `?` button. On Booster the strip is
+   `GAME BOOSTER`, `SYSTEM CLEAN`, `SPEED UP`, `DEFRAG`, `MY RIG`.
+3. **Launcher sidebar** (~210 px, `#161616`): header `‹ GAMES` with refresh and
+   `+` icons; rows `Summary` (selected, `#2a2a2a` rounded fill), `All games 3`,
+   `Installed 3`, `Favorites`, `Steam 2`; bottom-left blue chat bubble button.
+4. **Launcher content** (`#1b1b1b`/`#202020`, cards `#141414`, radius ~6 px,
+   flat): centred empty-state hero `CONNECT RAZER CORTEX TO GAME PLATFORMS TO
+   SEE ALL YOUR GAME STATS HERE.` with green `CONNECT PLATFORMS` link and a
+   platform illustration on the right; `MY CLIPS` horizontal cards (banner
+   `DON'T MISS YOUR BEST GAMING MOMENTS` with green `TRY CORTEX GAME CLIPS`
+   link, then game clip thumbnails, selected one green outline);
+   `POPULAR RIGHT NOW` cover carousel with arrows; `GAMES SUMMARY` with
+   `Playtime` and `Most played game` placeholders and a small line chart;
+   `RAZER BLOG` card row with `VIEW ALL`, advertisement card.
+5. **Booster** (from Round 12 reference, not re-captured this round): summary
+   block with `Found 84 items ready for optimization`, `Auto-Boost` toggle and
+   green `BOOST NOW` button; `Recommended Settings` checkbox row (on);
+   `Specials` checklist (11 items, 9 checked); `Processes` list with memory
+   usage column and a checkbox per process; fixed summary above a scrolling
+   list.
 
-### Bars and sidebar
+## What Synapsis builds from this spec
 
-- **Top bar** (black, ~36 px): left round green Razer Cortex logo; tabs `LAUNCHER`,
-  `BOOSTER`, `DEALS`, `REWARDS`, `GAME CLIPS` with green `BETA` badge, `AVA` with
-  green `BETA` badge; right small gamepad icon, gear, native window controls.
-- **Second bar** (dark `#161616`, ~40 px): back `‹` forward `›` left; page tabs
-  `MY LIBRARY` (green, selected), `BOOSTER PRIME`, `PLATFORMS`, `IN-GAME`,
-  `REMOTE PLAY`; right large round `?` button. On the Booster page the second bar
-  is `GAME BOOSTER` (green selected), `SYSTEM CLEAN`, `SPEED UP`, `DEFRAG`,
-  `MY RIG`.
-- **Left sidebar** (~200 px, dark `#161616`, shown on Launcher): header `‹ GAMES`
-  with refresh and `+` icons; items with glyph icons: `Summary` (selected, light
-  `#2a2a2a` rounded row), `All games 3`, `Installed 3`, `Favorites`, `Steam 2`.
-  Hovering rows highlight; counts are right-aligned grey. Bottom-left small blue
-  Discord/chat bubble button.
-
-### Cards, colours, controls
-
-- Background `#202020`/`#1b1b1b`, cards `#141414` with very subtle borders,
-  radius ~6 px, flat rather than shadowed. Green accent is the same Razer green
-  `#44D62C`; secondary text grey `#9a9a9a`; headings uppercase white 13-15 px
-  tracked; large hero text bold white.
-- Buttons: green filled pill/rounded rect for primary (`BOOST NOW`, `CONNECT
-  PLATFORMS`), dark outline for secondary. Checkboxes are small squares with green
-  tick when on. Lists use compact rows with 16 px icons and right-side values.
-- Launcher content area: centred empty-state hero text block (`CONNECT RAZER CORTEX
-  TO GAME PLATFORMS TO SEE ALL YOUR GAME STATS HERE.` + green underline link) with
-  a small game-platform illustration on the right; section `MY CLIPS` horizontal
-  image cards (large banner card + 2 smaller); `POPULAR RIGHT NOW` horizontal
-  cover carousel with arrows and an advertisement overlay at bottom.
-- Booster (`GAME BOOSTER`): top summary block with large status text `20 items
-  will be optimized` / `Found 84 items ready for optimization`, `Auto-Boost`
-  toggle and green `BOOST NOW` button; `Recommended Settings` checkbox row (on);
-  `Specials` checklist (Disable CPU Sleep Mode, Enable game power solutions, Clear
-  clipboard, Clean RAM, Sticky key, Disable Cortana, Disable Background Apps,
-  Disable Telemetry, Disable Report Problem, Windows key, Launch game on Game
-  Desktop; 9 of 11 checked); `Processes` list (Memory Usage, each process with
-  checkbox, name, RAM MB; 0 of 34 checked). The list scrolls under a fixed summary.
-
-## What Synapsis copies (structure, drawn by us)
-
-No Razer image, icon or logo file is reused. Synapsis draws its own mark, device
-mesh, icons and cards with the same information architecture:
-
-- One toolbar only (the black top app bar from the first draft was removed on
-  request because it repeated the sidebar): back/forward/refresh, centred page
-  title, and right side with status (LIVE, game state), app grid, gear and avatar.
-  Window title is the native title bar; sidebar modules replace the old app tabs.
-- Left sidebar with modules and the live detected-device list (the brief asks for a
-  sidebar; Razer Synapse 4 on this PC uses top tabs only, Chroma Studio uses a left
-  layers panel and Cortex uses a left games sidebar).
-- Device page: device hero, then pill tab strip (selected solid green `#44D62C`
-  with dark text), then two-column dark cards with green uppercase section labels,
-  pill toggles, green sliders and green-outlined choice pills.
-- Chroma pages stay under the CHROMA/STUDIO top sections; Cortex-style performance
-  summary is the PERFORMANCE section.
-- Palette: `#1c1c1c` body, `#101010` cards, `#050505` app bar, `#44D62C` accent,
-  `#f2f2f2` primary text, `#9a9a9a` secondary text, radius 6-8 px, 16-20 px card
-  padding.
+- Shell: a black 34 px app bar with `SYNAPSE`, `LINKED GAMES`, the detected
+  device tab (`KRAKEN V4`), `CHROMA`, `STUDIO`, `PERFORMANCE`, `SETTINGS`; a
+  42 px second header with back/forward/refresh (refresh = read-only rescan),
+  centred window title, right app-grid/gear/avatar and the real LIVE / Synapse /
+  game status; then the existing left sidebar with modules and detected devices
+  and the dark `#1c1c1c` body with a centred 1220 px content column.
+- Device detail: device tab strip with profile block, pill tabs
+  `SOUND`, `ENHANCEMENT`, `MIC`, `LIGHTING`, `POWER`, `DEMO`, `INFO` (only tabs
+  with real controls for this device), battery percent at the right. Kraken V4
+  cards follow the order and labels above; rows Razer has that Synapsis cannot
+  drive on this model are left out, not shown dead. Existing functions stay:
+  audio endpoint read/write rules, THX mode, EQ, mic controls, lighting and
+  Chroma takeover notice, electrical/HID details in Info, Driver Lab.
+- App pages: Dashboard (device card + modules list), Linked Games (views/order
+  controls + game card grid), Chroma dashboard (effect chooser + device card),
+  Studio (layers / canvas / inspector), Chroma Connect (intro + steps + the
+  honest not-implemented note), Performance (Cortex-style summary + real device
+  performance settings), Settings (single-column uppercase section stack with
+  the real settings only), Profiles/Macros/Driver Lab keep their functions in
+  the same card style.
+- Labels, wording, order, colours, spacing, slider/toggle/button look follow the
+  sections above. No Razer image, icon or logo file is reused; Synapsis draws
+  its own marks and controls.
