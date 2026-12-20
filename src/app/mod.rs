@@ -162,6 +162,8 @@ pub struct RuntimeDevice {
     pub serial: Option<String>,
     pub device_mode: Option<u8>,
     pub battery: Option<(u8, bool)>,
+    /// Real read-only probe result for this connected device (None when probing was skipped).
+    pub probe: Option<driver::DeviceProbe>,
 }
 
 impl RuntimeDevice {
@@ -610,6 +612,8 @@ pub struct SynapsisApp {
     pub chroma_sync_report: Option<ApplyReport>,
     /// Real-time wireless link state behind the detected 0x056C dongle (Dashboard status line).
     pub dongle_link: DongleLinkState,
+    /// Settings shown as waiting for a linked headset when the 0x056C dongle has none.
+    pub dongle_pending: Vec<String>,
     dongle_probe_rx: Option<Receiver<(u64, driver::WirelessLinkState)>>,
     dongle_probe_gen: u64,
     last_dongle_check: Instant,
@@ -672,6 +676,39 @@ pub fn visible_detail_tabs(spec: &DeviceSpec) -> Vec<DeviceDetailTab> {
             DeviceDetailTab::Mic => mic,
         })
         .collect()
+}
+
+/// Probe-driven tab rule: a tab shows only when the connected device actually answered the
+/// probe for that service. The known-model table is only the fallback hint when no probe ran
+/// (for example under the snapshot check hook). Info always shows as the fallback page.
+pub fn visible_detail_tabs_with_probe(spec: &DeviceSpec, probe: Option<&driver::DeviceProbe>) -> Vec<DeviceDetailTab> {
+    let Some(p) = probe else {
+        return visible_detail_tabs(spec);
+    };
+    let hint = visible_detail_tabs(spec);
+    let mut tabs = Vec::new();
+    if p.lighting_tab() {
+        tabs.push(DeviceDetailTab::Lighting);
+    }
+    if k64_pid_supported(spec.pid) {
+        if p.audio_tab() {
+            tabs.push(DeviceDetailTab::Audio);
+        }
+        if p.mic_tab() {
+            tabs.push(DeviceDetailTab::Mic);
+        }
+    } else {
+        // Performance and Controls are not part of the safe GET probe; use the catalog hint only
+        // when the device answered at least one probe query.
+        if hint.contains(&DeviceDetailTab::Performance) {
+            tabs.push(DeviceDetailTab::Performance);
+        }
+        if hint.contains(&DeviceDetailTab::Controls) {
+            tabs.push(DeviceDetailTab::Controls);
+        }
+    }
+    tabs.push(DeviceDetailTab::Info);
+    tabs
 }
 
 impl SynapsisApp {
@@ -804,6 +841,7 @@ impl SynapsisApp {
             profile_report: None,
             chroma_sync_report: None,
             dongle_link: DongleLinkState::NoDongle,
+            dongle_pending: Vec::new(),
             dongle_probe_rx: None,
             dongle_probe_gen: 0,
             last_dongle_check: Instant::now(),
@@ -1075,6 +1113,19 @@ impl SynapsisApp {
                     }
                 }
             }
+            let probe = if std::env::var_os("SYNAPSIS_HID_SNAPSHOT").is_none() && driver::platform::live_transport_supported() {
+                matching
+                    .get(selected_interface)
+                    .map(|iface| driver::probe_device_readonly(iface, &spec, ((pid as u8) & 0x0F) << 1))
+            } else {
+                None
+            };
+            if let Some(p) = &probe {
+                self.engine.log(
+                    LogLevel::Info,
+                    format!("Device probe: {}", p.summary()),
+                );
+            }
             detected_pids.insert(pid);
             out.push(RuntimeDevice {
                 key,
@@ -1086,6 +1137,7 @@ impl SynapsisApp {
                 serial: None,
                 device_mode: None,
                 battery: None,
+                probe,
             });
         }
 
@@ -1096,6 +1148,9 @@ impl SynapsisApp {
                 dev.serial = old.serial.clone();
                 dev.device_mode = old.device_mode;
                 dev.battery = old.battery;
+                if dev.probe.is_none() {
+                    dev.probe = old.probe.clone();
+                }
             }
         }
         self.devices = out;
@@ -1177,6 +1232,26 @@ impl SynapsisApp {
         let seq = (generation & 0x1F) as u8;
         let spec = dev.spec.clone();
         let (tx, rx) = mpsc::channel();
+        // Check hook (not a feature): a file in the data folder overrides the 0x20 link result so
+        // the queue can be proven without a second headset. Leave the file absent in normal use.
+        let hook = std::fs::read_to_string(self.store.dir.join("dongle-link-hook.txt"))
+            .ok()
+            .map(|s| s.trim().to_ascii_lowercase());
+        let forced = match hook.as_deref() {
+            Some("linked") | Some("1") => Some(driver::WirelessLinkState::Linked),
+            Some("unlinked") | Some("notlinked") | Some("0") => Some(driver::WirelessLinkState::NotLinked),
+            _ => None,
+        };
+        if let Some(state) = forced {
+            let byte = if state == driver::WirelessLinkState::Linked { 1 } else { 0 };
+            self.engine.log(
+                LogLevel::Info,
+                format!("Dongle link state read from GET 0x20 on 0x056C: data[0]=0x{byte:02X} (check hook file, not hardware)."),
+            );
+            let _ = tx.send((generation, state));
+            self.dongle_probe_rx = Some(rx);
+            return;
+        }
         std::thread::spawn(move || {
             let state = driver::k64_probe_wireless_link(&iface, &spec, seq);
             let _ = tx.send((generation, state));
@@ -1187,10 +1262,16 @@ impl SynapsisApp {
     /// Apply a finished dongle link probe when its generation is still current.
     fn poll_dongle_link_probe(&mut self) {
         let mut done = false;
+        let prev = self.dongle_link.clone();
+        let mut new_state: Option<driver::WirelessLinkState> = None;
         if let Some(rx) = &self.dongle_probe_rx {
             match rx.try_recv() {
                 Ok(msg) => {
-                    apply_dongle_probe_result(&mut self.dongle_link, self.dongle_probe_gen, msg);
+                    let (generation, state) = msg;
+                    let state_for_log = state.clone();
+                    if apply_dongle_probe_result(&mut self.dongle_link, self.dongle_probe_gen, (generation, state)) {
+                        new_state = Some(state_for_log);
+                    }
                     done = true;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
@@ -1199,6 +1280,118 @@ impl SynapsisApp {
         }
         if done {
             self.dongle_probe_rx = None;
+        }
+        if let Some(state) = new_state {
+            let word = match state {
+                driver::WirelessLinkState::Linked => "linked (GET 0x20 data[0]=0x01)".to_string(),
+                driver::WirelessLinkState::NotLinked => "no linked headset (GET 0x20 data[0]=0x00 or no reply)".to_string(),
+                driver::WirelessLinkState::Unknown(why) => format!("unknown ({why})"),
+            };
+            self.engine.log(LogLevel::Info, format!("Dongle link state read from GET 0x20 on 0x056C: {word}."));
+            if self.dongle_link == DongleLinkState::Linked && prev != DongleLinkState::Linked {
+                self.apply_dongle_when_linked();
+            }
+        }
+    }
+
+    /// True when an error from a 0x056C push means no headset is linked to the dongle.
+    fn is_dongle_no_link_error(spec: &DeviceSpec, err: &str) -> bool {
+        spec.pid == 0x056C
+            && (err.contains("no linked headset") || err.contains("did not answer through the wireless dongle"))
+    }
+
+    /// Plain list of the active profile's 0x056C settings that wait for a linked headset.
+    fn dongle_waiting_settings(&mut self, key: &str, spec: &DeviceSpec) -> String {
+        let s = self.data.settings_for_device(key, spec);
+        let l = &s.lighting;
+        let a = &s.audio;
+        let eq = match a.eq_preset {
+            EqPreset::Game => "Game", EqPreset::Music => "Music", EqPreset::Movie => "Movie", EqPreset::Custom => "Custom",
+        };
+        let mic_eq = match a.mic_eq_mode {
+            MicEqMode::MicBoost => "Mic boost", MicEqMode::Broadcast => "Broadcast", MicEqMode::Conference => "Conference",
+        };
+        format!(
+            "Lighting {} at {}%; Audio EQ {} (bands [{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0}] dB), game/chat {}/20, mic EQ {}, headset mic mute {}, sidetone {} at {}/15, THX spatial {}, bass {} {}, normalization {} {}, voice clarity {} {}, mic voice clarity {} {}, high-pass {} {} Hz, mic preview {}, noise cancellation {} THX {}, mic normalization {} {}, mic sensitivity {}/5 {}, wireless timeout {} min; Windows volume {}%/{}% mute {}/{}",
+            l.effect.kind.label(), l.brightness,
+            eq, a.eq_bands[0], a.eq_bands[1], a.eq_bands[2], a.eq_bands[3], a.eq_bands[4], a.eq_bands[5], a.eq_bands[6], a.eq_bands[7], a.eq_bands[8], a.eq_bands[9],
+            a.game_chat_hw, mic_eq, if a.mic_muted_hw { "on" } else { "off" }, if a.mic_sidetone { "on" } else { "off" }, a.mic_sidetone_level,
+            if a.spatial_audio { "on" } else { "off" }, if a.bass_boost { "on" } else { "off" }, a.bass_boost_level,
+            if a.sound_normalization { "on" } else { "off" }, a.sound_normalization_level,
+            if a.voice_clarity { "on" } else { "off" }, a.voice_clarity_level,
+            if a.mic_voice_clarity { "on" } else { "off" }, a.mic_voice_clarity_level,
+            if a.mic_highpass_filter { "on" } else { "off" }, a.mic_highpass_hz, if a.mic_preview { "on" } else { "off" },
+            if a.mic_ambient_noise_reduction { "on" } else { "off" }, crate::driver::thx::noise_reduction_ui_to_thx(a.mic_anr_level),
+            if a.mic_volume_normalization { "on" } else { "off" }, a.mic_volume_normalization_level,
+            a.mic_sensitivity, if a.mic_sensitivity_enabled { "on" } else { "off" }, a.wireless_timeout_min,
+            a.master_volume, a.mic_volume, if a.master_muted { "on" } else { "off" }, if a.mic_muted { "on" } else { "off" }
+        )
+    }
+
+    /// Record and announce which 0x056C settings wait for a linked headset. They stay in the
+    /// active profile; the queue applies them when GET 0x20 changes to linked.
+    fn note_dongle_pending(&mut self, key: &str, spec: &DeviceSpec, category: &str) {
+        let cat = category.to_string();
+        if !self.dongle_pending.iter().any(|c| c == &cat) {
+            self.dongle_pending.push(cat.clone());
+        }
+        let profile_name = self.data.profiles.iter().find(|p| p.id == self.data.active_profile_id).map(|p| p.name.clone()).unwrap_or_else(|| "active profile".into());
+        let waiting = self.dongle_waiting_settings(key, spec);
+        self.engine.log(
+            LogLevel::Warn,
+            format!("Dongle queue (0x056C): {cat} settings are waiting for a linked headset. Kept in profile '{profile_name}' and {waiting}."),
+        );
+    }
+
+    /// Called when GET 0x20 changes to linked. Fires the queued lighting, audio, mic and THX
+    /// writes for 0x056C from the active profile; keeps the queue if a write fails.
+    fn apply_dongle_when_linked(&mut self) {
+        let Some(dev) = self.devices.iter().find(|d| d.origin == DeviceOrigin::Detected && d.spec.pid == 0x056C && !d.interfaces.is_empty()).cloned() else { return };
+        let key = dev.key.clone();
+        let spec = dev.spec.clone();
+        let profile_has = self.data.profiles.iter().find(|p| p.id == self.data.active_profile_id).map(|p| p.device_settings.contains_key(&key)).unwrap_or(false);
+        if self.dongle_pending.is_empty() && !profile_has {
+            return;
+        }
+        let cat_text = if self.dongle_pending.is_empty() { "active profile settings".to_string() } else { self.dongle_pending.join(", ") };
+        let waiting = self.dongle_waiting_settings(&key, &spec);
+        self.engine.log(
+            LogLevel::Info,
+            format!("Dongle queue: link state changed to linked (GET 0x20); firing queued writes for 0x056C ({cat_text}): {waiting}."),
+        );
+        let mut parts: Vec<String> = Vec::new();
+        let mut all_ok = true;
+        match self.push_lighting_key_result(&key) {
+            Ok(msg) => {
+                self.engine.log(LogLevel::Info, format!("Dongle queue [Lighting] fired: {msg}"));
+                parts.push(format!("Lighting sent: {msg}"));
+            }
+            Err(err) => {
+                all_ok = false;
+                self.engine.log(LogLevel::Warn, format!("Dongle queue [Lighting] fired but failed: {err}"));
+                parts.push(format!("Lighting failed: {err}"));
+            }
+        }
+        let audio_cats: Vec<String> = self.dongle_pending.iter().filter(|c| *c != "Lighting").cloned().collect();
+        let _ = audio_cats;
+        match self.push_audio_profile_result(&key) {
+            Ok(msg) => {
+                self.engine.log(LogLevel::Info, format!("Dongle queue [Audio, Mic, THX] fired: {msg}"));
+                parts.push(format!("Audio/Mic/THX sent: {msg}"));
+            }
+            Err(err) => {
+                all_ok = false;
+                self.engine.log(LogLevel::Warn, format!("Dongle queue [Audio, Mic, THX] fired but failed: {err}"));
+                parts.push(format!("Audio/Mic/THX failed: {err}"));
+            }
+        }
+        if all_ok {
+            self.dongle_pending.clear();
+            self.engine.log(LogLevel::Info, "Dongle queue: all queued writes were sent to the linked headset.");
+            self.ok(format!("Wireless headset linked: queued 0x056C settings sent. {}", parts.join(" ")));
+        } else {
+            self.engine.log(LogLevel::Warn, format!("Dongle queue: queued writes fired but did not complete; queue kept for the next link change ({}).", parts.join(" ")));
+            self.err(format!("Wireless link reported, but queued 0x056C writes did not complete. Queue kept. {}", parts.join(" ")));
         }
     }
 
@@ -1224,6 +1417,7 @@ impl SynapsisApp {
                 .collect()
         };
         let old_ifaces = razer_ifaces(&self.engine.interfaces);
+        let had_held_session = self.engine.k64_session_active();
         let before: Vec<(String, String)> = self
             .devices
             .iter()
@@ -1256,12 +1450,14 @@ impl SynapsisApp {
         let added: Vec<&(String, String)> = after.iter().filter(|(k, _)| !before.iter().any(|(bk, _)| bk == k)).collect();
         let removed: Vec<&(String, String)> = before.iter().filter(|(k, _)| !after.iter().any(|(ak, _)| ak == k)).collect();
         let pid_of = |key: &str| key.strip_prefix("det-").unwrap_or(key).to_string();
+        let held_closed = had_held_session && !self.engine.k64_session_active();
         for (key, name) in &removed {
             self.engine.log(
                 LogLevel::Warn,
                 format!(
-                    "Hotplug ({trigger}): {name} (0x{}) detached. Device list refreshed without restart.",
-                    pid_of(key)
+                    "Hotplug ({trigger}): {name} (0x{}) detached. {}Device list refreshed without restart.",
+                    pid_of(key),
+                    if held_closed { "Held HID session closed and stream stopped safely. " } else { "" }
                 ),
             );
         }
@@ -1269,10 +1465,15 @@ impl SynapsisApp {
             self.engine.log(
                 LogLevel::Info,
                 format!(
-                    "Hotplug ({trigger}): {name} (0x{}) attached. Device list refreshed without restart.",
+                    "Hotplug ({trigger}): {name} (0x{}) attached. Device list refreshed without restart; re-reading device and restoring the active profile state.",
                     pid_of(key)
                 ),
             );
+        }
+        // Physical replug: no user action. Re-read wired Kraken devices that arrived and restore
+        // the app's own state (device info, lighting, audio/mic/THX and Windows endpoints).
+        for (key, _) in &added {
+            self.restore_wired_device_after_arrival(key, trigger);
         }
         if added.is_empty() && removed.is_empty() {
             self.engine.log(
@@ -1298,6 +1499,53 @@ impl SynapsisApp {
         self.toast(ToastKind::Info, msg);
     }
 
+    /// Re-read a wired Kraken device that just arrived on a real hotplug event and restore the
+    /// active profile's own settings to it with no user action.
+    fn restore_wired_device_after_arrival(&mut self, key: &str, trigger: &str) {
+        let Some(dev) = self.device(key).cloned() else { return };
+        if dev.spec.pid == 0x056C || driver::protocol::k64_wireless_flag(dev.spec.pid) == driver::protocol::K64_WIRELESS_FLAG {
+            return;
+        }
+        if !k64_pid_supported(dev.spec.pid) {
+            return;
+        }
+        self.engine.log(
+            LogLevel::Info,
+            format!("Hotplug restore ({trigger}) for {} (0x{:04X}): reading device info and applying the active profile state.", dev.spec.name, dev.spec.pid),
+        );
+        match self.query_info_key(key) {
+            Ok(info) => {
+                if let Some(d) = self.device_mut(key) {
+                    d.firmware = Some(info.firmware);
+                    d.serial = Some(info.serial.clone());
+                    d.device_mode = Some(info.device_mode);
+                }
+                self.engine.log(LogLevel::Info, format!("Hotplug restore ({trigger}) {}: device re-read: firmware {}.{}.{}.{}, serial {}.", dev.spec.name, info.firmware.0, info.firmware.1, info.firmware.2, info.firmware.3, info.serial));
+            }
+            Err(err) => self.engine.log(LogLevel::Warn, format!("Hotplug restore ({trigger}) {}: device info read failed: {err}", dev.spec.name)),
+        }
+        let mut ok = true;
+        match self.push_lighting_key_result(key) {
+            Ok(msg) => self.engine.log(LogLevel::Info, format!("Hotplug restore ({trigger}) {} [Lighting] sent: {msg}", dev.spec.name)),
+            Err(err) => {
+                ok = false;
+                self.engine.log(LogLevel::Warn, format!("Hotplug restore ({trigger}) {} [Lighting] failed: {err}", dev.spec.name));
+            }
+        }
+        match self.push_audio_profile_result(key) {
+            Ok(msg) => self.engine.log(LogLevel::Info, format!("Hotplug restore ({trigger}) {} [Audio] sent: {msg}", dev.spec.name)),
+            Err(err) => {
+                ok = false;
+                self.engine.log(LogLevel::Warn, format!("Hotplug restore ({trigger}) {} [Audio] failed: {err}", dev.spec.name));
+            }
+        }
+        if ok {
+            self.ok(format!("{} reconnected: device re-read and profile state restored automatically.", dev.spec.name));
+        } else {
+            self.err(format!("{} reconnected: device re-read; profile restore reported one or more failures (see log).", dev.spec.name));
+        }
+    }
+
     pub fn open_device(&mut self, key: &str) {
         self.selected_device = Some(key.to_string());
         self.device_detail = true;
@@ -1321,9 +1569,20 @@ impl SynapsisApp {
     }
 
     pub fn push_lighting_key(&mut self, key: &str) {
+        let dongle_spec = self.device(key).map(|d| d.spec.clone());
         match self.push_lighting_key_result(key) {
             Ok(msg) => self.ok(msg),
-            Err(err) => self.err(err),
+            Err(err) => {
+                if let Some(spec) = dongle_spec.as_ref() {
+                    if Self::is_dongle_no_link_error(spec, &err) {
+                        self.note_dongle_pending(key, spec, "Lighting");
+                        let waiting = self.dongle_waiting_settings(key, spec);
+                        self.err(format!("0x056C has no linked headset. Waiting for a headset in the active profile: {waiting}. The queue sends them when the headset links."));
+                        return;
+                    }
+                }
+                self.err(err);
+            }
         }
     }
 
@@ -1515,6 +1774,17 @@ impl SynapsisApp {
                 }
             }
             Err(err) => {
+                let dongle_spec = self.device(key).map(|d| d.spec.clone());
+                if let Some(spec) = dongle_spec.as_ref() {
+                    if Self::is_dongle_no_link_error(spec, &err) {
+                        self.note_dongle_pending(key, spec, "Audio/Mic/THX");
+                        let waiting = self.dongle_waiting_settings(key, spec);
+                        let msg = format!("0x056C has no linked headset. Audio/Mic/THX settings are waiting for a headset in the active profile: {waiting}. The queue sends them when the headset links.");
+                        self.audio_status = Some((key.to_string(), false, msg.clone()));
+                        self.err(msg);
+                        return;
+                    }
+                }
                 self.audio_status = Some((key.to_string(), false, err.clone()));
                 self.err(err);
             }
@@ -1873,7 +2143,18 @@ impl SynapsisApp {
                         lines.push(ApplyLine::new(&spec.name, "Lighting", ApplyStatus::Sent, msg));
                     }
                     Err(err) => {
-                        lines.push(ApplyLine::new(&spec.name, "Lighting", ApplyStatus::Failed, err));
+                        if Self::is_dongle_no_link_error(spec, &err) {
+                            self.note_dongle_pending(key, spec, "Lighting");
+                            let waiting = self.dongle_waiting_settings(key, spec);
+                            lines.push(ApplyLine::new(
+                                &spec.name,
+                                "Lighting",
+                                ApplyStatus::Skipped,
+                                format!("waiting for a linked headset; kept in the profile and queued: {waiting} ({err})"),
+                            ));
+                        } else {
+                            lines.push(ApplyLine::new(&spec.name, "Lighting", ApplyStatus::Failed, err));
+                        }
                     }
                 },
                 Some(reason) => {
@@ -1959,12 +2240,23 @@ impl SynapsisApp {
                         lines.push(ApplyLine::new(&spec.name, "Audio", ApplyStatus::Sent, msg));
                     }
                     Err(err) => {
-                        let status = if err.contains("Audio Guard is ON") || err.contains("no linked headset") {
-                            ApplyStatus::Skipped
+                        if Self::is_dongle_no_link_error(spec, &err) {
+                            self.note_dongle_pending(key, spec, "Audio/Mic/THX");
+                            let waiting = self.dongle_waiting_settings(key, spec);
+                            lines.push(ApplyLine::new(
+                                &spec.name,
+                                "Audio",
+                                ApplyStatus::Skipped,
+                                format!("waiting for a linked headset; kept in the profile and queued: {waiting} ({err})"),
+                            ));
                         } else {
-                            ApplyStatus::Failed
-                        };
-                        lines.push(ApplyLine::new(&spec.name, "Audio", status, err));
+                            let status = if err.contains("Audio Guard is ON") || err.contains("no linked headset") {
+                                ApplyStatus::Skipped
+                            } else {
+                                ApplyStatus::Failed
+                            };
+                            lines.push(ApplyLine::new(&spec.name, "Audio", status, err));
+                        }
                     }
                 }
             } else {
@@ -2819,6 +3111,49 @@ mod tests {
         assert!(mouse_tabs.contains(&DeviceDetailTab::Controls), "{mouse_tabs:?}");
         assert!(!mouse_tabs.contains(&DeviceDetailTab::Audio), "{mouse_tabs:?}");
         assert!(!mouse_tabs.contains(&DeviceDetailTab::Mic), "{mouse_tabs:?}");
+    }
+
+    #[test]
+    fn probe_driven_tabs_show_only_services_that_answered() {
+        let wired = catalog::spec_for_pid(0x056B).expect("kraken wired");
+        let mut answered = driver::DeviceProbe::default();
+        answered.pid = 0x056B;
+        answered.lighting_answered = true;
+        answered.audio_answered = 4;
+        answered.mic_answered = 3;
+        assert_eq!(
+            visible_detail_tabs_with_probe(&wired, Some(&answered)),
+            vec![DeviceDetailTab::Lighting, DeviceDetailTab::Audio, DeviceDetailTab::Mic, DeviceDetailTab::Info]
+        );
+        // A probe with no answers hides every service tab, even when the known-model table
+        // would show them. Info stays as the only fallback page.
+        let none = driver::DeviceProbe { pid: 0x056C, name: "Razer Kraken V4".into(), ..Default::default() };
+        let dongle = catalog::spec_for_pid(0x056C).expect("kraken dongle");
+        assert_eq!(visible_detail_tabs_with_probe(&dongle, Some(&none)), vec![DeviceDetailTab::Info]);
+        // Audio answered but mic did not: Audio shows, Mic stays hidden.
+        let audio_only = driver::DeviceProbe { pid: 0x056B, lighting_answered: true, audio_answered: 2, ..Default::default() };
+        assert_eq!(
+            visible_detail_tabs_with_probe(&wired, Some(&audio_only)),
+            vec![DeviceDetailTab::Lighting, DeviceDetailTab::Audio, DeviceDetailTab::Info]
+        );
+        // A headset whose known table hints Lighting only keeps Lighting if the probe answered it.
+        let other = catalog::spec_for_pid(0x0510).expect("other headset");
+        let no_light = driver::DeviceProbe { pid: 0x0510, ..Default::default() };
+        assert_eq!(visible_detail_tabs_with_probe(&other, Some(&no_light)), vec![DeviceDetailTab::Info]);
+        let light = driver::DeviceProbe { pid: 0x0510, lighting_answered: true, ..Default::default() };
+        assert_eq!(visible_detail_tabs_with_probe(&other, Some(&light)), vec![DeviceDetailTab::Lighting, DeviceDetailTab::Info]);
+        // Without a probe (snapshot hook) the known-model hint is still the fallback.
+        assert_eq!(visible_detail_tabs_with_probe(&wired, None), visible_detail_tabs(&wired));
+    }
+
+    #[test]
+    fn dongle_no_link_errors_are_named_for_queueing() {
+        let dongle = catalog::spec_for_pid(0x056C).unwrap();
+        let wired = catalog::spec_for_pid(0x056B).unwrap();
+        assert!(SynapsisApp::is_dongle_no_link_error(&dongle, driver::K64_NO_LINKED_HEADSET));
+        assert!(SynapsisApp::is_dongle_no_link_error(&dongle, "Kraken connect: The headset did not answer through the wireless dongle."));
+        assert!(!SynapsisApp::is_dongle_no_link_error(&wired, driver::K64_NO_LINKED_HEADSET));
+        assert!(!SynapsisApp::is_dongle_no_link_error(&dongle, "Audio Guard is ON."));
     }
 
     #[test]

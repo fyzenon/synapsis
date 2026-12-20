@@ -922,6 +922,16 @@ impl DriverEngine {
         }
     }
 
+    /// True while a wired Kraken HID session handle is held open.
+    pub fn k64_session_active(&self) -> bool {
+        self.kraken_session.is_some()
+    }
+
+    /// Path of the held wired Kraken session, if any.
+    pub fn k64_session_path(&self) -> Option<&str> {
+        self.kraken_session.as_ref().map(|s| s.device_path())
+    }
+
     /// Close the held Kraken handle when its interface left the live device list.
     pub fn k64_prune_session(&mut self, present_paths: &[String]) {
         let stale = self
@@ -980,6 +990,9 @@ impl DriverEngine {
                 Some(K64_CMD_GET_GAME_CHAT) => vec![10],
                 Some(K64_CMD_GET_WIRELESS_TIMEOUT) => vec![0],
                 Some(K64_CMD_GET_SPEAKER_EQ_STATUS) => vec![1],
+                Some(K64_CMD_GET_LINK) => vec![0],
+                Some(K64_CMD_GET_CHROMA) => vec![1],
+                Some(K64_CMD_GET_BRIGHTNESS) => vec![255],
                 _ => Vec::new(),
             };
             return Ok(out);
@@ -2779,9 +2792,26 @@ pub enum WirelessLinkState {
     Unknown(String),
 }
 
-/// Read-only dongle link probe: send the Kraken link-check query (command 0x02, wireless flag
-/// 0x80) through the selected 0x056C HID collection and report whether a headset answered.
-/// Nothing is changed on the dongle or headset. Callers apply live-mode and guard checks first.
+/// Raw link-state byte from GET command 0x20. Round 7 read 0x01 with a linked headset behind
+/// the dongle and 0x00 on the wired headset or an unlinked dongle. Returns the data bytes.
+pub fn k64_read_link_20(iface: &HidInterface, spec: &DeviceSpec, seq: u8) -> Result<Vec<u8>, String> {
+    let flag = k64_wireless_flag(spec.pid);
+    if spec.pid == 0x056B || spec.pid == 0x056C || spec.pid == 0x0567 || spec.pid == 0x0587 {
+        DriverEngine::k64_check_interface(spec, Some(iface)).map_err(|e| e.to_string())?;
+    } else {
+        return Err("This device is not a Kraken 64-byte model.".into());
+    }
+    let seq = seq & 0x1F;
+    let frame = k64_command_frame(seq, flag, K64_CMD_GET_LINK);
+    let raw = platform::kraken_v4_exchange(&iface.device_path, &frame, seq, flag, K64_CMD_GET_LINK)?;
+    k64_parse_reply(&raw, seq, flag, K64_CMD_GET_LINK)
+        .ok_or_else(|| "Unexpected Kraken 64-byte reply to GET 0x20.".to_string())
+}
+
+/// Read-only dongle link probe: send GET command 0x20 (wireless flag 0x80) through the
+/// selected 0x056C HID collection. data[0] = 0x01 means a headset is linked; 0x00 means no
+/// headset is linked. Nothing is changed on the dongle or headset. Callers apply live-mode and
+/// guard checks first.
 pub fn k64_probe_wireless_link(iface: &HidInterface, spec: &DeviceSpec, seq: u8) -> WirelessLinkState {
     if spec.pid != 0x056C {
         return WirelessLinkState::Unknown("This device is not the 0x056C wireless dongle.".into());
@@ -2794,15 +2824,17 @@ pub fn k64_probe_wireless_link(iface: &HidInterface, spec: &DeviceSpec, seq: u8)
         return WirelessLinkState::Unknown(err);
     }
     let seq = seq & 0x1F;
-    let frame = k64_command_frame(seq, flag, 0x02);
-    match platform::kraken_v4_exchange(&iface.device_path, &frame, seq, flag, 0x02) {
-        Ok(raw) => {
-            if k64_parse_reply(&raw, seq, flag, 0x02).is_some() {
-                WirelessLinkState::Linked
-            } else {
-                WirelessLinkState::Unknown("Unexpected Kraken 64-byte reply.".into())
-            }
-        }
+    let frame = k64_command_frame(seq, flag, K64_CMD_GET_LINK);
+    match platform::kraken_v4_exchange(&iface.device_path, &frame, seq, flag, K64_CMD_GET_LINK) {
+        Ok(raw) => match k64_parse_reply(&raw, seq, flag, K64_CMD_GET_LINK) {
+            Some(d) => match d.first().copied() {
+                Some(1) => WirelessLinkState::Linked,
+                Some(0) => WirelessLinkState::NotLinked,
+                Some(other) => WirelessLinkState::Unknown(format!("Link state GET 0x20 returned 0x{other:02X}.")),
+                None => WirelessLinkState::Unknown("Link state GET 0x20 returned no data byte.".into()),
+            },
+            None => WirelessLinkState::Unknown("Unexpected Kraken 64-byte reply.".into()),
+        },
         Err(err) => {
             let mapped = k64_transport_error(flag, err);
             if k64_audio_link_error(&mapped).is_some() {
@@ -2812,6 +2844,180 @@ pub fn k64_probe_wireless_link(iface: &HidInterface, spec: &DeviceSpec, seq: u8)
             }
         }
     }
+}
+
+/// One read-only probe answer from a connected device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProbeAnswer {
+    pub label: String,
+    pub command: u8,
+    pub data: Option<Vec<u8>>,
+    pub error: Option<String>,
+}
+
+/// Read-only probe result for one connected Razer device. Values come only from real replies.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeviceProbe {
+    pub pid: u16,
+    pub name: String,
+    pub interface_path: String,
+    pub protocol: String,
+    pub answers: Vec<ProbeAnswer>,
+    pub link_state: Option<u8>,
+    pub lighting_answered: bool,
+    pub brightness: Option<u8>,
+    pub chroma: Option<u8>,
+    pub audio_answered: usize,
+    pub mic_answered: usize,
+    pub thx_container: Option<String>,
+    pub thx_error: Option<String>,
+    pub stop_reason: Option<String>,
+}
+
+impl DeviceProbe {
+    pub fn audio_tab(&self) -> bool {
+        self.audio_answered > 0
+    }
+    pub fn mic_tab(&self) -> bool {
+        self.mic_answered > 0
+    }
+    pub fn lighting_tab(&self) -> bool {
+        self.lighting_answered
+    }
+    pub fn summary(&self) -> String {
+        let mut parts = vec![format!(
+            "{} 0x{:04X} [{}] via {}",
+            self.name, self.pid, self.protocol, self.interface_path
+        )];
+        for a in &self.answers {
+            match (&a.data, &a.error) {
+                (Some(d), _) => parts.push(format!("{} (0x{:02X}) = {}", a.label, a.command, hex_compact(d))),
+                (None, Some(e)) => parts.push(format!("{} (0x{:02X}) = no answer: {e}", a.label, a.command)),
+                _ => parts.push(format!("{} (0x{:02X}) = not asked", a.label, a.command)),
+            }
+        }
+        if let Some(c) = &self.thx_container {
+            parts.push(format!("THX container {c}"));
+        } else if let Some(e) = &self.thx_error {
+            parts.push(format!("THX container unavailable: {e}"));
+        }
+        if let Some(s) = &self.stop_reason {
+            parts.push(format!("stopped early: {s}"));
+        }
+        parts.join(" | ")
+    }
+}
+
+/// Probe a connected Kraken 64-byte device with read-only GET commands only. The shortcut
+/// stops after GET 0x20 when the dongle reports no linked headset, because commands addressed
+/// to the headset cannot answer in that state. No SET command and no writable GET id is used.
+pub fn probe_k64_device(iface: &HidInterface, spec: &DeviceSpec, seq_base: u8) -> DeviceProbe {
+    let mut probe = DeviceProbe {
+        pid: spec.pid,
+        name: spec.name.clone(),
+        interface_path: iface.device_path.clone(),
+        protocol: "Kraken 64-byte HID (GET only)".into(),
+        ..DeviceProbe::default()
+    };
+    let flag = k64_wireless_flag(spec.pid);
+    let mut seq = seq_base & 0x1F;
+    let mut ask = |probe: &mut DeviceProbe, label: &str, command: u8| -> Option<Vec<u8>> {
+        let s = seq;
+        seq = (seq + 1) & 0x1F;
+        let frame = k64_command_frame(s, flag, command);
+        let res = platform::kraken_v4_exchange(&iface.device_path, &frame, s, flag, command)
+            .and_then(|raw| k64_parse_reply(&raw, s, flag, command).ok_or_else(|| "Unexpected Kraken 64-byte reply.".to_string()));
+        match res {
+            Ok(d) => {
+                probe.answers.push(ProbeAnswer { label: label.into(), command, data: Some(d.clone()), error: None });
+                Some(d)
+            }
+            Err(e) => {
+                probe.answers.push(ProbeAnswer { label: label.into(), command, data: None, error: Some(e) });
+                None
+            }
+        }
+    };
+    // Link state first. On the dongle (flag 0x80) data[0] = 0x01 linked, 0x00 not linked.
+    if let Some(d) = ask(&mut probe, "link state", K64_CMD_GET_LINK) {
+        probe.link_state = d.first().copied();
+    }
+    if flag == K64_WIRELESS_FLAG && probe.link_state != Some(1) {
+        probe.stop_reason = Some("GET 0x20 got no linked-headset state (data[0]=0x00 or no reply); headset-addressed probes were not sent.".into());
+        match crate::driver::thx::read_kraken_thx(spec.pid) {
+            Ok(thx) => probe.thx_container = Some(thx.container_id.clone()),
+            Err(e) => probe.thx_error = Some(e),
+        }
+        return probe;
+    }
+    if let Some(d) = ask(&mut probe, "firmware", 0x02) {
+        let _ = d;
+    }
+    if let Some(d) = ask(&mut probe, "chroma", K64_CMD_GET_CHROMA) {
+        probe.chroma = d.first().copied();
+        probe.lighting_answered = true;
+    }
+    if let Some(d) = ask(&mut probe, "brightness", K64_CMD_GET_BRIGHTNESS) {
+        probe.brightness = d.first().copied();
+        probe.lighting_answered = true;
+    }
+    // Audio-addressable commands.
+    if ask(&mut probe, "EQ preset", K64_CMD_GET_EQ_PRESET).is_some() { probe.audio_answered += 1; }
+    if ask(&mut probe, "EQ bands", K64_CMD_GET_EQ_BANDS).is_some() { probe.audio_answered += 1; }
+    if ask(&mut probe, "speaker EQ status", K64_CMD_GET_SPEAKER_EQ_STATUS).is_some() { probe.audio_answered += 1; }
+    if ask(&mut probe, "game/chat balance", K64_CMD_GET_GAME_CHAT).is_some() { probe.audio_answered += 1; }
+    if flag == K64_WIRELESS_FLAG && ask(&mut probe, "wireless timeout", K64_CMD_GET_WIRELESS_TIMEOUT).is_some() {
+        probe.audio_answered += 1;
+    }
+    // Microphone-addressable commands.
+    if ask(&mut probe, "mic EQ preset", K64_CMD_GET_MIC_EQ).is_some() { probe.mic_answered += 1; }
+    if ask(&mut probe, "headset mic mute", K64_CMD_GET_MIC_MUTE).is_some() { probe.mic_answered += 1; }
+    if ask(&mut probe, "sidetone enable", K64_CMD_GET_SIDETONE_ENABLE).is_some() { probe.mic_answered += 1; }
+    if ask(&mut probe, "sidetone level", K64_CMD_GET_SIDETONE_LEVEL).is_some() { probe.mic_answered += 1; }
+    if ask(&mut probe, "battery", 0x21).is_some() { /* informational */ }
+    match crate::driver::thx::read_kraken_thx(spec.pid) {
+        Ok(thx) => probe.thx_container = Some(thx.container_id.clone()),
+        Err(e) => probe.thx_error = Some(e),
+    }
+    probe
+}
+
+/// Probe one connected Razer device: Kraken 64-byte GET probe, or a 90-byte firmware feature
+/// GET for other models. Read-only; no writes.
+pub fn probe_device_readonly(iface: &HidInterface, spec: &DeviceSpec, seq_base: u8) -> DeviceProbe {
+    if k64_pid_supported(spec.pid) {
+        return probe_k64_device(iface, spec, seq_base);
+    }
+    let mut probe = DeviceProbe {
+        pid: spec.pid,
+        name: spec.name.clone(),
+        interface_path: iface.device_path.clone(),
+        protocol: "Razer 90-byte feature reports (GET only)".into(),
+        ..DeviceProbe::default()
+    };
+    let tx = if spec.pid == 0x028D { 0x1F } else { 0x1F };
+    match get_firmware(tx).and_then(|r| {
+        let bytes = r.to_bytes();
+        platform::hid_exchange(&iface.device_path, &bytes).map(|rx| RazerReport::from_bytes(&rx)).map_err(|e| e.to_string())
+    }) {
+        Ok(resp) => {
+            let ok = resp.status == STATUS_SUCCESS && resp.crc_valid();
+            probe.answers.push(ProbeAnswer {
+                label: "firmware".into(),
+                command: 0x00,
+                data: ok.then(|| resp.response_args().to_vec()),
+                error: if ok { None } else { Some(format!("reply status 0x{:02X}", resp.status)) },
+            });
+            probe.lighting_answered = spec.capabilities.lighting;
+        }
+        Err(e) => probe.answers.push(ProbeAnswer {
+            label: "firmware".into(),
+            command: 0x00,
+            data: None,
+            error: Some(e),
+        }),
+    }
+    probe
 }
 
 /// True when the model is a keyboard, keypad or mouse: these use the OpenRazer facts table.

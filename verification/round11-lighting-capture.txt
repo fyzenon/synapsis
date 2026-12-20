@@ -1,0 +1,46 @@
+SYNAPSIS ROUND 11 - WIRED KRAKEN V4 (0x056B) LIGHTING CAPTURE (STATIC AND SPECTRUM)
+==============================================================================
+
+Build tested (shipped binary): dist/synapsis.exe
+  Size:   11588608 bytes
+  SHA256: fd1dabf17dbb790a00bc55002397165cfd2cc360b8f6b820d3571c11c1f3f3f5
+Capture time: 2026-12-19 20:58:01 (local)
+Device: Razer Kraken V4 (Wired), USB PID 0x056B, 9 LEDs, 64-byte HID reports
+Application: dist/synapsis.exe, Chroma Effects page, target "Razer Kraken V4 (Wired)"
+Session: one live held wired session; effects fired with the app's own "Push to device" button
+  and streamed by the app at 25 fps. Headset was not unplugged. Brightness 100%, colour #44F08A.
+Raw logs kept for audit:
+  verification/round11-lighting-capture-raw-synapsis.log
+  verification/round11-lighting-capture-raw-frames.log
+Screenshots:
+  screenshots/round11-1280x720-effects-static.png
+  screenshots/round11-1280x720-effects-spectrum.png
+
+==============================================================================
+CHECKS
+  CHECK                                                         RESULT  EVIDENCE
+  Static sends exactly one LED frame                            PASS    1 direct frame; 0 stream frames; 0xC0 accepted=True
+  Spectrum LED0 is #FF0000 and hue spans 280 deg                PASS    LED0 #FF0000; span 280.00 deg
+  Spectrum streams about 25 fps with every frame different      PASS    82 frames; 25.00 fps; 81/81 transitions differ
+
+STATIC
+==============================================================================
+  Direct push frame #0: #44F08A #44F08A #44F08A #44F08A #44F08A #44F08A #44F08A #44F08A #44F08A
+  Effect command 0xC0 accepted: True
+  LED frames sent in window: 1
+  Check: exactly one LED frame -> PASS
+
+==============================================================================
+SPECTRUM CYCLING
+==============================================================================
+  Push frame #0 LEDs in wire order: #FF0000 #FF9500 #D4FF00 #40FF00 #00FF55 #00FFEA #007FFF #1500FF #AA00FF
+  Push frame #0 LED0: #FF0000
+  LED frames in window: 82 (push frame #0 + 81 stream frames)
+  Interval: mean 40.00 ms, min 38.0 ms, max 45.0 ms (scheduled 40 ms / 25 fps)
+  Measured stream rate: 25.00 fps
+  Consecutive frames differ: 81 / 81 transitions
+  Hues (deg): 0.00, 35.06, 70.12, 104.94, 140.00, 175.06, 210.12, 244.94, 280.00
+  Total hue span LED0->LED8: 280.00 deg (expected 280.00 = 280/360 turn)
+  LED0 pure red #FF0000: YES
+  Check: LED0 pure red and 280-degree hue span -> PASS
+  Check: stream about 25 fps and every frame differs -> PASS

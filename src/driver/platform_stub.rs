@@ -2,6 +2,11 @@
 
 pub const LIVE_TRANSPORT_SUPPORTED: bool = false;
 
+/// Non-Windows stub: handle counts are Windows only.
+pub fn process_handle_count() -> Option<u32> {
+    None
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct HidInterface {

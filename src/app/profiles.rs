@@ -402,8 +402,16 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         app.profile_reason = "Loaded by hand from the Profiles page.".into();
         if let Some(report) = app.load_profile(&p.id) {
             let (sent, skipped, failed) = report.counts();
+            let waiting = if app.dongle_pending.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " Waiting for a linked headset on the 0x056C dongle: {} (the full list is in the per-device report below).",
+                    app.dongle_pending.join(", ")
+                )
+            };
             let msg = format!(
-                "Profile '{}' loaded: {sent} sent, {skipped} skipped, {failed} failed. The per-device report is below.",
+                "Profile '{}' loaded: {sent} sent, {skipped} skipped, {failed} failed.{waiting} The per-device report is below.",
                 p.name
             );
             if failed > 0 {

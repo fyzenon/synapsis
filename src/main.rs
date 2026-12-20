@@ -51,6 +51,18 @@ CHECKS (not features; see README section Checks):
     --hid-snapshot-capture <PATH>
                          Write the current read-only HID enumeration (with report
                          caps) to PATH as JSON for the snapshot check hook.
+    --probe-devices      Read-only GET probe of each connected Razer device
+                         (lighting, brightness, chroma, audio, mic, THX, EQ)
+                         and print one report block per device.
+    --handle-loop-check  Open and close the real wired Kraken device path 300
+                         times in live mode, pushing Static each time. Fails on
+                         any push error or process handle leak (prints before
+                         and after handle counts).
+    --inject-dongle-link <linked|unlinked|real>
+                         Check hook: write or clear the dongle link override file
+                         in the data folder so the running app sees GET 0x20
+                         change without a second headset. Leave it cleared in
+                         normal use.
 
 ENVIRONMENT:
     SYNAPSIS_RENDERER    wgpu (default on Windows: Vulkan in this build; Direct3D 12
@@ -155,6 +167,39 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 } else {
                     ExitCode::from(1)
+                };
+            }
+            "--probe-devices" => {
+                return if probe_devices() { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            "--handle-loop-check" => {
+                return if handle_loop_check() { ExitCode::SUCCESS } else { ExitCode::from(1) };
+            }
+            "--inject-dongle-link" => {
+                let arg = args.get(i + 1).cloned().unwrap_or_default().to_ascii_lowercase();
+                let file = data_dir.join("dongle-link-hook.txt");
+                let res = match arg.as_str() {
+                    "linked" => std::fs::write(&file, "linked\n").map(|_| format!("Dongle link hook set to linked (file {}).", file.display())).map_err(|e| e.to_string()),
+                    "unlinked" | "notlinked" => std::fs::write(&file, "unlinked\n").map(|_| format!("Dongle link hook set to unlinked (file {}).", file.display())).map_err(|e| e.to_string()),
+                    "real" | "clear" | "none" => match std::fs::remove_file(&file) {
+                        Ok(()) => Ok(format!("Dongle link hook cleared ({} removed).", file.display())),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok("Dongle link hook was already cleared.".to_string()),
+                        Err(e) => Err(e.to_string()),
+                    },
+                    _ => {
+                        eprintln!("--inject-dongle-link needs 'linked', 'unlinked' or 'real'.");
+                        return ExitCode::from(2);
+                    }
+                };
+                return match res {
+                    Ok(msg) => {
+                        println!("{msg}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("Dongle link hook failed: {err}");
+                        ExitCode::from(1)
+                    }
                 };
             }
             other => {
@@ -459,6 +504,136 @@ fn capture_hid_snapshot(path: PathBuf) -> bool {
     }
 }
 
+/// Read-only probe of each connected Razer device. Prints one block per PID with the answers
+/// from the safe GET command set and the THX container from the THX V3 read.
+fn probe_devices() -> bool {
+    println!("Synapsis {} - connected Razer device probe (read-only GET commands)", env!("CARGO_PKG_VERSION"));
+    if !driver::platform::live_transport_supported() {
+        println!("Live HID transport is not available on this OS.");
+        return false;
+    }
+    let mut scan_engine = DriverEngine::new();
+    scan_engine.rescan_interfaces();
+    scan_engine.describe_interfaces();
+    let ifaces = scan_engine.interfaces.clone();
+    let mut pids: Vec<u16> = ifaces.iter().filter(|i| i.vendor_id == 0x1532 && i.product_id != 0).map(|i| i.product_id).collect();
+    pids.sort_unstable();
+    pids.dedup();
+    if pids.is_empty() {
+        println!("No connected Razer devices found.");
+        return true;
+    }
+    for pid in pids {
+        let matching: Vec<_> = ifaces.iter().filter(|i| i.vendor_id == 0x1532 && i.product_id == pid).cloned().collect();
+        let best = matching
+            .iter()
+            .max_by_key(|i| {
+                if i.usage_page == driver::protocol::K64_VENDOR_USAGE_PAGE && i.usage == driver::protocol::K64_VENDOR_USAGE { 3 }
+                else if i.feature_report_len >= 90 { 2 }
+                else if i.feature_report_len > 0 { 1 }
+                else { 0 }
+            })
+            .cloned();
+        let Some(iface) = best else { continue };
+        let spec = match catalog::spec_for_pid(pid) {
+            Some(s) => s,
+            None => {
+                let mut s = catalog::generic_spec(pid, DeviceCategory::Other);
+                if iface.product.trim().to_ascii_lowercase().starts_with("razer") {
+                    s.name = iface.product.trim().to_string();
+                }
+                s.catalog_source = "Unknown Razer HID - generic controls".into();
+                s
+            }
+        };
+        let probe = driver::probe_device_readonly(&iface, &spec, 0x10);
+        println!("=== Device: {} 0x{:04X} ===", spec.name, pid);
+        println!("Interface: {} (usage 0x{:04X}:0x{:04X}, feature {} bytes)", iface.device_path, iface.usage_page, iface.usage, iface.feature_report_len);
+        println!("Protocol: {}", probe.protocol);
+        for a in &probe.answers {
+            match (&a.data, &a.error) {
+                (Some(d), _) => println!("  [ANSWER] {} (cmd 0x{:02X}): {}", a.label, a.command, d.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")),
+                (None, Some(e)) => println!("  [NO ANSWER] {} (cmd 0x{:02X}): {e}", a.label, a.command),
+                _ => {}
+            }
+        }
+        println!("  Lighting/chroma answered: {} (chroma {:?}, brightness {:?})", probe.lighting_answered, probe.chroma, probe.brightness);
+        println!("  Audio answers: {} | Mic answers: {}", probe.audio_answered, probe.mic_answered);
+        match (&probe.thx_container, &probe.thx_error) {
+            (Some(c), _) => println!("  THX container: {c}"),
+            (None, Some(e)) => println!("  THX container: unavailable ({e})"),
+            _ => {}
+        }
+        if let Some(reason) = &probe.stop_reason {
+            println!("  Stop: {reason}");
+        }
+        println!("  Tabs from probe: {:?}", synapsis::app::visible_detail_tabs_with_probe(&spec, Some(&probe)));
+        println!();
+    }
+    driver::thx::shutdown();
+    true
+}
+
+/// Live handle-loop check: 300 opens/sends/closes of the real wired Kraken vendor collection.
+fn handle_loop_check() -> bool {
+    println!("Synapsis {} - live device handle loop check (300 opens/closes with a real push)", env!("CARGO_PKG_VERSION"));
+    if !driver::platform::live_transport_supported() {
+        println!("Live HID transport is not available on this OS.");
+        return false;
+    }
+    let mut engine = DriverEngine::new();
+    engine.rescan_interfaces();
+    engine.describe_interfaces();
+    let ifaces = engine.interfaces.clone();
+    let wired = ifaces.iter().find(|i| {
+        i.vendor_id == 0x1532
+            && matches!(i.product_id, 0x056B | 0x0567 | 0x0587)
+            && i.usage_page == driver::protocol::K64_VENDOR_USAGE_PAGE
+            && i.usage == driver::protocol::K64_VENDOR_USAGE
+    }).cloned();
+    let Some(iface) = wired else {
+        println!("FAIL: no wired Kraken V4 vendor collection found; connect a wired headset and run again.");
+        return false;
+    };
+    let spec = match catalog::spec_for_pid(iface.product_id) {
+        Some(s) => s,
+        None => {
+            println!("FAIL: no catalog spec for PID 0x{:04X}.", iface.product_id);
+            return false;
+        }
+    };
+    let mut data = AppData::default();
+    let key = format!("det-{:04X}", spec.pid);
+    let settings = data.settings_for_device(&key, &spec).clone();
+    let before = driver::platform::process_handle_count();
+    let mut ok = 0usize;
+    let mut failures = 0usize;
+    let mut first_err: Option<String> = None;
+    let iterations = 300usize;
+    for i in 0..iterations {
+        engine.k64_reset_session();
+        match engine.apply_lighting(&spec, &settings, Some(&iface), &data) {
+            Ok(_) => ok += 1,
+            Err(e) => {
+                failures += 1;
+                if first_err.is_none() { first_err = Some(format!("iteration {}: {e}", i + 1)); }
+            }
+        }
+        engine.k64_reset_session();
+    }
+    engine.k64_reset_session();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let after = driver::platform::process_handle_count();
+    let delta = match (before, after) { (Some(b), Some(a)) => Some(a as i64 - b as i64), _ => None };
+    println!("Device: {} 0x{:04X} ({})", spec.name, spec.pid, iface.device_path);
+    println!("Iterations: {iterations}; pushes passed: {ok}; push failures: {failures}");
+    if let Some(e) = &first_err { println!("First push error: {e}"); }
+    println!("Process handles before: {}; after: {}; delta: {}", before.map(|v| v.to_string()).unwrap_or_else(|| "n/a".into()), after.map(|v| v.to_string()).unwrap_or_else(|| "n/a".into()), delta.map(|v| v.to_string()).unwrap_or_else(|| "n/a".into()));
+    let leaked = delta.map(|d| d > 0).unwrap_or(true);
+    println!("{}", if failures == 0 && !leaked { "PASS: no push failure and no handle leak." } else if failures > 0 { "FAIL: a push threw." } else { "FAIL: handle count grew (handle leak)." });
+    failures == 0 && !leaked
+}
+
 /// Check hook (not a feature): prove the hotplug watch path without unplugging hardware.
 /// Starts the same HID device watcher the GUI uses, sends synthetic WM_DEVICECHANGE
 /// arrival and removal events to its window and confirms the watcher receives both.
@@ -684,6 +859,23 @@ fn self_check() -> bool {
                 && t.first() == Some(&DeviceDetailTab::Lighting)
         }).unwrap_or(false);
     check(&mut results, tabs_ok, "device tabs: Kraken V4 shows Lighting, Audio, Mic, Info (no empty Performance/Controls); keyboards keep Performance and Controls");
+    let link_cmd_ok = driver::protocol::K64_CMD_GET_LINK == 0x20
+        && driver::protocol::K64_CMD_GET_CHROMA == 0x40
+        && driver::protocol::K64_CMD_GET_BRIGHTNESS == 0x41;
+    check(&mut results, link_cmd_ok, "probe command ids: link 0x20, chroma 0x40, brightness 0x41");
+    let probe_tab_ok = catalog::spec_for_pid(0x056B)
+        .map(|s| {
+            let mut p = driver::DeviceProbe::default();
+            p.lighting_answered = true;
+            p.audio_answered = 2;
+            let tabs = synapsis::app::visible_detail_tabs_with_probe(&s, Some(&p));
+            let none = driver::DeviceProbe::default();
+            let hidden = synapsis::app::visible_detail_tabs_with_probe(&s, Some(&none));
+            tabs == vec![synapsis::app::DeviceDetailTab::Lighting, synapsis::app::DeviceDetailTab::Audio, synapsis::app::DeviceDetailTab::Info]
+                && hidden == vec![synapsis::app::DeviceDetailTab::Info]
+        })
+        .unwrap_or(false);
+    check(&mut results, probe_tab_ok, "probe-driven tabs: answered services show, unanswered tabs stay hidden, Info is the fallback");
 
     // Keyboard and mouse protocol facts from public OpenRazer tables.
     let kb_static = EffectSpec::preset(EffectKind::Static);

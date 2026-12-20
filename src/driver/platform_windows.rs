@@ -21,16 +21,16 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DBT_DEVICEARRIVAL,
     DBT_DEVICEREMOVECOMPLETE, DBT_DEVNODES_CHANGED, DBT_DEVTYP_DEVICEINTERFACE, DEVICE_NOTIFY_WINDOW_HANDLE,
-    DEV_BROADCAST_DEVICEINTERFACE_W, FindWindowExW, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
+    DEV_BROADCAST_DEVICEINTERFACE_W, FindWindowW, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
     GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterDeviceNotificationW, SendMessageW, SetWindowLongPtrW, TranslateMessage, UnregisterDeviceNotification,
-    GWLP_USERDATA, HWND_MESSAGE, MSG, WM_CLOSE, WM_DEVICECHANGE, WM_DESTROY, WNDCLASSW,
+    GWLP_USERDATA, MSG, WM_CLOSE, WM_DEVICECHANGE, WM_DESTROY, WNDCLASSW,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
-use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, GetProcessHandleCount, WaitForSingleObject};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -38,6 +38,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub const RAZER_VENDOR_ID: u16 = 0x1532;
 pub const LIVE_TRANSPORT_SUPPORTED: bool = true;
+
+/// Current process handle count, used by the live handle-loop check to detect leaks.
+pub fn process_handle_count() -> Option<u32> {
+    let mut count: u32 = 0;
+    let ok = unsafe { GetProcessHandleCount(GetCurrentProcess(), &mut count) };
+    if ok != 0 { Some(count) } else { None }
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -849,6 +856,9 @@ fn run_device_watch(
             lpszClassName: class_name.as_ptr(),
         };
         RegisterClassW(&wc);
+        // Hidden top-level window (not shown, no taskbar button): Windows delivers real HID
+        // device-interface notifications and broadcast WM_DEVICECHANGE here. A message-only
+        // window is not a top-level window, so device broadcasts are not guaranteed there.
         let hwnd = CreateWindowExW(
             0,
             class_name.as_ptr(),
@@ -858,7 +868,7 @@ fn run_device_watch(
             0,
             0,
             0,
-            HWND_MESSAGE,
+            std::ptr::null_mut(),
             null_mut(),
             hinstance,
             null(),
@@ -964,7 +974,7 @@ impl Drop for DeviceWatcher {
 pub fn inject_device_event(event: DeviceEvent) -> Result<(), String> {
     unsafe {
         let class_name: Vec<u16> = WATCH_CLASS.encode_utf16().chain(std::iter::once(0)).collect();
-        let hwnd = FindWindowExW(HWND_MESSAGE, null_mut(), class_name.as_ptr(), null());
+        let hwnd = FindWindowW(class_name.as_ptr(), null());
         if hwnd.is_null() {
             return Err(format!("No running Synapsis device-watch window ('{WATCH_CLASS}') was found."));
         }

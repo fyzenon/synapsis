@@ -1348,6 +1348,9 @@ mod k64_tests {
         let on = k64_speaker_eq_status_frame(1, 0x80, true);
         assert_eq!((on[9], on[10], on[11], on[12], on[13]), (0x80, 0x9E, 0x00, 0x01, 0x01));
         assert_eq!(on[62], k64_checksum(&on));
+        assert_eq!(K64_CMD_GET_LINK, 0x20);
+        assert_eq!(K64_CMD_GET_CHROMA, 0x40);
+        assert_eq!(K64_CMD_GET_BRIGHTNESS, 0x41);
         assert_eq!(K64_CMD_GET_SPEAKER_EQ_STATUS, 0x1E);
         assert_eq!(K64_CMD_SET_SPEAKER_EQ_STATUS, 0x9E);
     }
@@ -1440,6 +1443,9 @@ pub const K64_CMD_GET_MIC_MUTE: u8 = 0x55;
 pub const K64_CMD_SET_MIC_MUTE: u8 = 0xE9;
 pub const K64_CMD_GET_SPEAKER_EQ_STATUS: u8 = 0x1E;
 pub const K64_CMD_SET_SPEAKER_EQ_STATUS: u8 = 0x9E;
+pub const K64_CMD_GET_LINK: u8 = 0x20;
+pub const K64_CMD_GET_CHROMA: u8 = 0x40;
+pub const K64_CMD_GET_BRIGHTNESS: u8 = 0x41;
 pub const K64_CMD_GET_GAME_CHAT: u8 = 0xE5;
 pub const K64_CMD_SET_GAME_CHAT: u8 = 0xE4;
 pub const K64_CMD_SET_EQ_PRESET: u8 = 0x93;

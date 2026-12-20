@@ -1,0 +1,11 @@
+Synapsis 0.1.0 - live device handle loop check (300 opens/closes with a real push)
+Device: Razer Kraken V4 (Wired) 0x056B (\\?\hid#vid_1532&pid_056b&mi_05&col04#9&3ff7c0e&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030})
+Iterations: 300; pushes passed: 300; push failures: 0
+Process handles before: 149; after: 149; delta: 0
+PASS: no push failure and no handle leak.
+
+--- Live app handle count around the loop check (final binary) ---
+GUI process: synapsis (window open on Chroma Effects, 1280x720, data dir /tmp/synapsis-r11-final1280)
+GUI handles before loop check: 1010
+GUI handles after loop check: 1011
+Loop check process handles before/after: see lines above (delta 0 expected).

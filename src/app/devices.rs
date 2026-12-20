@@ -477,7 +477,8 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     // Tabs: show only the tabs that have real content for this device. If the selected tab is
     // hidden for the new device or model, switch to the first visible tab (Lighting) so the
     // view never stays blank.
-    let visible_tabs = super::visible_detail_tabs(&spec);
+    let probe = app.device(&key).and_then(|d| d.probe.clone());
+    let visible_tabs = super::visible_detail_tabs_with_probe(&spec, probe.as_ref());
     if !visible_tabs.contains(&app.device_tab) {
         app.device_tab = visible_tabs.first().copied().unwrap_or(DeviceDetailTab::Lighting);
     }
@@ -1501,7 +1502,11 @@ fn audio_tab_kraken(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
     let caps = &spec.capabilities;
     let endpoint_block = app.engine.audio_endpoint_block(&app.data);
     let endpoint_map = crate::driver::audio_endpoints::endpoint_pid_supported(spec.pid);
-    let thx_ok = crate::driver::thx::thx_supported_pid(spec.pid);
+    let thx_ok = app
+        .device(key)
+        .and_then(|d| d.probe.clone())
+        .map(|p| p.thx_container.is_some())
+        .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
     let audio_guard_on = app.data.settings.audio_guard;
     let endpoints_paused = endpoint_block.is_some();
     let a = &mut settings.audio;
@@ -1742,7 +1747,11 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
     let caps = &spec.capabilities;
     let endpoint_block = app.engine.audio_endpoint_block(&app.data);
     let endpoint_map = crate::driver::audio_endpoints::endpoint_pid_supported(spec.pid);
-    let thx_ok = crate::driver::thx::thx_supported_pid(spec.pid);
+    let thx_ok = app
+        .device(key)
+        .and_then(|d| d.probe.clone())
+        .map(|p| p.thx_container.is_some())
+        .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
     let audio_guard_on = app.data.settings.audio_guard;
     let endpoints_paused = endpoint_block.is_some();
     let is_wireless = caps.wireless;

@@ -1,0 +1,5 @@
+Synapsis 0.1.0 - hotplug watch check (synthetic WM_DEVICECHANGE events delivered to the HID device-watch window)
+  [PASS] HID device-watch window is armed for device-interface notifications
+  [PASS] synthetic arrival event (DBT_DEVICEARRIVAL) was received by the watcher window
+  [PASS] synthetic removal event (DBT_DEVICEREMOVECOMPLETE) was received by the watcher window
+3 passed, 0 failed
