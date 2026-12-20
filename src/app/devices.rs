@@ -482,20 +482,28 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     if !visible_tabs.contains(&app.device_tab) {
         app.device_tab = visible_tabs.first().copied().unwrap_or(DeviceDetailTab::Lighting);
     }
+    // Razer device tab strip: selected tab is a solid green pill with dark text;
+    // unselected tabs are plain grey uppercase labels. Probe-driven tabs stay as they are.
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
         for tab in visible_tabs {
             let selected = app.device_tab == tab;
-            let (fill, stroke, fg) = if selected {
-                (Color32::from_rgb(17, 45, 34), Stroke::new(1.0_f32, ACCENT), ACCENT)
-            } else {
-                (SURFACE_2, Stroke::new(1.0_f32, BORDER), TEXT_DIM)
-            };
-            if ui.add(egui::Button::new(RichText::new(tab.label()).size(13.0).strong().color(fg)).fill(fill).stroke(stroke).corner_radius(8).min_size(egui::vec2(104.0, 32.0))).clicked() {
+            let (fill, fg) = if selected { (ACCENT, DARK_TEXT) } else { (Color32::TRANSPARENT, Color32::from_rgb(175, 175, 175)) };
+            if ui
+                .add(
+                    egui::Button::new(RichText::new(tab.label().to_ascii_uppercase()).size(11.0).strong().color(fg))
+                        .fill(fill)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(14)
+                        .min_size(egui::vec2(92.0, 28.0)),
+                )
+                .clicked()
+            {
                 app.device_tab = tab;
             }
         }
     });
-    ui.add_space(6.0);
+    ui.add_space(10.0);
 
     match app.device_tab {
         DeviceDetailTab::Lighting => lighting_tab(app, ui, &key, &spec, &mut dev),
@@ -553,8 +561,8 @@ fn tab_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     Frame::new()
         .fill(SURFACE)
         .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(16))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(18))
         .show(ui, add);
 }
 

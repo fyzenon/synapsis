@@ -1,0 +1,465 @@
+//! Windows tray icon, startup registration and main-window restore helpers.
+//!
+//! One tray icon is owned by a hidden message window on a background thread. A left click or
+//! double click sends `Open`; a right click shows a menu with exactly two commands:
+//! "Open Synapsis" and "Exit Synapsis". The menu is drawn by Windows, the icon is drawn here
+//! pixel by pixel (no Razer file is used).
+
+use std::sync::mpsc::Receiver;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayEvent {
+    Open,
+    Exit,
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::{Receiver, TrayEvent};
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null_mut;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::Mutex;
+    use std::thread;
+
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::{
+        DeleteDC, DeleteObject, GetDC, ReleaseDC, CreateBitmap, CreateCompatibleDC, CreateDIBSection, BITMAPINFO,
+        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    };
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+        KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, BringWindowToTop, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+        DestroyMenu, DestroyWindow, DispatchMessageW, EnumWindows, GetCursorPos, GetMessageW,
+        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        PostQuitMessage, PostMessageW, RegisterClassW, SetForegroundWindow, ShowWindow,
+        TrackPopupMenu, TranslateMessage, WNDCLASSW, HICON, HMENU, ICONINFO, MF_SEPARATOR,
+        MF_STRING, MSG, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+        WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WS_OVERLAPPED,
+    };
+
+    static TRAY_TX: Mutex<Option<Sender<TrayEvent>>> = Mutex::new(None);
+    const TRAY_CALLBACK: u32 = WM_APP + 1;
+    const CMD_OPEN: usize = 1;
+    const CMD_EXIT: usize = 2;
+    const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    const RUN_VALUE: &str = "Synapsis";
+
+    fn wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    unsafe fn send_event(ev: TrayEvent) {
+        if let Ok(guard) = TRAY_TX.lock() {
+            if let Some(tx) = guard.as_ref() {
+                let _ = tx.send(ev);
+            }
+        }
+    }
+
+    /// Draw the Synapsis tray icon: a rounded dark tile with a green ring and a small green
+    /// waveform mark. Pixels are written here, so no external image file is loaded.
+    unsafe fn make_icon() -> HICON {
+        let screen = GetDC(null_mut());
+        let mem = CreateCompatibleDC(screen);
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: 32,
+            biHeight: -32,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        };
+        let mut bits: *mut core::ffi::c_void = null_mut();
+        let hbm = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if hbm.is_null() || bits.is_null() {
+            if !mem.is_null() { DeleteDC(mem); }
+            if !screen.is_null() { ReleaseDC(null_mut(), screen); }
+            return null_mut();
+        }
+        let px = bits as *mut u8;
+        let mut mask_bits = [0u8; 128];
+        for y in 0..32usize {
+            for x in 0..32usize {
+                let dx = x as f32 - 15.5;
+                let dy = y as f32 - 15.5;
+                let corner = (x < 7 && y < 7) || (x > 24 && y < 7) || (x < 7 && y > 24) || (x > 24 && y > 24);
+                let rounded_corner = corner && {
+                    let cx = if x < 7 { 7.0 } else if x > 24 { 24.0 } else { x as f32 };
+                    let cy = if y < 7 { 7.0 } else if y > 24 { 24.0 } else { y as f32 };
+                    let ddx = x as f32 - cx;
+                    let ddy = y as f32 - cy;
+                    ddx * ddx + ddy * ddy > 36.0
+                };
+                let transparent = (x < 2 || x > 29 || y < 2 || y > 29) || rounded_corner;
+                let mut bgra = [0x0Au8, 0x0Au8, 0x0Au8, 0xFFu8];
+                let r = (dx * dx + dy * dy).sqrt();
+                if (9.0..=12.6).contains(&r) {
+                    bgra = [0x2C, 0xD6, 0x44, 0xFF];
+                }
+                // Small waveform bars inside the ring.
+                let inside = r < 7.5;
+                if inside && ((x >= 10 && x <= 11 && y >= 11 && y <= 20) || (x >= 15 && x <= 16 && y >= 9 && y <= 22) || (x >= 20 && x <= 21 && y >= 12 && y <= 19)) {
+                    bgra = [0x2C, 0xD6, 0x44, 0xFF];
+                }
+                if transparent {
+                    bgra = [0, 0, 0, 0];
+                    mask_bits[y * 4 + x / 8] |= 1 << (7 - (x % 8));
+                }
+                let idx = (y * 32 + x) * 4;
+                px.add(idx).write(bgra[0]);
+                px.add(idx + 1).write(bgra[1]);
+                px.add(idx + 2).write(bgra[2]);
+                px.add(idx + 3).write(bgra[3]);
+            }
+        }
+        let mask = CreateBitmap(32, 32, 1, 1, mask_bits.as_ptr() as *const core::ffi::c_void);
+        let ii = ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: hbm,
+        };
+        let icon = CreateIconIndirect(&ii);
+        DeleteObject(mask as _);
+        DeleteObject(hbm as _);
+        DeleteDC(mem);
+        ReleaseDC(null_mut(), screen);
+        icon
+    }
+
+    struct WindowSearch {
+        pid: u32,
+        found: Option<HWND>,
+    }
+
+    unsafe extern "system" fn enum_main_window(hwnd: HWND, lparam: LPARAM) -> i32 {
+        let search = &mut *(lparam as *mut WindowSearch);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != search.pid {
+            return 1;
+        }
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return 1;
+        }
+        let mut title = vec![0u16; len as usize + 1];
+        let copied = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+        if copied > 0 && String::from_utf16_lossy(&title[..copied as usize]) == "Synapsis" {
+            search.found = Some(hwnd);
+            return 0;
+        }
+        1
+    }
+
+    /// Show, restore and focus this process's main Synapsis window (even when it is hidden
+    /// in the tray or minimised).
+    pub fn show_main_window() -> bool {
+        let mut search = WindowSearch { pid: std::process::id(), found: None };
+        unsafe {
+            EnumWindows(Some(enum_main_window), &mut search as *mut WindowSearch as LPARAM);
+            if let Some(hwnd) = search.found {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    ShowWindow(hwnd, SW_SHOW);
+                }
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+                return true;
+            }
+        }
+        false
+    }
+
+    unsafe fn show_menu(hwnd: HWND) {
+        let menu: HMENU = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        let open = wide("Open Synapsis");
+        let exit = wide("Exit Synapsis");
+        AppendMenuW(menu, MF_STRING, CMD_OPEN, open.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
+        AppendMenuW(menu, MF_STRING, CMD_EXIT, exit.as_ptr());
+        let mut pt = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut pt);
+        SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+            pt.x,
+            pt.y,
+            0,
+            hwnd,
+            null_mut(),
+        ) as usize;
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        match cmd {
+            CMD_OPEN => {
+                show_main_window();
+                send_event(TrayEvent::Open);
+            }
+            CMD_EXIT => {
+                send_event(TrayEvent::Exit);
+                PostQuitMessage(0);
+            }
+            _ => {}
+        }
+    }
+
+    unsafe extern "system" fn tray_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        match msg {
+            TRAY_CALLBACK => {
+                match lparam as u32 {
+                    WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
+                        show_main_window();
+                        send_event(TrayEvent::Open);
+                    }
+                    WM_RBUTTONUP => show_menu(hwnd),
+                    _ => {}
+                }
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    pub fn spawn_tray() -> Result<Receiver<TrayEvent>, String> {
+        let (tx, rx) = mpsc::channel::<TrayEvent>();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        if let Ok(mut guard) = TRAY_TX.lock() {
+            *guard = Some(tx);
+        }
+        thread::Builder::new()
+            .name("synapsis-tray".into())
+            .spawn(move || unsafe {
+                let hinst = GetModuleHandleW(null_mut());
+                let class_name = wide("SynapsisTrayWindow");
+                let title = wide("Synapsis Tray");
+                let wc = WNDCLASSW {
+                    style: 0,
+                    lpfnWndProc: Some(tray_wndproc),
+                    cbClsExtra: 0,
+                    cbWndExtra: 0,
+                    hInstance: hinst,
+                    hIcon: null_mut(),
+                    hCursor: null_mut(),
+                    hbrBackground: null_mut(),
+                    lpszMenuName: null_mut(),
+                    lpszClassName: class_name.as_ptr(),
+                };
+                RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(
+                    0,
+                    class_name.as_ptr(),
+                    title.as_ptr(),
+                    WS_OVERLAPPED,
+                    0,
+                    0,
+                    0,
+                    0,
+                    null_mut(),
+                    null_mut(),
+                    hinst,
+                    null_mut(),
+                );
+                if hwnd.is_null() {
+                    let _ = ready_tx.send(Err("could not create tray window".into()));
+                    return;
+                }
+                let icon = make_icon();
+                let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+                nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                nid.hWnd = hwnd;
+                nid.uID = 1;
+                nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+                nid.uCallbackMessage = TRAY_CALLBACK;
+                nid.hIcon = icon;
+                let tip = wide("Synapsis");
+                for (i, ch) in tip.iter().take(127).enumerate() {
+                    nid.szTip[i] = *ch;
+                }
+                let added = Shell_NotifyIconW(NIM_ADD, &nid);
+                if added == 0 {
+                    let _ = ready_tx.send(Err("Shell_NotifyIconW failed".into()));
+                    DestroyWindow(hwnd);
+                    return;
+                }
+                let _ = ready_tx.send(Ok(()));
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+                if !icon.is_null() {
+                    DeleteObject(icon as _);
+                }
+                DestroyWindow(hwnd);
+            })
+            .map_err(|e| e.to_string())?;
+        match ready_rx.recv_timeout(std::time::Duration::from_secs(3)) {
+            Ok(Ok(())) => Ok(rx),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err("tray icon did not start in time".into()),
+        }
+    }
+
+    fn open_run_key(sam: u32, create: bool) -> Result<HKEY, String> {
+        let sub = wide(RUN_SUBKEY);
+        let mut hkey: HKEY = null_mut();
+        unsafe {
+            let err = if create {
+                let mut disp = 0u32;
+                RegCreateKeyExW(
+                    windows_sys::Win32::System::Registry::HKEY_CURRENT_USER,
+                    sub.as_ptr(),
+                    0,
+                    null_mut(),
+                    REG_OPTION_NON_VOLATILE,
+                    sam,
+                    null_mut(),
+                    &mut hkey,
+                    &mut disp,
+                )
+            } else {
+                RegOpenKeyExW(
+                    windows_sys::Win32::System::Registry::HKEY_CURRENT_USER,
+                    sub.as_ptr(),
+                    0,
+                    sam,
+                    &mut hkey,
+                )
+            };
+            if err != 0 {
+                return Err(format!("registry open failed ({err})"));
+            }
+        }
+        Ok(hkey)
+    }
+
+    /// Write or remove `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Synapsis`.
+    pub fn apply_autostart(enabled: bool) -> Result<(), String> {
+        let name = wide(RUN_VALUE);
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| format!("could not find exe path: {e}"))?;
+            let command = format!("\"{}\"", exe.display());
+            let data = wide(&command);
+            let hkey = open_run_key(KEY_SET_VALUE, true)?;
+            let err = unsafe {
+                RegSetValueExW(
+                    hkey,
+                    name.as_ptr(),
+                    0,
+                    REG_SZ,
+                    data.as_ptr() as *const u8,
+                    ((data.len().saturating_sub(1)) * 2) as u32,
+                )
+            };
+            unsafe { RegCloseKey(hkey) };
+            if err != 0 {
+                return Err(format!("registry write failed ({err})"));
+            }
+            return Ok(());
+        }
+        let mut hkey: HKEY = null_mut();
+        let sub = wide(RUN_SUBKEY);
+        let open_err = unsafe {
+            RegOpenKeyExW(
+                windows_sys::Win32::System::Registry::HKEY_CURRENT_USER,
+                sub.as_ptr(),
+                0,
+                KEY_SET_VALUE,
+                &mut hkey,
+            )
+        };
+        if open_err != 0 {
+            return Ok(()); // Key not present: nothing to remove.
+        }
+        let err = unsafe { RegDeleteValueW(hkey, name.as_ptr()) };
+        unsafe { RegCloseKey(hkey) };
+        if err != 0 && err != 2 {
+            return Err(format!("registry delete failed ({err})"));
+        }
+        Ok(())
+    }
+
+    /// True when the Run value exists and points at this executable.
+    pub fn autostart_registered() -> bool {
+        use windows_sys::Win32::System::Registry::{RegQueryValueExW, KEY_READ};
+        let name = wide(RUN_VALUE);
+        let hkey = match open_run_key(KEY_READ, false) {
+            Ok(k) => k,
+            Err(_) => return false,
+        };
+        let mut ty = 0u32;
+        let mut size = 0u32;
+        let err = unsafe {
+            RegQueryValueExW(hkey, name.as_ptr(), null_mut(), &mut ty, null_mut(), &mut size)
+        };
+        if err != 0 || size == 0 {
+            unsafe { RegCloseKey(hkey) };
+            return false;
+        }
+        let mut buf = vec![0u8; size as usize];
+        let err = unsafe {
+            RegQueryValueExW(
+                hkey,
+                name.as_ptr(),
+                null_mut(),
+                &mut ty,
+                buf.as_mut_ptr(),
+                &mut size,
+            )
+        };
+        unsafe { RegCloseKey(hkey) };
+        if err != 0 {
+            return false;
+        }
+        let u16s: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let value = String::from_utf16_lossy(&u16s);
+        let own = std::env::current_exe().map(|p| p.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        !own.is_empty() && value.to_ascii_lowercase().contains(&own)
+    }
+}
+
+#[cfg(windows)]
+pub use imp::{apply_autostart, autostart_registered, show_main_window, spawn_tray};
+
+#[cfg(not(windows))]
+mod imp {
+    use super::{Receiver, TrayEvent};
+    pub fn spawn_tray() -> Result<Receiver<TrayEvent>, String> {
+        Err("tray is available on Windows only".into())
+    }
+    pub fn apply_autostart(_enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn autostart_registered() -> bool {
+        false
+    }
+    pub fn show_main_window() -> bool {
+        true
+    }
+}
+
+#[cfg(not(windows))]
+pub use imp::{apply_autostart, autostart_registered, show_main_window, spawn_tray};

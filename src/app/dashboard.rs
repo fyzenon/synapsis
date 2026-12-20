@@ -80,9 +80,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         ui.vertical(|ui| {
             ui.set_width(hero_w);
             let hero = Frame::new()
-                .fill(Color32::from_rgb(13, 20, 31))
+                .fill(SURFACE)
                 .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(14))
+                .corner_radius(CornerRadius::same(6))
                 .inner_margin(Margin::same(20))
                 .show(ui, |ui| {
                     ui.set_width(hero_w - 40.0);

@@ -36,8 +36,10 @@ OPTIONS:
     --data-dir <PATH>    Use PATH for Synapsis state instead of the default
                          (SYNAPSIS_DATA_DIR, else %APPDATA%/Synapsis).
     --page <NAME>        Start the GUI on a page: dashboard, devices, effects,
-                         studio, macros, linked, profiles, connect,
+                         studio, performance, macros, linked, profiles, connect,
                          driver-lab or settings.
+    --hidden             Start with only the tray icon (window hidden). Same as the
+                         Settings > Start hidden in the tray option for one launch.
 
 CHECKS (not features; see README section Checks):
     --watch-check        Headless check of the live hotplug watch: starts the HID
@@ -97,6 +99,7 @@ fn main() -> ExitCode {
     let data_dir = data_dir_from_args(&args);
     console::prepare(&args, &data_dir.join("synapsis.log"));
     let mut start_page: Option<String> = None;
+    let mut start_hidden = false;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -124,6 +127,9 @@ fn main() -> ExitCode {
                     eprintln!("--page needs a page name.");
                     return ExitCode::from(2);
                 }
+            }
+            "--hidden" => {
+                start_hidden = true;
             }
             "--self-check" => {
                 return if self_check() { ExitCode::SUCCESS } else { ExitCode::from(1) };
@@ -213,9 +219,28 @@ fn main() -> ExitCode {
     if let Some(page) = start_page {
         std::env::set_var("SYNAPSIS_START_PAGE", page);
     }
+    // Start hidden with only the tray icon when --hidden is given, or when the saved
+    // "Start hidden in the tray" setting is ON and no explicit --page launch was requested.
+    if !start_hidden && !args.iter().any(|a| a == "--page") {
+        let saved = Store::new(data_dir.clone()).load();
+        if saved.settings.start_hidden_in_tray {
+            start_hidden = true;
+        }
+    }
+    if start_hidden {
+        std::env::set_var("SYNAPSIS_START_HIDDEN", "1");
+    }
     // One GUI instance per Windows session: a second launch raises the first window and exits
     // without creating a second window or a second HID session. CLI flags returned above.
     if !single_instance::acquire() {
+        let line = format!(
+            "Second launch (pid {}) detected the running Synapsis instance and brought the existing window to the front; no second window or HID session was opened.\n",
+            std::process::id()
+        );
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("synapsis.log")) {
+            let _ = f.write_all(line.as_bytes());
+        }
         eprintln!("Synapsis is already running. The existing window was brought to the front; no second HID session was opened.");
         return ExitCode::SUCCESS;
     }
@@ -323,13 +348,17 @@ fn desktop_bounds() -> (f32, f32, f32, f32) {
     (0.0, 0.0, 1920.0, 1080.0)
 }
 
-fn native_options(renderer: eframe::Renderer, window: Option<WindowState>) -> eframe::NativeOptions {
+fn native_options(renderer: eframe::Renderer, window: Option<WindowState>, hidden: bool) -> eframe::NativeOptions {
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])
         .with_title("Synapsis")
-        .with_app_id("synapsis");
+        .with_app_id("synapsis")
+        .with_visible(!hidden);
     viewport = match window {
-        Some(ws) => viewport.with_inner_size([ws.width, ws.height]).with_position([ws.x, ws.y]),
+        Some(ws) => viewport
+            .with_inner_size([ws.width, ws.height])
+            .with_position([ws.x, ws.y])
+            .with_maximized(ws.maximized),
         None => viewport.with_inner_size([DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT]),
     };
     let mut options = eframe::NativeOptions {
@@ -369,11 +398,12 @@ fn run_gui(data_dir: PathBuf) -> Result<(), String> {
     };
     let mut errors: Vec<String> = Vec::new();
     let window = saved_window_geometry(&data_dir);
+    let hidden = std::env::var("SYNAPSIS_START_HIDDEN").ok().as_deref() == Some("1");
     for renderer in order {
         let dir = data_dir.clone();
         let result = eframe::run_native(
             "Synapsis",
-            native_options(renderer, window),
+            native_options(renderer, window, hidden),
             Box::new(move |cc| Ok(Box::new(synapsis::app::SynapsisApp::new(cc, dir, window)))),
         );
         match result {
@@ -505,7 +535,8 @@ fn capture_hid_snapshot(path: PathBuf) -> bool {
 }
 
 /// Read-only probe of each connected Razer device. Prints one block per PID with the answers
-/// from the safe GET command set and the THX container from the THX V3 read.
+/// from the safe GET command set and the THX container from Windows audio endpoints only
+/// (no THX DLL load, no capture binding, no microphone access).
 fn probe_devices() -> bool {
     println!("Synapsis {} - connected Razer device probe (read-only GET commands)", env!("CARGO_PKG_VERSION"));
     if !driver::platform::live_transport_supported() {

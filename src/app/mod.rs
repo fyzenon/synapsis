@@ -8,6 +8,7 @@ mod driver_lab;
 mod effects;
 mod linked;
 mod macros;
+mod performance;
 mod profiles;
 mod settings;
 mod studio;
@@ -20,7 +21,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, ComboBox, CornerRadius, FontFamily, Frame, Id, Layout,
+    self, Align, Align2, Button, Color32, ComboBox, CornerRadius, FontId, Frame, Id, Layout,
     Margin, Order, RichText, ScrollArea, Sense, Stroke, TopBottomPanel,
 };
 
@@ -46,6 +47,7 @@ pub enum Page {
     Devices,
     Effects,
     Studio,
+    Performance,
     Macros,
     Linked,
     Profiles,
@@ -57,13 +59,59 @@ pub enum Page {
 impl Page {
     pub const GROUPS: [(&'static str, &'static [Page]); 4] = [
         (
-            "CONTROL",
-            &[Page::Dashboard, Page::Devices, Page::Effects, Page::Studio],
+            "SYNAPSE",
+            &[Page::Dashboard, Page::Devices, Page::Linked],
         ),
-        ("AUTOMATION", &[Page::Macros, Page::Linked, Page::Profiles]),
-        ("ECOSYSTEM", &[Page::Connect]),
-        ("SYSTEM", &[Page::DriverLab, Page::Settings]),
+        ("CHROMA", &[Page::Effects, Page::Studio, Page::Connect]),
+        ("PERFORMANCE", &[Page::Performance]),
+        ("AUTOMATION & SYSTEM", &[Page::Profiles, Page::Macros, Page::DriverLab]),
     ];
+
+    #[allow(dead_code)]
+    pub fn top_tabs() -> [(Page, &'static str); 7] {
+        [
+            (Page::Dashboard, "SYNAPSE"),
+            (Page::Devices, "DEVICES"),
+            (Page::Linked, "LINKED GAMES"),
+            (Page::Effects, "CHROMA"),
+            (Page::Studio, "STUDIO"),
+            (Page::Performance, "PERFORMANCE"),
+            (Page::Settings, "SETTINGS"),
+        ]
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dashboard => "dashboard",
+            Self::Devices => "devices",
+            Self::Effects => "effects",
+            Self::Studio => "studio",
+            Self::Performance => "performance",
+            Self::Macros => "macros",
+            Self::Linked => "linked",
+            Self::Profiles => "profiles",
+            Self::Connect => "connect",
+            Self::DriverLab => "driver-lab",
+            Self::Settings => "settings",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Page> {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "dashboard" => Some(Page::Dashboard),
+            "devices" => Some(Page::Devices),
+            "effects" | "chroma" => Some(Page::Effects),
+            "studio" => Some(Page::Studio),
+            "performance" | "booster" => Some(Page::Performance),
+            "macros" => Some(Page::Macros),
+            "linked" => Some(Page::Linked),
+            "profiles" => Some(Page::Profiles),
+            "connect" => Some(Page::Connect),
+            "driver-lab" | "driverlab" | "lab" => Some(Page::DriverLab),
+            "settings" => Some(Page::Settings),
+            _ => None,
+        }
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -71,6 +119,7 @@ impl Page {
             Self::Devices => "Devices",
             Self::Effects => "Chroma Effects",
             Self::Studio => "Chroma Studio",
+            Self::Performance => "Performance",
             Self::Macros => "Macros",
             Self::Linked => "Linked Games",
             Self::Profiles => "Profiles",
@@ -82,11 +131,12 @@ impl Page {
 
     pub fn code(self) -> &'static str {
         match self {
-            Self::Dashboard => "DB",
-            Self::Devices => "DV",
-            Self::Effects => "FX",
+            Self::Dashboard => "DA",
+            Self::Devices => "DE",
+            Self::Effects => "CH",
             Self::Studio => "ST",
-            Self::Macros => "MC",
+            Self::Performance => "PF",
+            Self::Macros => "MA",
             Self::Linked => "LG",
             Self::Profiles => "PR",
             Self::Connect => "CN",
@@ -101,6 +151,7 @@ impl Page {
             Self::Devices => "Hardware",
             Self::Effects => "Quick lighting",
             Self::Studio => "Layered lighting",
+            Self::Performance => "Game booster",
             Self::Macros => "Automation",
             Self::Linked => "Automation",
             Self::Profiles => "Workspace",
@@ -621,6 +672,12 @@ pub struct SynapsisApp {
     window_state: WindowState,
     window_dirty: bool,
     window_last_save: Instant,
+    /// Tray icon events (Open / Exit) from the hidden tray window thread.
+    tray_rx: Option<Receiver<crate::tray::TrayEvent>>,
+    /// True only after the tray menu's Exit Synapsis command (or OS shutdown) allows the
+    /// window to close for real; a normal close button press hides to the tray instead.
+    allow_exit: bool,
+    pub start_hidden_startup: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -782,6 +839,21 @@ impl SynapsisApp {
             .map(|p| p.id.clone())
             .unwrap_or_else(|| data.active_profile_id.clone());
 
+        let tray_rx = match crate::tray::spawn_tray() {
+            Ok(rx) => {
+                engine.log(LogLevel::Info, "Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).");
+                Some(rx)
+            }
+            Err(err) => {
+                engine.log(LogLevel::Warn, format!("Tray: icon could not start: {err}"));
+                None
+            }
+        };
+        let start_hidden_startup = std::env::var("SYNAPSIS_START_HIDDEN").ok().as_deref() == Some("1");
+        if start_hidden_startup {
+            engine.log(LogLevel::Info, "Tray: started hidden in the tray (window not shown; use the tray icon or a second launch to open).");
+        }
+
         let mut app = Self {
             data,
             store,
@@ -848,29 +920,23 @@ impl SynapsisApp {
             window_state,
             window_dirty: false,
             window_last_save: Instant::now(),
+            tray_rx,
+            allow_exit: false,
+            start_hidden_startup,
         };
         app.profiles_selected = app.data.active_profile_id.clone();
         app.linked_profile = app.data.active_profile_id.clone();
         app.macros_selected = app.data.macros.first().map(|m| m.id.clone());
         app.rebuild_devices();
         app.studio_selected_layer = app.data.studio.layers.first().map(|l| l.id.clone());
-        if let Ok(page) = std::env::var("SYNAPSIS_START_PAGE") {
-            let page = match page.to_ascii_lowercase().as_str() {
-                "dashboard" => Some(Page::Dashboard),
-                "devices" => Some(Page::Devices),
-                "effects" => Some(Page::Effects),
-                "studio" => Some(Page::Studio),
-                "macros" => Some(Page::Macros),
-                "linked" => Some(Page::Linked),
-                "profiles" => Some(Page::Profiles),
-                "connect" => Some(Page::Connect),
-                "driver-lab" | "driverlab" | "lab" => Some(Page::DriverLab),
-                "settings" => Some(Page::Settings),
-                _ => None,
-            };
-            if let Some(p) = page {
-                app.navigate(p);
-            }
+        // Page order on open: explicit --page first, else the last page saved by navigate().
+        let requested = std::env::var("SYNAPSIS_START_PAGE")
+            .ok()
+            .and_then(|p| Page::from_key(&p))
+            .or_else(|| Page::from_key(&app.data.settings.last_page));
+        if let Some(p) = requested {
+            app.navigate(p);
+            app.engine.log(LogLevel::Info, format!("UI: opened page '{}'.", p.key()));
         }
         app
     }
@@ -930,6 +996,10 @@ impl SynapsisApp {
         }
         if page != self.page {
             self.page = page;
+            if self.data.settings.last_page != page.key() {
+                self.data.settings.last_page = page.key().to_string();
+                self.dirty();
+            }
         }
         // Animated Kraken frames stream only while the lighting pages are open.
         if !matches!(page, Page::Devices | Page::Effects) {
@@ -1374,21 +1444,21 @@ impl SynapsisApp {
         }
         let audio_cats: Vec<String> = self.dongle_pending.iter().filter(|c| *c != "Lighting").cloned().collect();
         let _ = audio_cats;
-        match self.push_audio_profile_result(&key) {
+        match self.push_audio_auto_result(&key) {
             Ok(msg) => {
-                self.engine.log(LogLevel::Info, format!("Dongle queue [Audio, Mic, THX] fired: {msg}"));
-                parts.push(format!("Audio/Mic/THX sent: {msg}"));
+                self.engine.log(LogLevel::Info, format!("Dongle queue [Audio, THX] fired: {msg}"));
+                parts.push(format!("Audio/THX sent: {msg}"));
             }
             Err(err) => {
                 all_ok = false;
-                self.engine.log(LogLevel::Warn, format!("Dongle queue [Audio, Mic, THX] fired but failed: {err}"));
-                parts.push(format!("Audio/Mic/THX failed: {err}"));
+                self.engine.log(LogLevel::Warn, format!("Dongle queue [Audio, THX] fired but failed: {err}"));
+                parts.push(format!("Audio/THX failed: {err}"));
             }
         }
         if all_ok {
             self.dongle_pending.clear();
-            self.engine.log(LogLevel::Info, "Dongle queue: all queued writes were sent to the linked headset.");
-            self.ok(format!("Wireless headset linked: queued 0x056C settings sent. {}", parts.join(" ")));
+            self.engine.log(LogLevel::Info, "Dongle queue: all queued playback, lighting and THX writes were sent to the linked headset; microphone settings were not changed.");
+            self.ok(format!("Wireless headset linked: queued 0x056C lighting, playback and THX settings sent. Microphone settings wait for Apply. {}", parts.join(" ")));
         } else {
             self.engine.log(LogLevel::Warn, format!("Dongle queue: queued writes fired but did not complete; queue kept for the next link change ({}).", parts.join(" ")));
             self.err(format!("Wireless link reported, but queued 0x056C writes did not complete. Queue kept. {}", parts.join(" ")));
@@ -1532,11 +1602,11 @@ impl SynapsisApp {
                 self.engine.log(LogLevel::Warn, format!("Hotplug restore ({trigger}) {} [Lighting] failed: {err}", dev.spec.name));
             }
         }
-        match self.push_audio_profile_result(key) {
-            Ok(msg) => self.engine.log(LogLevel::Info, format!("Hotplug restore ({trigger}) {} [Audio] sent: {msg}", dev.spec.name)),
+        match self.push_audio_auto_result(key) {
+            Ok(msg) => self.engine.log(LogLevel::Info, format!("Hotplug restore ({trigger}) {} [Audio/THX] sent: {msg}", dev.spec.name)),
             Err(err) => {
                 ok = false;
-                self.engine.log(LogLevel::Warn, format!("Hotplug restore ({trigger}) {} [Audio] failed: {err}", dev.spec.name));
+                self.engine.log(LogLevel::Warn, format!("Hotplug restore ({trigger}) {} [Audio/THX] failed: {err}", dev.spec.name));
             }
         }
         if ok {
@@ -1610,7 +1680,7 @@ impl SynapsisApp {
             .engine
             .apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?;
         let mut parts = vec![hid_msg];
-        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), &mut parts) {
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
         if let Some(reason) = self.engine.audio_endpoint_block(&self.data) {
@@ -1645,6 +1715,7 @@ impl SynapsisApp {
         spec: &crate::core::DeviceSpec,
         audio: &crate::core::model::AudioSettings,
         iface: Option<&crate::driver::HidInterface>,
+        include_mic: bool,
         parts: &mut Vec<String>,
     ) -> Result<(), String> {
         if !crate::driver::thx::thx_supported_pid(spec.pid) {
@@ -1652,9 +1723,25 @@ impl SynapsisApp {
         }
         let simulated = self.engine.safety.mode() == driver::EngineMode::Simulated;
         if simulated {
-            parts.push("THX V3 native API controls simulated without hardware access.".into());
+            parts.push(if include_mic {
+                "THX V3 native API controls simulated without hardware access.".into()
+            } else {
+                "THX V3 playback controls simulated without hardware access; microphone controls were not changed.".into()
+            });
         } else {
-            match crate::driver::thx::apply_kraken_thx(spec.pid, audio) {
+            // The THX DLL rejects SetRenderSpatialProcessing(true) while the headset firmware
+            // speaker EQ status (HID 0x1E) is on. Clear and verify it first, as Synapse does.
+            if audio.spatial_audio {
+                if let Err(err) = self.engine.set_kraken64_speaker_eq_status(spec, false, iface, &self.data) {
+                    return Err(format!("Firmware speaker EQ status pre-clear (HID 0x9E/0x1E) failed: {err}"));
+                }
+            }
+            let applied = if include_mic {
+                crate::driver::thx::apply_kraken_thx(spec.pid, audio)
+            } else {
+                crate::driver::thx::apply_kraken_thx_render_only(spec.pid, audio)
+            };
+            match applied {
                 Ok(msg) => {
                     self.engine.log(LogLevel::Info, format!("{}: {msg}", spec.name));
                     parts.push(msg);
@@ -1673,6 +1760,34 @@ impl SynapsisApp {
             }
             Err(err) => Err(format!("Firmware speaker EQ status (HID 0x9E/0x1E) failed: {err}")),
         }
+    }
+
+    /// Automatic audio restore for dongle link and hotplug: playback HID commands, THX render
+    /// controls and HID 0x9E/0x1E sync only. Microphone HID settings, THX capture controls and
+    /// both Windows audio endpoints (including capture mute/volume) are never touched.
+    pub fn push_audio_auto_result(&mut self, key: &str) -> Result<String, String> {
+        let Some(dev) = self.device(key).cloned() else {
+            return Err("Device no longer exists.".into());
+        };
+        if !k64_pid_supported(dev.spec.pid) {
+            return Err("This model has no audio control protocol in this build.".into());
+        }
+        let audio = self.data.settings_for_device(key, &dev.spec).clone().audio;
+        let iface = self.interface_for(key);
+        if self.data.settings.audio_guard {
+            return Err(format!(
+                "{}: Audio Guard is ON. Automatic audio restore stopped: no HID audio commands were sent, THX V3 controls were not changed, and Windows volume/mute were not changed.",
+                dev.spec.name
+            ));
+        }
+        let hid_msg = self
+            .engine
+            .apply_kraken64_audio_no_mic(&dev.spec, &audio, iface.as_ref(), &self.data)?;
+        let mut parts = vec![hid_msg];
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), false, &mut parts) {
+            return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
+        }
+        Ok(format!("{}: {} Microphone settings and Windows endpoints were not changed.", dev.spec.name, parts.join(" ")))
     }
 
     /// Apply Kraken V4 audio to the headset only: HID audio commands, THX V3 render/capture
@@ -1698,7 +1813,7 @@ impl SynapsisApp {
             .engine
             .apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?;
         let mut parts = vec![hid_msg];
-        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), &mut parts) {
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
         Ok(format!(
@@ -1730,7 +1845,7 @@ impl SynapsisApp {
             .engine
             .apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?;
         let mut parts = vec![hid_msg];
-        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), &mut parts) {
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
         if let Some(reason) = self.engine.audio_endpoint_block(&self.data) {
@@ -2505,6 +2620,12 @@ impl SynapsisApp {
             let v = i.viewport();
             (v.outer_rect, v.inner_rect, v.maximized, v.minimized)
         });
+        // Remember maximised state separately; it is restored on reopen.
+        let is_max = maximized == Some(true);
+        if self.window_state.maximized != is_max {
+            self.window_state.maximized = is_max;
+            self.window_dirty = true;
+        }
         // Ignore minimized or maximized geometry so the restored size stays the normal window.
         if minimized == Some(true) || maximized == Some(true) {
             return;
@@ -2513,7 +2634,7 @@ impl SynapsisApp {
         if inner.width() < 200.0 || inner.height() < 200.0 {
             return;
         }
-        let next = WindowState { x: outer.min.x, y: outer.min.y, width: inner.width(), height: inner.height() };
+        let next = WindowState { x: outer.min.x, y: outer.min.y, width: inner.width(), height: inner.height(), maximized: self.window_state.maximized };
         let changed = (next.x - self.window_state.x).abs() > 0.5
             || (next.y - self.window_state.y).abs() > 0.5
             || (next.width - self.window_state.width).abs() > 0.5
@@ -2524,50 +2645,60 @@ impl SynapsisApp {
         }
     }
 
-    fn render_topbar(&mut self, ctx: &egui::Context) {
-        let mut switch_profile: Option<String> = None;
-        TopBottomPanel::top("topbar")
-            .exact_height(52.0)
-            .frame(Frame::new().fill(TOPBAR).inner_margin(Margin::symmetric(18, 8)))
+    fn render_toolbar(&mut self, ctx: &egui::Context) {
+        let mut go: Option<Page> = None;
+        let mut refresh = false;
+        // Toolbar only (the redundant black top app bar was removed on request):
+        // back/forward/refresh left, centred page title, status and app/gear/avatar right.
+        TopBottomPanel::top("headerbar")
+            .exact_height(42.0)
+            .frame(Frame::new().fill(Color32::from_rgb(28, 28, 28)).inner_margin(Margin::symmetric(12, 0)))
             .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                let title = match self.page {
+                    Page::Dashboard => "RAZER SYNAPSIS".to_string(),
+                    Page::Devices => self
+                        .selected_runtime()
+                        .map(|d| self.data.device_display_name(&d.key, &d.spec).to_ascii_uppercase())
+                        .unwrap_or_else(|| "RAZER SYNAPSIS".into()),
+                    Page::Effects | Page::Connect => "RAZER CHROMA".into(),
+                    Page::Studio => "RAZER CHROMA STUDIO".into(),
+                    Page::Performance => "RAZER CORTEX".into(),
+                    Page::Linked => "LINKED GAMES".into(),
+                    Page::Profiles => "PROFILES".into(),
+                    Page::Macros => "MACROS".into(),
+                    Page::DriverLab => "DRIVER LAB".into(),
+                    Page::Settings => "SETTINGS".into(),
+                };
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    title,
+                    FontId::proportional(12.5),
+                    Color32::from_rgb(205, 205, 205),
+                );
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("SYNAPSIS").size(12.0).strong().color(MUTED).monospace());
-                    ui.label(RichText::new("/").size(13.0).color(BORDER));
-                    ui.label(h3(self.page.label()));
-
+                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
+                    for glyph in ["< ", ">"] {
+                        ui.add(Button::new(RichText::new(glyph).size(13.0).color(Color32::from_rgb(135, 135, 135))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(24.0, 28.0)));
+                    }
+                    let rr = ui.add(Button::new(RichText::new("⟳").size(15.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0)));
+                    if rr.on_hover_text("Refresh device scan").clicked() {
+                        refresh = true;
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        // Connection status badge
-                        let live = driver::platform::live_transport_supported();
-                        // Status badge only: not a button, so nothing looks clickable without an action.
-                        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { ACCENT } else { TEXT_DIM })
-                            .on_hover_text(if live {
-                                "Live mode: writes go to detected Razer hardware."
-                            } else {
-                                "Live HID transport is not available on this OS."
-                            });
-
-                        ui.add_space(6.0);
-                        // Profile selector
-                        let old = self.data.active_profile_id.clone();
-                        let mut sel = old.clone();
-                        ComboBox::from_id_salt("top_profile")
-                            .selected_text(RichText::new(self.data.active_profile().name.clone()).size(12.5).color(TEXT))
-                            .width(150.0)
-                            .show_ui(ui, |ui| {
-                                for p in &self.data.profiles {
-                                    ui.selectable_value(&mut sel, p.id.clone(), p.name.clone());
-                                }
-                            });
-                        if sel != old {
-                            switch_profile = Some(sel);
+                        let initial = self.data.active_profile().name.chars().next().unwrap_or('S').to_ascii_uppercase();
+                        let (ar, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
+                        ui.painter().circle_filled(ar.center(), 11.0, Color32::from_rgb(255, 122, 0));
+                        ui.painter().text(ar.center(), Align2::CENTER_CENTER, initial.to_string(), FontId::proportional(11.0), Color32::WHITE);
+                        ui.add_space(2.0);
+                        let gear = ui.add(Button::new(RichText::new("⚙").size(15.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0)));
+                        if gear.on_hover_text("Settings").clicked() {
+                            go = Some(Page::Settings);
                         }
-
-                        ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(if self.engine.synapse_running() { "Synapse running" } else { "Synapse closed" })
-                                .size(11.5)
-                                .color(MUTED),
-                        );
+                        ui.add(Button::new(RichText::new("▦").size(14.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0))).on_hover_text("Apps: Synapse, Chroma, Performance");
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(if self.engine.synapse_running() { "Synapse running" } else { "Synapse closed" }).size(10.5).color(MUTED));
                         status_dot(
                             ui,
                             self.engine.game_running().is_none(),
@@ -2576,106 +2707,158 @@ impl SynapsisApp {
                                 None => "No game",
                             },
                         );
+                        let live = driver::platform::live_transport_supported();
+                        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { ACCENT } else { TEXT_DIM });
                     });
                 });
             });
-        if let Some(id) = switch_profile {
-            self.activate_profile(&id);
+        if refresh {
+            self.rescan();
+            self.engine.log(LogLevel::Info, "Header: refresh requested (read-only device rescan).");
+        }
+        if let Some(page) = go {
+            self.navigate(page);
         }
     }
 
     fn render_sidebar(&mut self, ctx: &egui::Context) {
         let mut go: Option<Page> = None;
+        let mut open_device: Option<String> = None;
+        let mut switch_profile: Option<String> = None;
         egui::SidePanel::left("sidebar")
-            .exact_width(228.0)
+            .exact_width(230.0)
             .resizable(false)
-            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(14, 12)))
+            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(10, 8)))
             .show(ctx, |ui| {
-                // Compact spacing so all ten pages and the safety card fit at 1280x720 without clipping.
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
                 ui.horizontal(|ui| {
-                    draw_logo(ui);
+                    draw_mark(ui, 24.0);
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
-                        ui.label(RichText::new("SYNAPSIS").size(18.0).strong().color(TEXT));
-                        ui.label(RichText::new("CLEAN-ROOM CONTROL STUDIO").size(8.5).strong().color(MUTED));
+                        ui.label(RichText::new("SYNAPSIS").size(14.0).strong().color(TEXT));
+                        ui.label(RichText::new("SYNAPSE + CHROMA + CORTEX").size(7.5).strong().color(MUTED));
                     });
                 });
-                ui.add_space(6.0);
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
                 ui.painter().rect_filled(rect, 0.0, BORDER_SOFT);
-                ui.add_space(2.0);
+                ui.add_space(1.0);
 
-                for (group, pages) in Page::GROUPS {
-                    ui.add_space(2.0);
-                    ui.label(RichText::new(group).size(9.5).strong().color(MUTED));
-                    for page in pages {
-                        let selected = self.page == *page;
-                        let (fill, stroke, fg) = if selected {
-                            (
-                                Color32::from_rgb(17, 37, 33),
-                                Stroke::new(1.0_f32, Color32::from_rgb(44, 108, 80)),
-                                ACCENT,
-                            )
-                        } else {
-                            (Color32::TRANSPARENT, Stroke::NONE, TEXT_DIM)
-                        };
-                        let text = format!("{}  {}", page.code(), page.label());
-                        let resp = ui.add_sized(
-                            [ui.available_width(), 27.0],
-                            Button::new(RichText::new(text).size(12.0).family(FontFamily::Monospace).color(fg))
-                                .fill(fill)
-                                .stroke(stroke)
-                                .corner_radius(7),
-                        );
-                        if selected {
-                            let r = resp.rect;
-                            ui.painter().rect_filled(
-                                egui::Rect::from_min_size(egui::pos2(r.left(), r.top() + 7.0), egui::vec2(3.0, r.height() - 14.0)),
-                                CornerRadius::same(2),
-                                ACCENT,
-                            );
-                        }
-                        if resp.clicked() && !selected {
-                            go = Some(*page);
-                        }
+                // Modules list: same order a Razer user expects across the three apps.
+                ui.label(RichText::new("MODULES").size(9.0).strong().color(MUTED));
+                let items: [(Page, &str); 10] = [
+                    (Page::Dashboard, "DASHBOARD"),
+                    (Page::Devices, "DEVICES"),
+                    (Page::Linked, "LINKED GAMES"),
+                    (Page::Effects, "CHROMA EFFECTS"),
+                    (Page::Studio, "CHROMA STUDIO"),
+                    (Page::Connect, "CHROMA CONNECT"),
+                    (Page::Performance, "PERFORMANCE"),
+                    (Page::Profiles, "PROFILES"),
+                    (Page::Macros, "MACROS"),
+                    (Page::DriverLab, "DRIVER LAB"),
+                ];
+                for (page, label_text) in items {
+                    let selected = self.page == page;
+                    let fg = if selected { ACCENT } else { Color32::from_rgb(175, 175, 175) };
+                    let fill = if selected { Color32::from_rgb(30, 42, 27) } else { Color32::TRANSPARENT };
+                    let resp = ui.add_sized(
+                        [ui.available_width(), 23.0],
+                        Button::new(RichText::new(label_text).size(10.0).strong().color(fg))
+                            .fill(fill)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(3),
+                    );
+                    if selected {
+                        let r = resp.rect;
+                        ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.left(), r.top() + 4.0), egui::pos2(r.left() + 2.0, r.bottom() - 4.0)), 0.0, ACCENT);
+                    }
+                    if resp.clicked() && !selected {
+                        go = Some(page);
                     }
                 }
 
-                let rest = ui.available_height();
-                if rest > 136.0 {
-                    ui.add_space(rest - 136.0);
+                ui.add_space(2.0);
+                ui.label(RichText::new("DEVICES").size(9.0).strong().color(MUTED));
+                let dev_rows: Vec<(String, String, bool)> = self
+                    .devices
+                    .iter()
+                    .map(|d| {
+                        let name = self.data.device_display_name(&d.key, &d.spec);
+                        let selected = self.page == Page::Devices && self.selected_device.as_deref() == Some(d.key.as_str());
+                        (d.key.clone(), name, selected)
+                    })
+                    .collect();
+                if dev_rows.is_empty() {
+                    ui.label(RichText::new("No Razer device detected").size(10.0).color(MUTED));
                 }
-                // Bottom safety card
+                for (key, name, selected) in dev_rows.iter().take(4) {
+                    let fg = if *selected { TEXT } else { Color32::from_rgb(175, 175, 175) };
+                    let resp = ui.add_sized(
+                        [ui.available_width(), 23.0],
+                        Button::new(RichText::new(format!("  ●  {}", name.to_ascii_uppercase())).size(9.8).strong().color(fg))
+                            .fill(if *selected { Color32::from_rgb(38, 38, 38) } else { Color32::TRANSPARENT })
+                            .stroke(Stroke::NONE)
+                            .corner_radius(3),
+                    );
+                    if resp.clicked() {
+                        open_device = Some(key.clone());
+                    }
+                }
+                if self.devices.len() > 4 {
+                    ui.label(RichText::new(format!("+ {} more on Devices", self.devices.len() - 4)).size(9.5).color(MUTED));
+                }
+
+                let rest = ui.available_height();
+                if rest > 108.0 {
+                    ui.add_space(rest - 108.0);
+                }
+                // Bottom profile + safety card.
                 Frame::new()
-                    .fill(Color32::from_rgb(12, 18, 28))
+                    .fill(Color32::from_rgb(16, 16, 16))
                     .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                    .corner_radius(CornerRadius::same(10))
+                    .corner_radius(CornerRadius::same(5))
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let (dot, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 4.0, ACCENT);
-                            ui.label(RichText::new("LIVE").size(10.5).strong().color(ACCENT).monospace());
+                            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
+                            ui.painter().circle_filled(dot.center(), 3.5, ACCENT);
+                            ui.label(RichText::new("LIVE · HID writes enabled").size(9.5).strong().color(ACCENT));
                         });
-                        ui.label(RichText::new("HID writes enabled").size(10.0).color(ACCENT));
-                        ui.add_space(2.0);
-                        ui.label(RichText::new(self.data.active_profile().name.clone()).size(13.0).strong().color(TEXT));
+                        let old = self.data.active_profile_id.clone();
+                        let mut sel = old.clone();
+                        ComboBox::from_id_salt("side_profile")
+                            .selected_text(RichText::new(self.data.active_profile().name.clone()).size(11.5).color(TEXT))
+                            .width(ui.available_width() - 6.0)
+                            .show_ui(ui, |ui| {
+                                for p in &self.data.profiles {
+                                    ui.selectable_value(&mut sel, p.id.clone(), p.name.clone());
+                                }
+                            });
+                        if sel != old {
+                            switch_profile = Some(sel);
+                        }
                         if self.devices.is_empty() {
-                            ui.label(RichText::new("No Razer device found").size(10.5).color(AMBER));
+                            ui.label(RichText::new("No Razer device found").size(9.5).color(AMBER));
                         } else {
                             let zones: usize = self.devices.iter().map(|d| d.spec.mesh_zones()).sum();
-                            ui.label(RichText::new(format!("{} device(s) · {} zone(s)", self.devices.len(), zones)).size(10.5).color(MUTED));
+                            ui.label(RichText::new(format!("{} device(s) · {} zone(s)", self.devices.len(), zones)).size(9.5).color(MUTED));
                         }
-                        ui.add_space(4.0);
-                        if ghost_button(ui, "Open Driver Lab ->").clicked() {
-                            go = Some(Page::DriverLab);
+                        if ghost_button(ui, "Startup & Settings ->").clicked() {
+                            go = Some(Page::Settings);
                         }
                     });
             });
         if let Some(page) = go {
             self.navigate(page);
+        }
+        if let Some(key) = open_device {
+            self.selected_device = Some(key);
+            self.device_detail = true;
+            self.navigate(Page::Devices);
+        }
+        if let Some(id) = switch_profile {
+            self.activate_profile(&id);
         }
     }
 
@@ -2803,34 +2986,46 @@ impl SynapsisApp {
 
     fn render_content(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(22, 18)))
+            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(20, 14)))
             .show(ctx, |ui| {
-                // The Devices list and each device detail use separate scroll ids, so opening a
-                // device from a scrolled list starts the detail at the top (header and Back visible).
-                let scroll_salt = match (&self.page, self.device_detail) {
-                    (Page::Devices, true) => format!("{}:detail:{}", self.page.label(), self.selected_device.clone().unwrap_or_default()),
-                    (Page::Devices, false) => format!("{}:list", self.page.label()),
-                    _ => self.page.label().to_string(),
-                };
-                ScrollArea::vertical()
-                    .id_salt(("page_scroll", scroll_salt))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        match self.page {
-                            Page::Dashboard => dashboard::ui(self, ui),
-                            Page::Devices => devices::ui(self, ui),
-                            Page::Effects => effects::ui(self, ui),
-                            Page::Studio => studio::ui(self, ui),
-                            Page::Macros => macros::ui(self, ui),
-                            Page::Linked => linked::ui(self, ui),
-                            Page::Profiles => profiles::ui(self, ui),
-                            Page::Connect => connect::ui(self, ui),
-                            Page::DriverLab => driver_lab::ui(self, ui),
-                            Page::Settings => settings::ui(self, ui),
-                        }
-                        ui.add_space(24.0);
+                // Razer centres its page content in a ~1220 px column on wide windows.
+                let avail = ui.available_width();
+                let avail_h = ui.available_height();
+                let width = avail.min(1220.0);
+                let pad = ((avail - width) / 2.0).max(0.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.allocate_ui_with_layout(egui::vec2(width, avail_h), Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(width);
+                        // The Devices list and each device detail use separate scroll ids, so opening a
+                        // device from a scrolled list starts the detail at the top (header and Back visible).
+                        let scroll_salt = match (&self.page, self.device_detail) {
+                            (Page::Devices, true) => format!("{}:detail:{}", self.page.label(), self.selected_device.clone().unwrap_or_default()),
+                            (Page::Devices, false) => format!("{}:list", self.page.label()),
+                            _ => self.page.label().to_string(),
+                        };
+                        ScrollArea::vertical()
+                            .id_salt(("page_scroll", scroll_salt))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.set_width(width);
+                                match self.page {
+                                    Page::Dashboard => dashboard::ui(self, ui),
+                                    Page::Devices => devices::ui(self, ui),
+                                    Page::Effects => effects::ui(self, ui),
+                                    Page::Studio => studio::ui(self, ui),
+                                    Page::Performance => performance::ui(self, ui),
+                                    Page::Macros => macros::ui(self, ui),
+                                    Page::Linked => linked::ui(self, ui),
+                                    Page::Profiles => profiles::ui(self, ui),
+                                    Page::Connect => connect::ui(self, ui),
+                                    Page::DriverLab => driver_lab::ui(self, ui),
+                                    Page::Settings => settings::ui(self, ui),
+                                }
+                                ui.add_space(24.0);
+                            });
                     });
+                });
             });
     }
 }
@@ -2929,23 +3124,27 @@ fn profile_device_name(key: &str) -> String {
         .unwrap_or_else(|| key.to_string())
 }
 
-fn draw_logo(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), Sense::hover());
+fn draw_mark(ui: &mut egui::Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(10), Color32::from_rgb(16, 24, 36));
-    painter.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0_f32, Color32::from_rgb(38, 78, 64)), egui::StrokeKind::Inside);
-    let pts = [
-        egui::pos2(rect.left() + 10.0, rect.top() + 10.0),
-        egui::pos2(rect.right() - 11.0, rect.top() + 10.0),
-        egui::pos2(rect.right() - 11.0, rect.top() + 18.0),
-        egui::pos2(rect.left() + 10.0, rect.top() + 18.0),
-        egui::pos2(rect.left() + 10.0, rect.top() + 26.0),
-        egui::pos2(rect.right() - 11.0, rect.top() + 26.0),
-    ];
-    for pair in pts.windows(2) {
-        painter.line_segment([pair[0], pair[1]], Stroke::new(2.4_f32, ACCENT));
+    let c = rect.center();
+    let r = size * 0.46;
+    painter.circle_filled(c, r, Color32::from_rgb(12, 12, 12));
+    painter.circle_stroke(c, r * 0.82, Stroke::new((size * 0.09).max(1.5), ACCENT));
+    let bar = (size * 0.07).max(1.5);
+    for (dx, top, bottom) in [(-0.30, -0.20, 0.20), (0.0, -0.36, 0.36), (0.30, -0.15, 0.22)] {
+        let x = c.x + dx * size;
+        painter.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(x - bar / 2.0, c.y + top * size), egui::pos2(x + bar / 2.0, c.y + bottom * size)),
+            CornerRadius::same(1),
+            ACCENT,
+        );
     }
-    painter.circle_filled(egui::pos2(rect.right() - 8.0, rect.top() + 8.0), 2.2, CYAN);
+}
+
+#[allow(dead_code)]
+fn draw_logo(ui: &mut egui::Ui) {
+    draw_mark(ui, 36.0);
 }
 
 /// Frame pacing: 60 Hz while a stream or preview animation runs, 1 Hz when idle.
@@ -2961,6 +3160,45 @@ impl eframe::App for SynapsisApp {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame).as_secs_f32().min(2.0);
         self.last_frame = now;
+        // Close button / Alt+F4: hide to tray instead of exiting. Only the tray menu's
+        // Exit Synapsis (or an OS shutdown) sets allow_exit and closes the process for real.
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.window_dirty = false;
+            let _ = save_window_state(&self.store.dir, &self.window_state);
+            let _ = self.store.save_now(&self.data);
+            self.engine.log(
+                LogLevel::Info,
+                format!(
+                    "Tray: close button hid the window to the tray; process {} keeps running. Saved window {}x{} at ({}, {}), maximised={}, page '{}'.",
+                    std::process::id(), self.window_state.width as i32, self.window_state.height as i32, self.window_state.x as i32, self.window_state.y as i32, self.window_state.maximized, self.page.key()
+                ),
+            );
+        }
+        // Tray icon events.
+        let tray_events: Vec<crate::tray::TrayEvent> = self.tray_rx.as_ref().map(|rx| {
+            let mut out = Vec::new();
+            while let Ok(ev) = rx.try_recv() { out.push(ev); }
+            out
+        }).unwrap_or_default();
+        for ev in tray_events {
+            match ev {
+                crate::tray::TrayEvent::Open => {
+                    crate::tray::show_main_window();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    self.engine.log(
+                        LogLevel::Info,
+                        format!("Tray: Open Synapsis selected (left/double click or menu); window restored to page '{}' ({}x{} at ({}, {}), maximised={}).", self.page.key(), self.window_state.width as i32, self.window_state.height as i32, self.window_state.x as i32, self.window_state.y as i32, self.window_state.maximized),
+                    );
+                }
+                crate::tray::TrayEvent::Exit => {
+                    self.engine.log(LogLevel::Info, "Tray: Exit Synapsis selected; closing window and exiting the process (no tray icon or process left).");
+                    self.allow_exit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
         // Idle cost: full-rate preview animation runs while a stream or macro preview is active
         // or for a short boost after real pointer or keyboard input. Otherwise the UI repaints at
         // 1 Hz for process, hotplug and dongle-link checks; previews still advance on that tick,
@@ -3014,7 +3252,7 @@ impl eframe::App for SynapsisApp {
         self.store.maybe_autosave(&self.data);
         self.handle_input(ctx);
 
-        self.render_topbar(ctx);
+        self.render_toolbar(ctx);
         self.render_sidebar(ctx);
         self.render_statusbar(ctx);
         self.render_content(ctx);
@@ -3053,8 +3291,8 @@ impl eframe::App for SynapsisApp {
         self.engine.log(
             LogLevel::Info,
             format!(
-                "Application closed: lighting streams stopped, held HID sessions closed, window {}x{} at ({}, {}) saved.",
-                self.window_state.width as i32, self.window_state.height as i32, self.window_state.x as i32, self.window_state.y as i32
+                "Application closed: lighting streams stopped, held HID sessions closed, window {}x{} at ({}, {}) maximised={} saved, last page '{}' saved.",
+                self.window_state.width as i32, self.window_state.height as i32, self.window_state.x as i32, self.window_state.y as i32, self.window_state.maximized, self.page.key()
             ),
         );
     }

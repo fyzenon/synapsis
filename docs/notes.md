@@ -1,5 +1,59 @@
 # Synapsis notes
 
+## Round 12 (top bar removal, wireless fixes, read-only startup)
+
+### Wireless 0x056C write path and THX failure
+
+- The linked Kraken V4 answers on the dongle's vendor HID collection
+  `\\?\hid#vid_1532&pid_056c&mi_05&col04#...`, usage `0xFF14:0x0001`,
+  report id `0x02`, 64-byte frames with the wireless flag `0x80`. Replies
+  come back on the same collection as an input report: `02 02 <seq> 00 00
+  00 ...` (status `0x02` = accepted). No different report id, endpoint or
+  extra command is needed; `GET 0x20` link state is read on the same
+  collection.
+- The old "queued 0x056C writes did not complete" error was not a missing
+  ack. The HID writes acked (`status 0x02`) and read back; the failure was
+  `SetRenderSpatialProcessing returned false` in the THX V3 DLL. That one
+  error failed the whole Audio/Mic/THX bundle and kept the queue.
+- Cause: the THX DLL refuses to turn Spatial Audio on while Kraken V4
+  firmware speaker EQ (HID GET `0x1E`) is on. Failure log: GET `0x1E` data
+  `01`; success log: `00`. Fix: before spatial-on apply, write HID `0x9E=0`
+  and verify GET `0x1E=0`, apply THX, then restore `0x9E` to the profile
+  value. THX V3 returns only a bool, not an error code.
+- Wireless THX container: `{DCF223DC-E412-5016-9F6D-F977CF00C37F}`; render
+  endpoint `{0.0.0.00000000}.{b90f32ab-08fb-45d7-9b12-9a187e734451}`
+  (Speakers (Razer Kraken V4 - Game)); capture endpoint
+  `{0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8}`
+  (Microphone (Razer Kraken V4 - Chat)). The same THX DLL accepts the
+  wireless container; no wired-only limit.
+- Startup with 0x1E on: pre-clear verified, THX playback controls applied
+  and read back, final GET `0x1E=0`, 3 playback HID reports acked/read back,
+  no warning. Manual Apply on the Audio tab (user action) writes all 7 HID
+  reports plus full THX capture/render and Windows endpoints, all accepted
+  and read back. Evidence: `verification/round12-wireless-fix.log`.
+
+### Microphone stays untouched until a user action
+
+- Old automatic startup probe and dongle queue touched the microphone: the
+  probe read THX (which binds the capture device), the queue sent HID mic
+  EQ/sidetone/mic mute writes and THX capture setters
+  (`SetCaptureDevice`, noise cancellation, range/normalization), and the
+  full profile path wrote the Windows capture endpoint `SetMute(false)`.
+- Now the probe finds the THX container from Windows endpoints only (no THX
+  DLL/capture call). The automatic dongle queue and hotplug restore use
+  `apply_kraken64_audio_no_mic` (EQ, game/chat, wireless timeout: 3 HID
+  reports) plus `apply_kraken_thx_render_only` (`DeviceInitialize` only;
+  render setters only, no `SetCaptureDevice`, no capture setters, no
+  Windows endpoints) and the HID `0x9E/0x1E` sync. `--self-check` is
+  simulated only.
+- Only Apply buttons, Profile Load, Driver Lab ApplyAudio and Read from
+  headset use the full HID/THX/capture path. Evidence:
+  `verification/round12-mic-no-startup.log`: with the capture endpoint muted
+  before launch it stays muted, `active=0`, no capture session becomes
+  active, the Windows microphone privacy registry has no Synapsis entry,
+  and the same holds around `--probe-devices` and `--self-check`. Endpoint
+  restored to its original unmuted state after the test.
+
 ## Round 11 (hotplug, dongle queue, device probe)
 
 ### Hotplug

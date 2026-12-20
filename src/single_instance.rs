@@ -17,7 +17,7 @@ mod imp {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, EnumWindows, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOMOVE, SWP_NOSIZE,
+        SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOMOVE, SWP_NOSIZE,
         SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
     };
 
@@ -85,9 +85,8 @@ mod imp {
 
     unsafe extern "system" fn enum_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let search = &mut *(lparam as *mut Search);
-        if IsWindowVisible(hwnd) == 0 {
-            return TRUE;
-        }
+        // Hidden (tray) Synapsis windows are also valid: a second launch must bring the
+        // existing window forward even when the first instance is in the tray.
         let title_len = GetWindowTextLengthW(hwnd);
         if title_len <= 0 {
             return TRUE;

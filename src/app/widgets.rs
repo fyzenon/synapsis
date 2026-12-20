@@ -18,18 +18,18 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
         Button::new(RichText::new(text).size(13.5).strong().color(DARK_TEXT))
             .fill(ACCENT)
             .stroke(Stroke::NONE)
-            .corner_radius(8)
-            .min_size(Vec2::new(0.0, 34.0)),
+            .corner_radius(4)
+            .min_size(Vec2::new(0.0, 32.0)),
     )
 }
 
 pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
     ui.add(
-        Button::new(RichText::new(text).size(13.0).color(TEXT))
+        Button::new(RichText::new(text).size(12.5).color(TEXT))
             .fill(SURFACE_2)
             .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(8)
-            .min_size(Vec2::new(0.0, 32.0)),
+            .corner_radius(4)
+            .min_size(Vec2::new(0.0, 30.0)),
     )
 }
 
@@ -38,11 +38,11 @@ pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
 pub fn primary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &str) -> Response {
     let resp = ui.add_enabled(
         enabled,
-        Button::new(RichText::new(text).size(13.5).strong().color(DARK_TEXT))
+        Button::new(RichText::new(text).size(12.5).strong().color(DARK_TEXT))
             .fill(ACCENT)
             .stroke(Stroke::NONE)
-            .corner_radius(8)
-            .min_size(Vec2::new(0.0, 34.0)),
+            .corner_radius(4)
+            .min_size(Vec2::new(0.0, 32.0)),
     );
     if enabled {
         resp
@@ -55,11 +55,11 @@ pub fn primary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &str)
 pub fn secondary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &str) -> Response {
     let resp = ui.add_enabled(
         enabled,
-        Button::new(RichText::new(text).size(13.0).color(TEXT))
+        Button::new(RichText::new(text).size(12.5).color(TEXT))
             .fill(SURFACE_2)
             .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(8)
-            .min_size(Vec2::new(0.0, 32.0)),
+            .corner_radius(4)
+            .min_size(Vec2::new(0.0, 30.0)),
     );
     if enabled {
         resp
@@ -90,12 +90,7 @@ pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
 /// Small pill button used for booleans. Returns true when clicked.
 pub fn toggle_chip(ui: &mut Ui, value: &mut bool, on_text: &str, off_text: &str) -> bool {
     let (fill, stroke, fg, text) = if *value {
-        (
-            Color32::from_rgb(21, 66, 46),
-            Stroke::new(1.0_f32, ACCENT),
-            ACCENT,
-            on_text.to_string(),
-        )
+        (ACCENT, Stroke::NONE, DARK_TEXT, on_text.to_string())
     } else {
         (SURFACE_2, Stroke::new(1.0_f32, BORDER), TEXT_DIM, off_text.to_string())
     };
@@ -126,16 +121,16 @@ pub fn choice_chips<T: PartialEq + Copy>(
         for (opt, text) in options {
             let selected = *value == *opt;
             let (fill, stroke, fg) = if selected {
-                (Color32::from_rgb(21, 66, 46), Stroke::new(1.0_f32, ACCENT), ACCENT)
+                (ACCENT, Stroke::NONE, DARK_TEXT)
             } else {
                 (SURFACE_2, Stroke::new(1.0_f32, BORDER), TEXT_DIM)
             };
             let resp = ui.add(
-                Button::new(RichText::new(*text).size(12.0).color(fg).strong())
+                Button::new(RichText::new(*text).size(11.5).color(fg).strong())
                     .fill(fill)
                     .stroke(stroke)
-                    .corner_radius(7)
-                    .min_size(Vec2::new(0.0, 28.0)),
+                    .corner_radius(14)
+                    .min_size(Vec2::new(0.0, 26.0)),
             );
             if resp.clicked() && !selected {
                 *value = *opt;
@@ -221,11 +216,11 @@ pub fn selectable_card<R>(
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (Response, R) {
     let stroke = if selected { Stroke::new(1.3_f32, ACCENT) } else { Stroke::new(1.0_f32, BORDER) };
-    let fill = if selected { Color32::from_rgb(17, 29, 36) } else { SURFACE };
+    let fill = if selected { Color32::from_rgb(30, 42, 27) } else { SURFACE };
     let frame = Frame::new()
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(6))
         .inner_margin(Margin::same(14));
     let inner = frame.show(ui, add);
     let resp = ui.interact(inner.response.rect, ui.id().with(id), Sense::click());

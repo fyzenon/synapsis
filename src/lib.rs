@@ -7,5 +7,6 @@
 pub mod app;
 pub mod core;
 pub mod driver;
+pub mod tray;
 
 pub use app::SynapsisApp;

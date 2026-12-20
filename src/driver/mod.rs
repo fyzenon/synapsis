@@ -1272,6 +1272,30 @@ impl DriverEngine {
         interface: Option<&HidInterface>,
         data: &AppData,
     ) -> Result<String, String> {
+        self.apply_kraken64_audio_inner(spec, audio, interface, data, true)
+    }
+
+    /// Playback-only variant: writes EQ, game/chat balance and wireless timeout, then reads
+    /// back. Microphone EQ, sidetone and headset mic mute are never written. Used on startup,
+    /// link change and hotplug restore so automatic actions do not change microphone state.
+    pub fn apply_kraken64_audio_no_mic(
+        &mut self,
+        spec: &DeviceSpec,
+        audio: &AudioSettings,
+        interface: Option<&HidInterface>,
+        data: &AppData,
+    ) -> Result<String, String> {
+        self.apply_kraken64_audio_inner(spec, audio, interface, data, false)
+    }
+
+    fn apply_kraken64_audio_inner(
+        &mut self,
+        spec: &DeviceSpec,
+        audio: &AudioSettings,
+        interface: Option<&HidInterface>,
+        data: &AppData,
+        write_mic: bool,
+    ) -> Result<String, String> {
         if !k64_pid_supported(spec.pid) {
             return Err("This model has no Kraken 64-byte audio protocol.".into());
         }
@@ -1319,22 +1343,32 @@ impl DriverEngine {
                 eq_label = "Movie";
             }
         }
-        let mic_label;
-        let mic_code = match audio.mic_eq_mode {
-            MicEqMode::MicBoost => { mic_label = "Mic boost"; K64_MIC_EQ_BOOST }
-            MicEqMode::Broadcast => { mic_label = "Broadcast"; K64_MIC_EQ_BROADCAST }
-            MicEqMode::Conference => { mic_label = "Conference"; K64_MIC_EQ_CONFERENCE }
-        };
-        self.k64_set_value("Kraken mic EQ preset", K64_CMD_SET_MIC_EQ, mic_code, interface, spec, data)?;
-        reports += 1;
-        let level = ((audio.mic_sidetone_level.min(100) as u16 * 15 + 50) / 100) as u8;
-        self.k64_set_value("Kraken sidetone level", K64_CMD_SET_SIDETONE_LEVEL, level, interface, spec, data)?;
-        self.k64_set_value("Kraken sidetone enable", K64_CMD_SET_SIDETONE_ENABLE, u8::from(audio.mic_sidetone), interface, spec, data)?;
-        reports += 2;
+        let mut mic_label: Option<&str> = None;
+        let mut mic_code: Option<u8> = None;
+        let mut sidetone_level: Option<u8> = None;
+        if write_mic {
+            let (label, code) = match audio.mic_eq_mode {
+                MicEqMode::MicBoost => ("Mic boost", K64_MIC_EQ_BOOST),
+                MicEqMode::Broadcast => ("Broadcast", K64_MIC_EQ_BROADCAST),
+                MicEqMode::Conference => ("Conference", K64_MIC_EQ_CONFERENCE),
+            };
+            mic_label = Some(label);
+            mic_code = Some(code);
+            self.k64_set_value("Kraken mic EQ preset", K64_CMD_SET_MIC_EQ, code, interface, spec, data)?;
+            reports += 1;
+            let level = ((audio.mic_sidetone_level.min(100) as u16 * 15 + 50) / 100) as u8;
+            sidetone_level = Some(level);
+            self.k64_set_value("Kraken sidetone level", K64_CMD_SET_SIDETONE_LEVEL, level, interface, spec, data)?;
+            self.k64_set_value("Kraken sidetone enable", K64_CMD_SET_SIDETONE_ENABLE, u8::from(audio.mic_sidetone), interface, spec, data)?;
+            reports += 2;
+        }
         let balance = audio.game_chat_hw.min(20);
         self.k64_set_value("Kraken game/chat balance", K64_CMD_SET_GAME_CHAT, balance, interface, spec, data)?;
-        self.k64_set_value("Kraken headset mic mute", K64_CMD_SET_MIC_MUTE, u8::from(audio.mic_muted_hw), interface, spec, data)?;
-        reports += 2;
+        reports += 1;
+        if write_mic {
+            self.k64_set_value("Kraken headset mic mute", K64_CMD_SET_MIC_MUTE, u8::from(audio.mic_muted_hw), interface, spec, data)?;
+            reports += 1;
+        }
         let mut timeout_note = String::new();
         let timeout = if audio.wireless_timeout_min == 0 { 0 } else { audio.wireless_timeout_min.clamp(15, 60) };
         if flag == 0x80 {
@@ -1342,11 +1376,19 @@ impl DriverEngine {
             reports += 1;
             timeout_note = if timeout == 0 { ", wireless timeout off".into() } else { format!(", wireless timeout {timeout} min") };
         }
-        let mut summary = format!(
-            "Audio sent ({reports} reports, 64-byte Kraken frame): EQ {eq_label}, game/chat {balance}/20, mic EQ {mic_label}, headset mic mute {}, sidetone {} at {level}/15{timeout_note}.",
-            if audio.mic_muted_hw { "on" } else { "off" },
-            if audio.mic_sidetone { "on" } else { "off" }
-        );
+        let mut summary = if write_mic {
+            format!(
+                "Audio sent ({reports} reports, 64-byte Kraken frame): EQ {eq_label}, game/chat {balance}/20, mic EQ {}, headset mic mute {}, sidetone {} at {}/15{timeout_note}.",
+                mic_label.unwrap_or(""),
+                if audio.mic_muted_hw { "on" } else { "off" },
+                if audio.mic_sidetone { "on" } else { "off" },
+                sidetone_level.unwrap_or(0)
+            )
+        } else {
+            format!(
+                "Playback audio sent ({reports} reports, 64-byte Kraken frame): EQ {eq_label}, game/chat {balance}/20{timeout_note}; microphone settings were not written."
+            )
+        };
         if self.safety.mode() == EngineMode::LiveArmed {
             // Compare every written value with a GET read-back from the same headset.
             let rb = self.read_kraken64_audio(spec, interface, data)?;
@@ -1369,17 +1411,21 @@ impl DriverEngine {
                     other => mismatch.push(format!("EQ bands read {other:?} do not match the sent curve")),
                 }
             }
-            if rb.mic_eq_preset != Some(mic_code) {
-                mismatch.push(format!("mic EQ read {:?}, expected 0x{mic_code:02X}", rb.mic_eq_preset));
-            }
-            if rb.mic_mute != Some(audio.mic_muted_hw) {
-                mismatch.push(format!("headset mic mute read {:?}, expected {}", rb.mic_mute, audio.mic_muted_hw));
-            }
-            if rb.sidetone_enabled != Some(audio.mic_sidetone) {
-                mismatch.push(format!("sidetone enable read {:?}, expected {}", rb.sidetone_enabled, audio.mic_sidetone));
-            }
-            if rb.sidetone_level != Some(level) {
-                mismatch.push(format!("sidetone level read {:?}, expected {level}", rb.sidetone_level));
+            if write_mic {
+                let mic_code = mic_code.unwrap_or(0);
+                let level = sidetone_level.unwrap_or(0);
+                if rb.mic_eq_preset != Some(mic_code) {
+                    mismatch.push(format!("mic EQ read {:?}, expected 0x{mic_code:02X}", rb.mic_eq_preset));
+                }
+                if rb.mic_mute != Some(audio.mic_muted_hw) {
+                    mismatch.push(format!("headset mic mute read {:?}, expected {}", rb.mic_mute, audio.mic_muted_hw));
+                }
+                if rb.sidetone_enabled != Some(audio.mic_sidetone) {
+                    mismatch.push(format!("sidetone enable read {:?}, expected {}", rb.sidetone_enabled, audio.mic_sidetone));
+                }
+                if rb.sidetone_level != Some(level) {
+                    mismatch.push(format!("sidetone level read {:?}, expected {level}", rb.sidetone_level));
+                }
             }
             if rb.game_chat != Some(balance) {
                 mismatch.push(format!("game/chat balance read {:?}, expected {balance}", rb.game_chat));
@@ -2944,8 +2990,8 @@ pub fn probe_k64_device(iface: &HidInterface, spec: &DeviceSpec, seq_base: u8) -
     }
     if flag == K64_WIRELESS_FLAG && probe.link_state != Some(1) {
         probe.stop_reason = Some("GET 0x20 got no linked-headset state (data[0]=0x00 or no reply); headset-addressed probes were not sent.".into());
-        match crate::driver::thx::read_kraken_thx(spec.pid) {
-            Ok(thx) => probe.thx_container = Some(thx.container_id.clone()),
+        match crate::driver::thx::thx_container(spec.pid) {
+            Ok(c) => probe.thx_container = Some(c),
             Err(e) => probe.thx_error = Some(e),
         }
         return probe;
@@ -2975,8 +3021,8 @@ pub fn probe_k64_device(iface: &HidInterface, spec: &DeviceSpec, seq_base: u8) -
     if ask(&mut probe, "sidetone enable", K64_CMD_GET_SIDETONE_ENABLE).is_some() { probe.mic_answered += 1; }
     if ask(&mut probe, "sidetone level", K64_CMD_GET_SIDETONE_LEVEL).is_some() { probe.mic_answered += 1; }
     if ask(&mut probe, "battery", 0x21).is_some() { /* informational */ }
-    match crate::driver::thx::read_kraken_thx(spec.pid) {
-        Ok(thx) => probe.thx_container = Some(thx.container_id.clone()),
+    match crate::driver::thx::thx_container(spec.pid) {
+        Ok(c) => probe.thx_container = Some(c),
         Err(e) => probe.thx_error = Some(e),
     }
     probe
@@ -3997,6 +4043,22 @@ mod k64_audio_engine_tests {
         assert!(engine.logs.iter().any(|l| l.text.contains("Kraken headset mic mute")));
         // Game/chat SET uses class 0xE4, selector 0x01; mic mute SET uses class 0xE9.
         assert!(engine.logs.iter().any(|l| l.text.contains("Kraken game/chat balance") && l.text.contains("e4 00 01 0a")));
+    }
+
+    #[test]
+    fn kraken_audio_no_mic_simulated_sends_playback_only() {
+        let mut engine = DriverEngine::new();
+        engine.safety.disarm();
+        let spec = crate::core::catalog::spec_for_pid(0x056C).expect("kraken dongle spec");
+        let data = AppData::default();
+        let msg = engine
+            .apply_kraken64_audio_no_mic(&spec, &AudioSettings::default(), None, &data)
+            .expect("playback-only apply sends in simulation");
+        assert!(msg.contains("Playback audio sent"), "{msg}");
+        assert!(msg.contains("microphone settings were not written"), "{msg}");
+        assert!(!msg.contains("mic EQ"), "{msg}");
+        assert!(!msg.contains("headset mic mute"), "{msg}");
+        assert!(!msg.contains("sidetone"), "{msg}");
     }
 
     #[test]

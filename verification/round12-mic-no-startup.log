@@ -1,0 +1,66 @@
+# Round 12 microphone no-startup proof (2026-12-20, wireless 0x056C)
+
+## Old build startup: HID mic writes + THX capture path were part of the automatic dongle queue
+[00:01.780] INFO Dongle queue: link state changed to linked (GET 0x20); firing queued writes for 0x056C (active profile settings): Lighting Breathing at 100%; Audio EQ Game (bands [1,2,1,-2,0,2,3,1,1,-1] dB), game/chat 10/20, mic EQ Mic boost, headset mic mute
+[00:02.019] INFO Dongle queue [Lighting] fired: Razer Kraken V4: Breathing effect sent with brightness 100% (5 reports, 64-byte Kraken frame).
+[00:02.111] TX Kraken mic EQ preset
+[00:02.155] TX Kraken sidetone level
+[00:02.199] TX Kraken sidetone enable
+[00:02.303] TX Kraken headset mic mute
+[00:02.937] WARN Razer Kraken V4: THX V3 native API write failed: THX V3 API read-back failed: SetRenderSpatialProcessing returned false.
+[00:02.938] WARN Dongle queue [Audio, Mic, THX] fired but failed: Razer Kraken V4: Audio sent (7 reports, 64-byte Kraken frame): EQ Game, game/chat 10/20, mic EQ Mic boost, headset mic mute off, sidetone off at 8/15, wireless timeout off. Read-back from headse
+[00:02.938] WARN Dongle queue: queued writes fired but did not complete; queue kept for the next link change (Lighting sent: Razer Kraken V4: Breathing effect sent with brightness 100% (5 reports, 64-byte Kraken frame). Audio/Mic/THX failed: Razer Kraken V4: A
+
+## Old build monitor while opening (unmuted mic): render endpoint changed, no mic guard in queue
+[    10 ms] sessions=1 active=0 capture=75% muted=false render=40% muted=false
+[  3332 ms] sessions=1 active=0 capture=75% muted=false render=70% muted=false
+
+## Fixed build: capture endpoint was muted BEFORE launch, then the app opened
+--- endpoint before launch
+render_found=true name="Speakers (Razer Kraken V4 - Game)" volume=70% muted=false
+capture_found=true name="Microphone (Razer Kraken V4 - Chat)" volume=75% muted=true
+THX container={DCF223DC-E412-5016-9F6D-F977CF00C37F} render={0.0.0.00000000}.{b90f32ab-08fb-45d7-9b12-9a187e734451} capture={0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8} render_name="Speakers (Razer Kraken V4 - Game)" capture_name="Microphone (Razer Kraken V4 - Chat)"
+capture session 0 state=AudioSessionState(0)
+capture endpoint {0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8}: sessions=1 active=0
+--- monitor during launch (it stayed muted; no active capture session)
+[    32 ms] sessions=1 active=0 capture=75% muted=true render=70% muted=false
+--- microphone privacy consent registry while app runs (no Synapsis entry, no IN USE key)
+root exists: True
+\Microsoft.GamingApp_8wekyb3d8bbwe || Value=Prompt; LastSetTime=134413216422841403
+\Microsoft.GamingServices_8wekyb3d8bbwe || Value=Prompt; LastSetTime=134415411204360157
+\Microsoft.ScreenSketch_8wekyb3d8bbwe || Value=Prompt; LastSetTime=134411711064052011
+\Microsoft.XboxGamingOverlay_8wekyb3d8bbwe || 
+\NonPackaged || Value=Allow; LastSetTime=134411711046598699
+--- endpoint while app runs
+render_found=true name="Speakers (Razer Kraken V4 - Game)" volume=70% muted=false
+capture_found=true name="Microphone (Razer Kraken V4 - Chat)" volume=75% muted=true
+THX container={DCF223DC-E412-5016-9F6D-F977CF00C37F} render={0.0.0.00000000}.{b90f32ab-08fb-45d7-9b12-9a187e734451} capture={0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8} render_name="Speakers (Razer Kraken V4 - Game)" capture_name="Microphone (Razer Kraken V4 - Chat)"
+capture session 0 state=AudioSessionState(0)
+capture endpoint {0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8}: sessions=1 active=0
+--- endpoint after app closed
+render_found=true name="Speakers (Razer Kraken V4 - Game)" volume=70% muted=false
+capture_found=true name="Microphone (Razer Kraken V4 - Chat)" volume=75% muted=true
+THX container={DCF223DC-E412-5016-9F6D-F977CF00C37F} render={0.0.0.00000000}.{b90f32ab-08fb-45d7-9b12-9a187e734451} capture={0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8} render_name="Speakers (Razer Kraken V4 - Game)" capture_name="Microphone (Razer Kraken V4 - Chat)"
+capture session 0 state=AudioSessionState(0)
+capture endpoint {0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8}: sessions=1 active=0
+--- restore baseline microphone unmuted
+Windows audio updated and read back (playback 'Speakers (Razer Kraken V4 - Game)' read back 70%, microphone 'Microphone (Razer Kraken V4 - Chat)' read back 75%).
+render_found=true name="Speakers (Razer Kraken V4 - Game)" volume=70% muted=false
+capture_found=true name="Microphone (Razer Kraken V4 - Chat)" volume=75% muted=false
+THX container={DCF223DC-E412-5016-9F6D-F977CF00C37F} render={0.0.0.00000000}.{b90f32ab-08fb-45d7-9b12-9a187e734451} capture={0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8} render_name="Speakers (Razer Kraken V4 - Game)" capture_name="Microphone (Razer Kraken V4 - Chat)"
+capture session 0 state=AudioSessionState(0)
+capture endpoint {0.0.1.00000000}.{3e818c7c-a842-474f-83aa-a81e1a714af8}: sessions=1 active=0
+
+## --probe-devices with mic muted (monitor stayed muted, active=0)
+[    18 ms] sessions=1 active=0 capture=75% muted=true render=70% muted=false
+
+## --self-check with mic muted (monitor stayed muted, active=0; 32 passed, 0 failed)
+[    22 ms] sessions=1 active=0 capture=75% muted=true render=70% muted=false
+32 passed, 0 failed
+
+## Fixed startup log: HID playback writes only, no mic HID write, THX render only
+[00:00.898] TX Kraken EQ preset Game
+[00:00.946] TX Kraken game/chat balance
+[00:00.998] TX Kraken wireless timeout
+[00:02.866] INFO Dongle queue [Audio, THX] fired: Razer Kraken V4: Playback audio sent (3 reports, 64-byte Kraken frame): EQ Game, game/chat 10/20, wireless timeout off; microphone settings were not written. Read-back from headset: EQ Game, EQ bands [1 dB, 2 dB, 1 dB, -2 dB, 0 dB, 2 dB, 3 dB, 1 dB, 1 dB, -1 dB], mic EQ
+[00:02.867] INFO Dongle queue: all queued playback, lighting and THX writes were sent to the linked headset; microphone settings were not changed.

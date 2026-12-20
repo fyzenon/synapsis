@@ -240,6 +240,12 @@ pub struct UserSettings {
     pub block_during_games: bool,
     /// Switch the active profile when a linked game process starts.
     pub auto_switch_games: bool,
+    /// Settings > Startup: register Synapsis in the HKCU Run key.
+    pub start_with_windows: bool,
+    /// Settings > Startup: start hidden in the tray instead of opening the window.
+    pub start_hidden_in_tray: bool,
+    /// Last page shown, restored on reopen (Razer-style return to last page).
+    pub last_page: String,
 }
 
 impl Default for UserSettings {
@@ -248,6 +254,9 @@ impl Default for UserSettings {
             audio_guard: false,
             block_during_games: false,
             auto_switch_games: true,
+            start_with_windows: false,
+            start_hidden_in_tray: false,
+            last_page: "dashboard".into(),
         }
     }
 }
@@ -681,11 +690,14 @@ pub struct WindowState {
     pub y: f32,
     pub width: f32,
     pub height: f32,
+    /// Restore the window maximised on the next open.
+    #[serde(default)]
+    pub maximized: bool,
 }
 
 impl Default for WindowState {
     fn default() -> Self {
-        Self { x: 0.0, y: 0.0, width: DEFAULT_WINDOW_WIDTH, height: DEFAULT_WINDOW_HEIGHT }
+        Self { x: 0.0, y: 0.0, width: DEFAULT_WINDOW_WIDTH, height: DEFAULT_WINDOW_HEIGHT, maximized: false }
     }
 }
 
@@ -730,6 +742,7 @@ pub fn clamp_window_state(state: &WindowState, origin_x: f32, origin_y: f32, scr
         y: state.y.clamp(min_y, max_y.max(min_y)),
         width,
         height,
+        maximized: state.maximized,
     }
 }
 
@@ -1174,17 +1187,17 @@ mod tests {
     fn window_state_roundtrips_and_is_clamped_to_the_desktop() {
         let dir = temp_dir("window-state");
         assert!(load_window_state(&dir).is_none(), "first run has no saved window state");
-        let saved = WindowState { x: 120.0, y: 80.0, width: 1280.0, height: 720.0 };
+        let saved = WindowState { x: 120.0, y: 80.0, width: 1280.0, height: 720.0, maximized: true };
         save_window_state(&dir, &saved).unwrap();
         assert_eq!(load_window_state(&dir), Some(saved));
         // Off-screen position is pulled back onto the desktop and the size stays within bounds.
-        let clamped = clamp_window_state(&WindowState { x: 9000.0, y: 5000.0, width: 500.0, height: 200.0 }, 0.0, 0.0, 1920.0, 1080.0);
+        let clamped = clamp_window_state(&WindowState { x: 9000.0, y: 5000.0, width: 500.0, height: 200.0, maximized: false }, 0.0, 0.0, 1920.0, 1080.0);
         assert_eq!(clamped.width, MIN_WINDOW_WIDTH);
         assert_eq!(clamped.height, MIN_WINDOW_HEIGHT);
         assert!(clamped.x <= 1920.0 - 160.0 && clamped.x >= 160.0 - clamped.width);
         assert!(clamped.y <= 1080.0 - 80.0);
         // A window larger than the desktop is reduced to the desktop size.
-        let huge = clamp_window_state(&WindowState { x: -50.0, y: -50.0, width: 3000.0, height: 2000.0 }, 0.0, 0.0, 1920.0, 1080.0);
+        let huge = clamp_window_state(&WindowState { x: -50.0, y: -50.0, width: 3000.0, height: 2000.0, maximized: false }, 0.0, 0.0, 1920.0, 1080.0);
         assert_eq!((huge.width, huge.height), (1920.0, 1080.0));
         // Mostly on screen on the left is kept; the top edge is never above the desktop.
         assert_eq!((huge.x, huge.y), (-50.0, 0.0));

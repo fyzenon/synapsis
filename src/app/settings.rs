@@ -19,6 +19,45 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     let exports = app.store.dir.join("exports");
 
+    // Razer Synapse places AUTO-LAUNCH first in Settings; mirror that with a Startup card.
+    Frame::new()
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0_f32, BORDER))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(16))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("STARTUP").size(11.5).strong().color(ACCENT));
+            ui.label(note(ui, "Auto-launch and tray startup. Synapsis closes to the tray; use Exit Synapsis in the tray menu to stop it fully."));
+            ui.add_space(6.0);
+            let mut sw = app.data.settings.start_with_windows;
+            if ui.checkbox(&mut sw, RichText::new("Start with Windows").size(12.5).color(TEXT)).changed() {
+                match crate::tray::apply_autostart(sw) {
+                    Ok(()) => {
+                        app.data.settings.start_with_windows = sw;
+                        let state = if crate::tray::autostart_registered() { "registered in HKCU Run" } else { "removed from HKCU Run" };
+                        app.engine.log(LogLevel::Info, format!("Settings: Start with Windows {} ({state}).", if sw { "ON" } else { "OFF" }));
+                        app.dirty();
+                        app.ok(if sw { "Start with Windows ON: Synapsis registered in HKCU Run." } else { "Start with Windows OFF: HKCU Run entry removed." });
+                    }
+                    Err(err) => {
+                        app.engine.log(LogLevel::Warn, format!("Settings: Start with Windows failed: {err}"));
+                        app.err(format!("Could not update the Windows startup entry: {err}"));
+                    }
+                }
+            }
+            let mut sh = app.data.settings.start_hidden_in_tray;
+            if ui.checkbox(&mut sh, RichText::new("Start hidden in the tray").size(12.5).color(TEXT)).changed() {
+                app.data.settings.start_hidden_in_tray = sh;
+                app.engine.log(LogLevel::Info, format!("Settings: Start hidden in the tray {}.", if sh { "ON" } else { "OFF" }));
+                app.dirty();
+                app.ok(if sh { "Start hidden in the tray ON: next normal launch opens only the tray icon." } else { "Start hidden in the tray OFF: next launch opens the window." });
+            }
+            ui.label(note(ui, &format!("HKCU Run value: {}. An explicit --page or --hidden launch overrides the hidden-start setting for checks.", if crate::tray::autostart_registered() { "Synapsis present" } else { "not set" })));
+        });
+
+    ui.add_space(12.0);
+
     ui.columns(2, |cols| {
         // --- Safety policy --------------------------------------------------
         Frame::new()
