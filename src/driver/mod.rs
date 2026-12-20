@@ -525,11 +525,18 @@ impl DriverEngine {
         }
     }
 
-    /// Refresh the process list, the foreground fullscreen window and the guard observations.
-    pub fn refresh_processes(&mut self, data: &AppData) {
+    /// Read the process list and the foreground fullscreen window from one snapshot.
+    /// Used by `refresh_processes` and by the background scan worker.
+    pub fn collect_process_scan() -> (Vec<String>, Option<String>) {
         let procs = platform::list_processes();
         let fullscreen = platform::foreground_fullscreen_process(&procs);
-        self.apply_detection(procs.iter().map(|p| p.name.clone()).collect(), fullscreen, data);
+        (procs.iter().map(|p| p.name.clone()).collect(), fullscreen)
+    }
+
+    /// Refresh the process list, the foreground fullscreen window and the guard observations.
+    pub fn refresh_processes(&mut self, data: &AppData) {
+        let (names, fullscreen) = Self::collect_process_scan();
+        self.apply_detection(names, fullscreen, data);
     }
 
     pub fn apply_processes(&mut self, names: Vec<String>, data: &AppData) {

@@ -1,6 +1,7 @@
 //! Synapsis desktop UI: application state, shell (top bar, sidebar, status bar),
 //! overlays, and page dispatch.
 
+mod bg_scan;
 mod chroma_apps;
 mod clips;
 mod connect;
@@ -764,6 +765,8 @@ pub struct SynapsisApp {
     /// thread settle, after which on-demand rendering idles at near-zero CPU on this driver.
     warmup_until: Instant,
     last_process_scan: Instant,
+    /// Round 23: the 2 s process + companion-app scan runs on a worker thread.
+    bg_scan: bg_scan::BgScan,
     /// Live hotplug: Windows device-interface watch for HID attach/detach events.
     pub watcher: crate::driver::platform::DeviceWatcher,
     last_hid_fallback_scan: Instant,
@@ -1061,6 +1064,7 @@ impl SynapsisApp {
             last_input_at: Instant::now() - Duration::from_secs(10),
             warmup_until: Instant::now() + Duration::from_secs(STARTUP_WARMUP_SECS),
             last_process_scan: Instant::now(),
+            bg_scan: bg_scan::BgScan::start(cc.egui_ctx.clone()),
             watcher,
             last_hid_fallback_scan: Instant::now(),
             profile_report: None,
@@ -1194,6 +1198,18 @@ impl SynapsisApp {
     /// lighting now. Nothing is closed and no Razer setting is changed here.
     fn scan_companion_apps(&mut self, log_initial: bool) {
         let razer = crate::driver::platform::detect_razer_apps();
+        let chroma = crate::driver::platform::detect_chroma_sdk_apps();
+        self.apply_companion_apps(razer, chroma, log_initial);
+    }
+
+    /// Apply one companion-app scan result (direct scan at startup, manual scan,
+    /// or the background worker's result). Nothing is detected here.
+    fn apply_companion_apps(
+        &mut self,
+        razer: Vec<crate::driver::platform::RazerAppProcess>,
+        chroma: Vec<crate::driver::platform::ChromaSdkApp>,
+        log_initial: bool,
+    ) {
         let old_razer = std::mem::replace(&mut self.razer_apps, razer);
         if self.razer_apps.is_empty() {
             self.razer_warning_dismissed_for.clear();
@@ -1208,7 +1224,6 @@ impl SynapsisApp {
             self.engine.log(LogLevel::Info, format!("Razer apps detected (read-only, nothing closed): {}.", names.join(", ")));
         }
 
-        let chroma = crate::driver::platform::detect_chroma_sdk_apps();
         if chroma != self.chroma_apps {
             let had = !self.chroma_apps.is_empty();
             if !chroma.is_empty() {
@@ -1233,6 +1248,24 @@ impl SynapsisApp {
                 LogLevel::Info,
                 format!("Chroma SDK app controlling lighting: {}. Synapsis lighting controls are paused until it stops.", names.join(", ")),
             );
+        }
+    }
+
+    /// Apply finished background scans on the UI thread with the same calls the
+    /// direct scan used: process/fullscreen detection, companion apps, then the
+    /// automatic profile switch. The scan itself never runs here.
+    fn poll_bg_scan(&mut self) {
+        for result in self.bg_scan.poll() {
+            match result {
+                Ok(scan) => {
+                    self.engine.apply_detection(scan.names, scan.fullscreen, &self.data);
+                    self.apply_companion_apps(scan.razer, scan.chroma, false);
+                    self.handle_auto_switch();
+                }
+                Err(msg) => {
+                    self.engine.log(LogLevel::Warn, format!("Process scan failed: {msg}"));
+                }
+            }
         }
     }
 
@@ -3826,10 +3859,9 @@ impl eframe::App for SynapsisApp {
         self.anim_time += elapsed;
         if now.duration_since(self.last_process_scan) >= Duration::from_secs(2) {
             self.last_process_scan = now;
-            self.engine.refresh_processes(&self.data);
-            self.scan_companion_apps(false);
-            self.handle_auto_switch();
+            self.bg_scan.request();
         }
+        self.poll_bg_scan();
         if self.watcher.take_change() {
             // Round 21: HID hotplug refresh is guarded; a panic is logged and shown, not fatal.
             if let Err(msg) = crate::crash::guard("HID hotplug refresh", || {
