@@ -1,0 +1,82 @@
+Round 14 wired connection notice proof (snapshot + WM_DEVICECHANGE hook)
+Snapshot pair: full (0x056B + 0x056C) and no-wired (0x056C only)
+
+=== Setting: wired_only ===
+Synthetic WM_DEVICECHANGE remove event delivered to the running Synapsis device-watch window.
+Synthetic WM_DEVICECHANGE arrive event delivered to the running Synapsis device-watch window.
+[00:00.014] INFO Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).
+[00:00.015] WARN HID snapshot check override is active: C:\Users\joema\AppData\Local\Temp\r14-snap.json. HID scans read this file instead of SetupAPI (documented check hook, not live hardware).
+[00:07.181] WARN Hotplug (USB device event): Razer Kraken V4 (Wired) (0x056B) detached. Device list refreshed without restart.
+[00:07.181] INFO Device change (USB device event): detached: Razer Kraken V4 (Wired).
+[00:07.181] INFO Connection notice: Kraken V4 (Wired) disconnected (wired link, setting Wired only).
+[00:11.336] INFO Hotplug (USB device event): Razer Kraken V4 (Wired) (0x056B) attached. Device list refreshed without restart; re-reading device and restoring the active profile state.
+[00:11.337] INFO Hotplug restore (USB device event) for Razer Kraken V4 (Wired) (0x056B): reading device info and applying the active profile state.
+[00:11.337] WARN Hotplug restore (USB device event) Razer Kraken V4 (Wired): device info read failed: Could not open HID interface (error 2).
+[00:11.337] INFO Hotplug restore (USB device event) Razer Kraken V4 (Wired) [Lighting] skipped: Lighting is controlled by Wallpaper Engine through the Razer Chroma SDK. Synapsis lighting controls are paused while it runs.
+[00:11.339] WARN Hotplug restore (USB device event) Razer Kraken V4 (Wired) [Audio/THX] failed: Could not open HID interface (error 2).
+[00:11.339] INFO Device change (USB device event): attached: Razer Kraken V4 (Wired).
+[00:11.339] INFO Connection notice: Kraken V4 (Wired) connected (wired link, setting Wired only).
+--- key lines ---
+[00:07.181] INFO Device change (USB device event): detached: Razer Kraken V4 (Wired).
+[00:07.181] INFO Connection notice: Kraken V4 (Wired) disconnected (wired link, setting Wired only).
+[00:11.339] INFO Device change (USB device event): attached: Razer Kraken V4 (Wired).
+[00:11.339] INFO Connection notice: Kraken V4 (Wired) connected (wired link, setting Wired only).
+
+=== Setting: wireless_only ===
+Synthetic WM_DEVICECHANGE remove event delivered to the running Synapsis device-watch window.
+Synthetic WM_DEVICECHANGE arrive event delivered to the running Synapsis device-watch window.
+[00:00.014] INFO Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).
+[00:00.015] WARN HID snapshot check override is active: C:\Users\joema\AppData\Local\Temp\r14-snap.json. HID scans read this file instead of SetupAPI (documented check hook, not live hardware).
+[00:00.113] INFO Connection notice: Kraken V4 connected (wireless link, setting Wireless only).
+[00:07.166] WARN Hotplug (USB device event): Razer Kraken V4 (Wired) (0x056B) detached. Device list refreshed without restart.
+[00:07.166] INFO Device change (USB device event): detached: Razer Kraken V4 (Wired).
+[00:11.306] INFO Hotplug (USB device event): Razer Kraken V4 (Wired) (0x056B) attached. Device list refreshed without restart; re-reading device and restoring the active profile state.
+[00:11.307] INFO Hotplug restore (USB device event) for Razer Kraken V4 (Wired) (0x056B): reading device info and applying the active profile state.
+[00:11.307] WARN Hotplug restore (USB device event) Razer Kraken V4 (Wired): device info read failed: Could not open HID interface (error 2).
+[00:11.307] INFO Hotplug restore (USB device event) Razer Kraken V4 (Wired) [Lighting] skipped: Lighting is controlled by Wallpaper Engine through the Razer Chroma SDK. Synapsis lighting controls are paused while it runs.
+[00:11.308] WARN Hotplug restore (USB device event) Razer Kraken V4 (Wired) [Audio/THX] failed: Could not open HID interface (error 2).
+[00:11.308] INFO Device change (USB device event): attached: Razer Kraken V4 (Wired).
+--- key lines ---
+[00:00.113] INFO Connection notice: Kraken V4 connected (wireless link, setting Wireless only).
+[00:07.166] INFO Device change (USB device event): detached: Razer Kraken V4 (Wired).
+[00:11.308] INFO Device change (USB device event): attached: Razer Kraken V4 (Wired).
+
+=== Setting: both ===
+Synthetic WM_DEVICECHANGE remove event delivered to the running Synapsis device-watch window.
+Synthetic WM_DEVICECHANGE arrive event delivered to the running Synapsis device-watch window.
+[00:00.012] INFO Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).
+[00:00.014] WARN HID snapshot check override is active: C:\Users\joema\AppData\Local\Temp\r14-snap.json. HID scans read this file instead of SetupAPI (documented check hook, not live hardware).
+[00:00.111] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:07.855] WARN Hotplug (USB device event): Razer Kraken V4 (Wired) (0x056B) detached. Device list refreshed without restart.
+[00:07.855] INFO Device change (USB device event): detached: Razer Kraken V4 (Wired).
+[00:07.856] INFO Connection notice: Kraken V4 (Wired) disconnected (wired link, setting Both).
+[00:11.095] INFO Hotplug (USB device event): Razer Kraken V4 (Wired) (0x056B) attached. Device list refreshed without restart; re-reading device and restoring the active profile state.
+[00:11.096] INFO Hotplug restore (USB device event) for Razer Kraken V4 (Wired) (0x056B): reading device info and applying the active profile state.
+[00:11.097] WARN Hotplug restore (USB device event) Razer Kraken V4 (Wired): device info read failed: Could not open HID interface (error 2).
+[00:11.098] INFO Hotplug restore (USB device event) Razer Kraken V4 (Wired) [Lighting] skipped: Lighting is controlled by Wallpaper Engine through the Razer Chroma SDK. Synapsis lighting controls are paused while it runs.
+[00:11.098] WARN Hotplug restore (USB device event) Razer Kraken V4 (Wired) [Audio/THX] failed: Could not open HID interface (error 2).
+[00:11.099] INFO Device change (USB device event): attached: Razer Kraken V4 (Wired).
+[00:11.099] INFO Connection notice: Kraken V4 (Wired) connected (wired link, setting Both).
+--- key lines ---
+[00:00.111] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:07.855] INFO Device change (USB device event): detached: Razer Kraken V4 (Wired).
+[00:07.856] INFO Connection notice: Kraken V4 (Wired) disconnected (wired link, setting Both).
+[00:11.099] INFO Device change (USB device event): attached: Razer Kraken V4 (Wired).
+[00:11.099] INFO Connection notice: Kraken V4 (Wired) connected (wired link, setting Both).
+
+=== Setting: off ===
+Synthetic WM_DEVICECHANGE remove event delivered to the running Synapsis device-watch window.
+Synthetic WM_DEVICECHANGE arrive event delivered to the running Synapsis device-watch window.
+[00:00.025] INFO Hotplug watch armed: HID device-interface notifications refresh the device list on Windows device-change events (attach and detach, no restart).
+[00:00.027] WARN HID snapshot check override is active: C:\Users\joema\AppData\Local\Temp\r14-snap.json. HID scans read this file instead of SetupAPI (documented check hook, not live hardware).
+[00:07.077] WARN Hotplug (USB device event): Razer Kraken V4 (Wired) (0x056B) detached. Device list refreshed without restart.
+[00:07.077] INFO Device change (USB device event): detached: Razer Kraken V4 (Wired).
+[00:11.199] INFO Hotplug (USB device event): Razer Kraken V4 (Wired) (0x056B) attached. Device list refreshed without restart; re-reading device and restoring the active profile state.
+[00:11.199] INFO Hotplug restore (USB device event) for Razer Kraken V4 (Wired) (0x056B): reading device info and applying the active profile state.
+[00:11.200] WARN Hotplug restore (USB device event) Razer Kraken V4 (Wired): device info read failed: Could not open HID interface (error 2).
+[00:11.200] INFO Hotplug restore (USB device event) Razer Kraken V4 (Wired) [Lighting] skipped: Lighting is controlled by Wallpaper Engine through the Razer Chroma SDK. Synapsis lighting controls are paused while it runs.
+[00:11.200] WARN Hotplug restore (USB device event) Razer Kraken V4 (Wired) [Audio/THX] failed: Could not open HID interface (error 2).
+[00:11.201] INFO Device change (USB device event): attached: Razer Kraken V4 (Wired).
+--- key lines ---
+[00:07.077] INFO Device change (USB device event): detached: Razer Kraken V4 (Wired).
+[00:11.201] INFO Device change (USB device event): attached: Razer Kraken V4 (Wired).

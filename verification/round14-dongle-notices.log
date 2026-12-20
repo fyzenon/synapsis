@@ -1,0 +1,90 @@
+Round 14 physical dongle (0x056C) wireless notice proof with --inject-dongle-link
+Real 0x056C dongle connected; hook changes GET 0x20 link state linked -> unlinked -> linked
+
+=== Setting: wired_only ===
+Dongle link hook set to unlinked (file C:\Users\joema\AppData\Local\Temp\synapsis-r14-dongle-wired_only\dongle-link-hook.txt).
+Dongle link hook set to linked (file C:\Users\joema\AppData\Local\Temp\synapsis-r14-dongle-wired_only\dongle-link-hook.txt).
+[00:00.684] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:11.521] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:12.505] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:21.794] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:22.778] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:32.060] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x01 (check hook file, not hardware).
+[00:33.044] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+--- key lines ---
+[00:00.684] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:11.521] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:12.505] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:21.794] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:22.778] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:32.060] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x01 (check hook file, not hardware).
+[00:33.044] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+
+=== Setting: wireless_only ===
+Dongle link hook set to unlinked (file C:\Users\joema\AppData\Local\Temp\synapsis-r14-dongle-wireless_only\dongle-link-hook.txt).
+Dongle link hook set to linked (file C:\Users\joema\AppData\Local\Temp\synapsis-r14-dongle-wireless_only\dongle-link-hook.txt).
+[00:00.677] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.677] INFO Connection notice: Kraken V4 connected (wireless link, setting Wireless only).
+[00:11.529] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:12.514] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:12.514] INFO Connection notice: Kraken V4 disconnected (wireless link, setting Wireless only).
+[00:21.891] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:22.875] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:32.156] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x01 (check hook file, not hardware).
+[00:33.141] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:33.141] INFO Connection notice: Kraken V4 connected (wireless link, setting Wireless only).
+--- key lines ---
+[00:00.677] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.677] INFO Connection notice: Kraken V4 connected (wireless link, setting Wireless only).
+[00:11.529] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:12.514] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:12.514] INFO Connection notice: Kraken V4 disconnected (wireless link, setting Wireless only).
+[00:21.891] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:22.875] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:32.156] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x01 (check hook file, not hardware).
+[00:33.141] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:33.141] INFO Connection notice: Kraken V4 connected (wireless link, setting Wireless only).
+
+=== Setting: both ===
+Dongle link hook set to unlinked (file C:\Users\joema\AppData\Local\Temp\synapsis-r14-dongle-both\dongle-link-hook.txt).
+Dongle link hook set to linked (file C:\Users\joema\AppData\Local\Temp\synapsis-r14-dongle-both\dongle-link-hook.txt).
+[00:00.679] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.679] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:11.519] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:12.504] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:12.504] INFO Connection notice: Kraken V4 disconnected (wireless link, setting Both).
+[00:21.897] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:22.881] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:32.195] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x01 (check hook file, not hardware).
+[00:33.180] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:33.180] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+--- key lines ---
+[00:00.679] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:00.679] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+[00:11.519] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:12.504] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:12.504] INFO Connection notice: Kraken V4 disconnected (wireless link, setting Both).
+[00:21.897] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:22.881] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:32.195] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x01 (check hook file, not hardware).
+[00:33.180] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:33.180] INFO Connection notice: Kraken V4 connected (wireless link, setting Both).
+
+=== Setting: off ===
+Dongle link hook set to unlinked (file C:\Users\joema\AppData\Local\Temp\synapsis-r14-dongle-off\dongle-link-hook.txt).
+Dongle link hook set to linked (file C:\Users\joema\AppData\Local\Temp\synapsis-r14-dongle-off\dongle-link-hook.txt).
+[00:00.666] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:11.531] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:12.516] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:21.831] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:22.816] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:32.147] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x01 (check hook file, not hardware).
+[00:33.131] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+--- key lines ---
+[00:00.666] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).
+[00:11.531] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:12.516] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:21.831] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x00 (check hook file, not hardware).
+[00:22.816] INFO Dongle link state read from GET 0x20 on 0x056C: no linked headset (GET 0x20 data[0]=0x00 or no reply).
+[00:32.147] INFO Dongle link state read from GET 0x20 on 0x056C: data[0]=0x01 (check hook file, not hardware).
+[00:33.131] INFO Dongle link state read from GET 0x20 on 0x056C: linked (GET 0x20 data[0]=0x01).

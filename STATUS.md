@@ -1,8 +1,56 @@
 # Synapsis status
 
-Current build: `dist/synapsis.exe`, 11,770,880 bytes, SHA-256
-`4b3d6214dca8a63fb7b36477dcb12152396472590ab6211b0033acf5d9575990`
-(release build, 2026-12-20, Round 13).
+Current build: `dist/synapsis.exe`, 11,805,184 bytes, SHA-256
+`971fcda137ee3dd90b990c521d6eed3fb3cae2ddb1b5fa4441c7673eb666a56b`
+(release build, 2026-12-20, Round 14).
+
+## Round 14 - Razer layout rebuild
+
+- **Fresh captures and spec:** Razer Synapse, Chroma and Cortex were relaunched and
+  captured at 1920x1082 on 20 Dec 2026 for the Kraken V4 (22 PNGs in
+  `screenshots/razer-study-round14/`). Synapse Dashboard, Kraken V4 Sound (2),
+  Enhancement, Mic, Lighting, Power, Demo, Settings, Linked Games, Gamer Room,
+  Devices & Modules and Global Shortcuts; Chroma Dashboard (2), Devices &
+  Modules, Chroma Apps, Studio, Visualizer, Connect and Sensa; Cortex Launcher.
+  Chroma Studio showed the real Wallpaper Engine takeover modal; the Cortex
+  Booster tab did not switch on clicks this round (Round 12 Booster capture stays
+  the reference); no login or paid prompt appeared. `docs/razer-layout.md` is
+  rewritten as the Round 14 build spec. Razer GUI apps were closed afterwards.
+- **UI rebuild:** new black app bar (SYNAPSE, LINKED GAMES, detected device tab,
+  CHROMA, STUDIO, PERFORMANCE, SETTINGS) over the second header (back/forward/
+  refresh, centred title, app grid/gear/avatar and real LIVE/Synapse/game status),
+  then the existing left sidebar and the dark `#1c1c1c` 1220 px content column.
+  Palette and controls follow the spec: `#101010` cards with 6 px radius, green
+  uppercase card headings, 34x16 pill toggles, thin green sliders with a value
+  box above the thumb and min/max labels, green pill tabs, green outline choice
+  pills. Kraken V4 detail has the device strip (profile block, battery, pill tabs
+  SOUND, ENHANCEMENT, MIC, LIGHTING, POWER, DEMO, INFO) with Sound hero and
+  Audio Equalizer card, Enhancement card, Mic, BRIGHTNESS/EFFECTS cards, Wireless
+  Power Saving and Demo cards. Dashboard shows the device card first then the
+  Modules list; Chroma Effects has the effect chooser and Chroma devices card;
+  Studio is three panes; Connect has the heading, badge and steps 1-3; Performance
+  has the Cortex Booster strip; Linked Games uses a card grid; Settings is a
+  single-column section stack. Razer rows this build cannot drive are left out,
+  not shown dead. All existing functions stay: audio endpoints, THX, EQ, mic,
+  lighting, Chroma takeover notice, connection notices, Razer warning, electrical
+  and HID details in INFO, profiles, macros and Driver Lab.
+- **Chroma takeover fix:** the device tab strip stays clickable while Wallpaper
+  Engine holds lighting; only the Lighting tab body is grayed, so Sound, Mic and
+  the other tabs can be opened during takeover.
+- **Checks and screenshots:** 112 unit tests, 32 self-check checks, 3 watch-check
+  checks and `--probe-devices` exit 0. Fresh screenshots of every page at
+  1920x1080 and 1280x720 (18 + 18 PNGs, `screenshots/round14-{1920x1080,
+  1280x720}-*.png`): Dashboard, Devices, the 7 Kraken V4 tabs, Linked Games,
+  Chroma Effects, Studio, Connect, Performance, Profiles, Macros, Driver Lab,
+  Settings. Wallpaper Engine was stopped briefly for clean lighting shots and
+  restored through Steam (`-showbrowse`) with its Chroma plugin loaded.
+- **Notices proved:** wired connect and disconnect notices proved for all four
+  settings with the snapshot + `--inject-device-event` hook
+  (`verification/round14-wired-notices.log`): Wired only showed wired disconnect
+  and connect; Wireless only showed neither wired notice; Both showed both; None
+  showed none. With the real 0x056C dongle the `--inject-dongle-link` hook proved
+  wireless connect, disconnect and reconnect for Wireless only and Both, and
+  suppressed them for Wired only and None (`verification/round14-dongle-notices.log`).
 
 ## Round 13 - what changed
 
@@ -60,17 +108,15 @@ Current build: `dist/synapsis.exe`, 11,770,880 bytes, SHA-256
   22 files), including the previously missing Macros, Driver Lab and
   Settings 1280x720 captures, plus the Chroma and Razer proof shots.
 
-## Current checks (final build)
+## Current checks (final build, Round 14)
 
-- Unit tests: 112 passed, 0 failed (`cargo test`; 2 new Round 13 tests:
-  `connection_notifications_default_both_and_old_state_migrates_to_both`,
-  `short_device_name_strips_only_the_razer_brand`).
+- Unit tests: 112 passed, 0 failed (`cargo test --release`).
 - `--self-check`: 32 passed, 0 failed (exit 0).
 - `--watch-check`: 3 passed, 0 failed (exit 0).
 - `--probe-devices`: exit 0; wireless dongle 0x056C linked, Lighting / Audio
   / Mic / Info tabs, THX container found.
-- Logs: `verification/round13-unit-tests.log`, `round13-self-check.log`,
-  `round13-watch-check.log`, `round13-probe.txt`.
+- Logs: `verification/round14-unit-tests.log`, `round14-self-check.log`,
+  `round14-watch-check.log`, `round14-probe.txt`.
 
 ## What works on the Razer Kraken V4 (wireless 0x056C linked; wired 0x056B absent)
 
@@ -91,6 +137,16 @@ Current build: `dist/synapsis.exe`, 11,770,880 bytes, SHA-256
 
 ## Known limits
 
+- Round 14 wired notice proof used the documented `SYNAPSIS_HID_SNAPSHOT`
+  snapshot pair and `--inject-device-event`; no wired 0x056B cable was plugged
+  in this round. The real 0x056C dongle was used for the wireless proof with
+  the documented `--inject-dongle-link` hook (headset power-cycle was not done
+  by the agent). Joseph can plug the USB cable in to repeat the wired case on
+  live hardware.
+- Round 14 screenshots were taken with Wallpaper Engine stopped briefly so the
+  lighting pages show their normal controls; the takeover banner/gray-out path
+  was verified live earlier in the round (Razer Central warning and WPE
+  takeover both appeared). WPE was restored through Steam with Chroma on.
 - Real "page returns" Chroma proof used Wallpaper Engine stopped briefly
   (its process was ended and restored through Steam, not launched directly)
   and the synthetic Chroma Test Client; while any controller process is
@@ -111,6 +167,17 @@ Current build: `dist/synapsis.exe`, 11,770,880 bytes, SHA-256
   by eye. Chroma SDK app detection is process/module based (partner XML for
   external apps), not a full Chroma Connect bridge; Chroma Connect page is
   still an honest status page. No other Razer models were connected.
+
+## Evidence index (Round 14)
+
+- `docs/razer-layout.md` - Round 14 layout spec from the fresh captures.
+- `screenshots/razer-study-round14/` - 22 fresh Razer captures at 1920x1082.
+- `screenshots/round14-1920x1080-*.png`, `round14-1280x720-*.png` - 36 fresh
+  Synapsis page screenshots.
+- `verification/round14-wired-notices.log` - wired notices for all four settings.
+- `verification/round14-dongle-notices.log` - wireless notices on the real dongle.
+- `verification/round14-unit-tests.log`, `round14-self-check.log`,
+  `round14-watch-check.log`, `round14-probe.txt`.
 
 ## Evidence index (Round 13)
 

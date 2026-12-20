@@ -1,5 +1,57 @@
 # Synapsis notes
 
+## Round 14 (Razer layout rebuild)
+
+- **Captures:** Razer Synapse, Chroma and Cortex were started for the study and
+  captured at 1920x1082 on 20 Dec 2026 for the Kraken V4 (22 PNGs in
+  `screenshots/razer-study-round14/`, list in `docs/razer-layout.md`). A Razer
+  Central respawn triggered the Synapsis Razer warning during the study; it was
+  dismissed with Continue. All Razer GUI apps started for the study were closed;
+  the Razer services were left running. Chroma Studio showed the real Wallpaper
+  Engine takeover modal; the Cortex Booster tab did not switch on clicks and the
+  Round 12 capture stays the reference. No login or paid prompt appeared.
+- **Spec:** `docs/razer-layout.md` now describes the Round 14 build: shell
+  (34 px black app bar, 42 px header, 220 px sidebar, 1220 px content column),
+  palette (`#1c1c1c` background, `#101010` cards, `#262626` borders, `#9a9a9a`
+  muted text, green accent), fonts and sizes, card/toggle/slider/tab/pill
+  styles, page order (Dashboard, devices, Linked Games, Chroma Effects, Studio,
+  Connect, Performance, Profiles, Macros, Driver Lab, Settings), per-page panel
+  order and wording, and the list of Razer rows left out because this build
+  cannot drive them.
+- **UI code:** `theme.rs` holds the palette; `widgets.rs` adds
+  `card_heading`, `card_heading_row`, `help_dot`, `section_label`,
+  `razer_toggle`, `razer_tabs`, `razer_slider`, `razer_slider_i32` and one green
+  toggle/slider/tab look across the app. `mod.rs` draws the two top bars
+  (app-bar tabs, device tab opens the device page), the sidebar and the centred
+  content area; `dashboard.rs` puts the device card and battery ring above the
+  Modules list and keeps CONNECTION and RECENT ACTIVITY. All other pages were
+  rebuilt to the spec: `devices.rs`, `effects.rs`, `studio.rs`, `connect.rs`,
+  `performance.rs`, `linked.rs`, `settings.rs`, `profiles.rs`, `macros.rs`,
+  `driver_lab.rs`. The `DeviceDetailTab` enum and its tests are unchanged; the
+  Kraken V4 strip tabs live in `kraken_sub` temp memory and map to the same
+  detail views (Sound = Audio, Mic, Lighting, Info, etc.).
+- **Takeover fix:** `controls_locked` in `mod.rs` now locks only Effects and
+  Studio for a Chroma SDK controller, and `devices.rs` wraps only the Lighting
+  tab body in `add_enabled_ui(!locked)`; the device tab strip stays clickable.
+- **Notices:** wired notices proved for `wired_only`, `wireless_only`, `both`
+  and `off` using the `SYNAPSIS_HID_SNAPSHOT` pair plus
+  `--inject-device-event remove|arrive` (`verification/round14-wired-notices.log`).
+  Wireless notices proved on the real 0x056C dongle with
+  `--inject-dongle-link unlinked|linked` (`verification/round14-dongle-notices.log`):
+  `wireless_only` and `both` show connect/disconnect/connect, `wired_only` and
+  `off` show none.
+- **Checks:** `cargo check --release` clean; `cargo test --release` 112 passed;
+  `--self-check` 32 passed; `--watch-check` 3 passed; `--probe-devices` exit 0
+  with the 0x056C dongle linked. Logs: `verification/round14-unit-tests.log`,
+  `round14-self-check.log`, `round14-watch-check.log`, `round14-probe.txt`.
+- **Screenshots:** 18 views at 1920x1080 and 18 at 1280x720
+  (`screenshots/round14-{1920x1080,1280x720}-*.png`). Wallpaper Engine was
+  stopped briefly for clean lighting shots and restored through Steam
+  (`-applaunch 431960 -showbrowse`).
+- **Limits:** no wired 0x056B cable was attached (snapshot hook used for the
+  wired proof); the wireless proof used the link hook on the real dongle, not a
+  headset power-cycle; Cortex Booster tab was not re-captured.
+
 ## Round 13 (volume-on-open, notices, Razer warning, Chroma takeover, tray)
 
 ### Volume on open
