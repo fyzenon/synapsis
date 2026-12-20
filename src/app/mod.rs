@@ -3628,9 +3628,9 @@ impl eframe::App for SynapsisApp {
                     }
                 }
             }
-            if clip_cfg.buffer_enabled || self.clipper.is_recording() || matches!(self.page, Page::Clips) {
-                ctx.request_repaint_after(Duration::from_millis(120));
-            }
+            // Hotkeys and game arming are polled; keep a light 120 ms tick so a short
+            // key press is never missed while the window is in the background.
+            ctx.request_repaint_after(Duration::from_millis(120));
         }
         self.store.maybe_autosave(&self.data);
         self.handle_input(ctx);

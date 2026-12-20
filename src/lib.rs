@@ -7,6 +7,7 @@
 pub mod app;
 pub mod clipper;
 pub mod core;
+pub mod loopback;
 pub mod driver;
 pub mod tray;
 

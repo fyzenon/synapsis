@@ -463,7 +463,7 @@ fn settings_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings, d
             c.bitrate_mbps = br.round().clamp(5.0, 50.0) as u32;
             changed = true;
         }
-        ui.label(note(ui, &format!("Bitrate {} Mbps · 1920x1080 · 60 fps target · capture {} · encoder {}.", c.bitrate_mbps, "GDI fallback (DXGI empty on this PC)", if c.encoder == "x264" { "libx264" } else { "h264_amf" })));
+        ui.label(note(ui, &format!("Bitrate {} Mbps · 1920x1080 · 60 fps target · capture: DXGI Desktop Duplication when it delivers frames, else GDI fallback · encoder {}.", c.bitrate_mbps, if c.encoder == "x264" { "libx264" } else { "h264_amf" })));
         ui.add_space(6.0);
 
         ui.label(label("AUDIO"));
@@ -475,7 +475,7 @@ fn settings_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings, d
             c.mic_volume = mv.round().clamp(0.0, 200.0) as u8;
             changed = true;
         }
-        ui.label(note(ui, "Mic volume for the clip: 100% = as captured, 50% = -6 dB, 200% = +6 dB. The microphone is an AAC track next to the video. Game sound loopback is NOT included: no loopback capture device is available on this PC (see report)."));
+        ui.label(note(ui, "Mic volume for the clip: 100% = as captured, 50% = -6 dB, 200% = +6 dB. The microphone is AAC track 1. Game sound is captured with WASAPI loopback from the default Windows playback endpoint and muxed as AAC track 2 (no loopback device is needed)."));
         ui.add_space(6.0);
 
         ui.label(label("HOTKEYS"));
@@ -537,9 +537,10 @@ fn how_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings) {
         ui.set_width(ui.available_width());
         card_heading_row(ui, "HOW IT WORKS", "Light on the PC: capture -> GPU H.264 -> RAM ring -> MP4 on save.");
         ui.add_space(4.0);
-        kv_row(ui, "Capture", "Desktop Duplication preferred; GDI fallback when it delivers no frame");
+        kv_row(ui, "Capture", "DXGI Desktop Duplication (2560x1440) when it delivers frames; GDI fallback otherwise");
         kv_row(ui, "Encoder", if cfg.encoder == "x264" { "libx264 (CPU)" } else { "AMD AMF h264_amf (GPU)" });
-        kv_row(ui, "Output", "1920x1080, 60 fps target, H.264 + AAC mic, MP4");
+        kv_row(ui, "Output", "1920x1080, 60 fps target, H.264 + AAC mic + AAC game sound, MP4");
+        kv_row(ui, "Game sound", "WASAPI loopback of the default playback endpoint (separate AAC track)");
         kv_row(ui, "Replay buffer", &format!("Last {} s in RAM only, about {} MB at {} Mbps", cfg.seconds, (cfg.bitrate_mbps as u64 * cfg.seconds as u64 * 125_000 / 1_000_000), cfg.bitrate_mbps));
         kv_row(ui, "Save clip", &format!("{} cuts the last {} s from RAM and remuxes to MP4", cfg.hotkey_clip, cfg.seconds));
         kv_row(ui, "Recording", &format!("{} starts and stops a full manual recording", cfg.hotkey_record));

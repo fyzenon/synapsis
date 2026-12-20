@@ -271,3 +271,49 @@ Current build: `dist/synapsis.exe`, 11,805,184 bytes, SHA-256
   on this PC; quick effects list; custom mic EQ; lighting/DND switch-off command;
   wireless timeout 0xAC; Chroma Connect bridge; firmware update path; 1280x720
   screenshots from Round 15 not individually reviewed.
+
+## Round 17 (2026-12-20): game sound loopback, capture probe, real-app hotkey test
+
+- Game sound (done): `src/loopback.rs` opens the default Windows playback endpoint in
+  WASAPI loopback mode in Rust (shared mode, AUDCLNT_STREAMFLAGS_LOOPBACK), captures the
+  32-bit float 48 kHz stereo mix into a RAM ring (about 50 MB at the 130 s cap), writes
+  the last N seconds to a temp WAV, and ffmpeg muxes it as AAC track 2 (video 0, mic 1,
+  game sound 2). No loopback device is needed.
+- Proof with real sound (`verification/round17-clip-proof.log`, `verification/clips-test17/`):
+  a 440+880 Hz test tone played through ffplay on the default endpoint. Buffer clip
+  `Clip_20261220_015304.mp4`: 9.95 s, 591,565 bytes, 1920x1080, tracks h264 + aac (mic) +
+  aac (game). Game track level: mean -22.0 dB, peak -16.0 dB. Mic track: peak -43.5 dB
+  (quiet room). Recording `REC_20261220_015312.mp4`: 5.77 s, 474,376 bytes, 3 tracks,
+  game track mean -22.0 dB, peak -15.9 dB.
+- DXGI Desktop Duplication: ddagrab opens output 0 at 2560x1440 but delivers no frames
+  while the Windows session is locked (LockApp.exe is running on this PC; the assistant
+  cannot unlock it). Tested ffmpeg 9.1 and 7.1, same result. The engine now probes
+  ddagrab once (2 frames) and uses it when it delivers frames; otherwise it uses GDI
+  (gdigrab) as a labelled fallback. During this round the probe chose gdigrab.
+- Real-app test (no CLI): Synapsis GUI on data dir synapsis-r17, buffer on in
+  "Everything" mode (no game window could be put in front while the session is locked,
+  so game-name arming was not shown in the GUI). Ctrl+Alt+C pressed in the running app
+  saved `Clip_20261220_015648.mp4` (6.4 s, 0.4 MB) and showed the toast
+  "CLIP SAVED - Clip saved: Clip_20261220_015648.mp4 (6.4 s, 0.4 MB)"
+  (`screenshots/round17-1920x1080-clip-saved-toast.png`). Ctrl+Alt+R started and
+  stopped a recording: `REC_20261220_015657.mp4` (3.2 s, 0.2 MB). Rename, Delete, Play
+  and Open in folder were not exercised in this run.
+- Memory: at the tested settings (10 s, 20 Mbps) the video ring held 0.5 MB during the
+  static screen and the game-sound PCM ring held about 3.8 MB per 10 s. At default
+  30 s / 20 Mbps the video ring cap is 75 MB and game sound is about 11.5 MB, so about
+  87 MB total in RAM.
+- Cost during motion was not measured: the session is locked, so no moving content could
+  be shown and fps/bitrate/CPU were taken on a static desktop (buffer ffmpeg averaged
+  15.7% of one core over the run, 4.7% at 10 s; system CPU averaged 12.2%).
+- 1280x720 clips screenshot retaken from a fresh launch: screenshots/round17-1280x720-clips.png.
+- ffmpeg at run time: `SYNAPSIS_FFMPEG` env var, else `ffmpeg.exe` in `dist/ffmpeg/`,
+  `dist/ffmpeg.exe`, `tools/ffmpeg/ffmpeg.exe` next to the exe, else `tools/ffmpeg` in the
+  working folder. Fresh build: run `tools/get-ffmpeg.ps1` (downloads ffmpeg 9.1
+  essentials and copies ffmpeg.exe and ffprobe.exe into dist/ffmpeg). dist/ffmpeg is
+  gitignored (about 220 MB).
+- Tests: 118 pass (1 new loopback WAV test). Self-check/watch-check/probe not rerun.
+- Still open: DXGI capture on this PC (blocked by the locked session), cost during
+  motion, game-name arming shown in the GUI, Play/Open in folder/Rename/Delete UI clicks
+  in this round, quick effects list, custom mic EQ, lighting/DND switch-off command,
+  wireless timeout 0xAC, Chroma Connect bridge, firmware update path, remaining Round 15
+  1280x720 screenshot review.

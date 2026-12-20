@@ -1,0 +1,41 @@
+ffmpeg: C:\Users\joema\Downloads\synapsis\dist\ffmpeg/ffmpeg.exe
+clips folder: C:\Users\joema\Downloads\synapsis\verification\clips-test17
+settings: length=10s bitrate=20Mbps quality=quality encoder=amf mic=true
+game sound loopback: 48000 Hz, 2 channels, 32-bit float on Default Windows playback endpoint
+capture backend probed: gdigrab
+buffer started; waiting 10 s + 3 s so at least 13 s of video is in RAM
+  t=1s ram=0.0MB game_pcm=6.3s/2.3MB ffmpeg_cpu=74.9% system_cpu=25.3%
+  t=2s ram=0.2MB game_pcm=7.3s/2.7MB ffmpeg_cpu=15.6% system_cpu=16.4%
+  t=3s ram=0.3MB game_pcm=8.3s/3.0MB ffmpeg_cpu=25.0% system_cpu=14.7%
+  t=4s ram=0.3MB game_pcm=9.3s/3.4MB ffmpeg_cpu=4.7% system_cpu=13.5%
+  t=5s ram=0.3MB game_pcm=10.3s/3.8MB ffmpeg_cpu=7.8% system_cpu=12.2%
+  t=6s ram=0.3MB game_pcm=11.3s/4.1MB ffmpeg_cpu=4.7% system_cpu=13.5%
+  t=7s ram=0.4MB game_pcm=12.3s/4.5MB ffmpeg_cpu=4.7% system_cpu=13.4%
+  t=8s ram=0.4MB game_pcm=13.3s/4.9MB ffmpeg_cpu=7.8% system_cpu=12.4%
+  t=9s ram=0.4MB game_pcm=14.3s/5.2MB ffmpeg_cpu=9.4% system_cpu=10.9%
+  t=10s ram=0.5MB game_pcm=15.3s/5.6MB ffmpeg_cpu=4.7% system_cpu=13.2%
+  t=11s ram=0.6MB game_pcm=16.3s/6.0MB ffmpeg_cpu=3.1% system_cpu=3.0%
+  t=12s ram=0.7MB game_pcm=17.3s/6.3MB ffmpeg_cpu=4.7% system_cpu=3.1%
+  t=13s ram=0.7MB game_pcm=18.3s/6.7MB ffmpeg_cpu=37.5% system_cpu=6.8%
+buffer cost: ffmpeg avg 15.7% of one core (last 37.5%), whole-system CPU avg 12.2% (last 6.8%)
+RAM ring now: 0.7 MB
+CLIP: C:\Users\joema\Downloads\synapsis\verification\clips-test17\Clip_20261220_015304.mp4 | length 9.95 s | size 591565 bytes | 1920x1080 | modified true
+manual recording started; waiting 6 s
+record cost: ffmpeg 23.4% of one core, system CPU 14.4%
+RECORDING: C:\Users\joema\Downloads\synapsis\verification\clips-test17\REC_20261220_015312.mp4 | length 5.77 s | size 474376 bytes | 1920x1080
+done
+== game sound track (0:a:1) clip: verification/clips-test17/Clip_20261220_015304.mp4
+[Parsed_volumedetect_0 @ 000001f09ce6ef00] n_samples: 0
+[Parsed_volumedetect_0 @ 000001f09ce2b7c0] n_samples: 954368
+[Parsed_volumedetect_0 @ 000001f09ce2b7c0] mean_volume: -22.0 dB
+[Parsed_volumedetect_0 @ 000001f09ce2b7c0] max_volume: -16.0 dB
+== mic track (0:a:0) clip
+[Parsed_volumedetect_0 @ 000001bcaabc2540] n_samples: 0
+[Parsed_volumedetect_0 @ 000001bcaac1c880] n_samples: 953664
+[Parsed_volumedetect_0 @ 000001bcaac1c880] mean_volume: -63.7 dB
+[Parsed_volumedetect_0 @ 000001bcaac1c880] max_volume: -43.5 dB
+== game sound track recording: verification/clips-test17/REC_20261220_015312.mp4
+[Parsed_volumedetect_0 @ 0000021014003a40] n_samples: 0
+[Parsed_volumedetect_0 @ 0000021015b9da00] n_samples: 552960
+[Parsed_volumedetect_0 @ 0000021015b9da00] mean_volume: -22.0 dB
+[Parsed_volumedetect_0 @ 0000021015b9da00] max_volume: -15.9 dB

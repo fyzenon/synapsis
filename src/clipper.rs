@@ -510,12 +510,62 @@ fn capture_encode_args(cfg: &ClipSettings) -> Vec<String> {
     a
 }
 
-fn pick_capture(cfg: &ClipSettings) -> &'static str {
-    // The preference is DXGI Desktop Duplication (ddagrab). On this machine ddagrab
-    // opens the output but delivers no frame, so the default "auto" uses gdigrab,
-    // which was proven to deliver frames with the AMF encoder. The choice is logged.
-    let _ = cfg;
-    "gdigrab"
+/// Capture backend, decided once by a real probe: DXGI Desktop Duplication
+/// (`ddagrab`) when it delivers frames, otherwise the labelled GDI fallback
+/// (`gdigrab`). While the Windows session is locked (or the display is off),
+/// DXGI duplication delivers no frame and the probe falls back to GDI.
+fn pick_capture(_cfg: &ClipSettings) -> &'static str {
+    use std::sync::OnceLock;
+    static MODE: OnceLock<&'static str> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        let Some(ff) = find_ffmpeg() else { return "gdigrab" };
+        let mut child = match Command::new(ff)
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-filter_complex",
+                "ddagrab=output_idx=0:framerate=60,hwdownload,format=bgra",
+                "-frames:v",
+                "2",
+                "-f",
+                "null",
+                "-",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(_) => return "gdigrab",
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            match child.try_wait() {
+                Ok(Some(s)) => return if s.success() { "ddagrab" } else { "gdigrab" },
+                _ => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return "gdigrab";
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    })
+}
+
+/// True when game-sound loopback is part of the engine and opened a render endpoint.
+pub fn loopback_status() -> String {
+    match crate::loopback::Loopback::start() {
+        Some(lb) => {
+            let i = lb.info();
+            format!("{} Hz, {} channels, {}-bit {}", i.rate, i.channels, i.bits, if i.float { "float" } else { "PCM" })
+        }
+        None => "Loopback could not open the default playback endpoint.".into(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -668,6 +718,9 @@ pub struct ClipNotice {
 pub struct Clipper {
     buffer: Option<BufferJob>,
     record: Option<RecordJob>,
+    /// WASAPI loopback capture of the default Windows playback endpoint (game sound).
+    loopback: Option<crate::loopback::Loopback>,
+    pub last_loopback_error: Option<String>,
     buffer_armed_reason: String,
     active_game: Option<String>,
     hotkey_down: [bool; 2],
@@ -689,6 +742,8 @@ impl Clipper {
         Self {
             buffer: None,
             record: None,
+            loopback: None,
+            last_loopback_error: None,
             buffer_armed_reason: String::new(),
             active_game: None,
             hotkey_down: [false; 2],
@@ -857,6 +912,13 @@ impl Clipper {
         if self.buffer.is_some() {
             return Ok(());
         }
+        // Game sound: open WASAPI loopback on the default playback endpoint once.
+        if self.loopback.is_none() {
+            self.loopback = crate::loopback::Loopback::start();
+            if self.loopback.is_none() {
+                self.last_loopback_error = Some("WASAPI loopback could not open the default playback endpoint; clips will have no game sound.".into());
+            }
+        }
         let tmp = data_dir.join("clip-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{e}"))?;
         let log_path = tmp.join("buffer.log");
@@ -918,6 +980,22 @@ impl Clipper {
             let _ = b.child.wait();
             self.buffer_cpu = CpuSample::default();
         }
+        if self.record.is_none() {
+            self.loopback = None;
+        }
+    }
+
+    /// True when game-sound loopback capture is running.
+    pub fn game_sound_active(&self) -> bool {
+        self.loopback.is_some()
+    }
+
+    pub fn game_sound_seconds(&self) -> f32 {
+        self.loopback.as_ref().map(|l| l.buffered_seconds()).unwrap_or(0.0)
+    }
+
+    pub fn game_sound_mb(&self) -> f32 {
+        self.loopback.as_ref().map(|l| l.buffered_bytes() as f32 / (1024.0 * 1024.0)).unwrap_or(0.0)
     }
 
     /// Save the last N seconds from the RAM ring into a clip. Returns the path
@@ -935,24 +1013,22 @@ impl Clipper {
         }
         let tmp_dir = data_dir.join("clip-tmp");
         std::fs::create_dir_all(&tmp_dir).map_err(|e| format!("{e}"))?;
-        let tmp_ts = tmp_dir.join(format!("buffer-{}.ts", now_local_stamp()));
+        let stamp = now_local_stamp();
+        let tmp_ts = tmp_dir.join(format!("buffer-{stamp}.ts"));
         std::fs::write(&tmp_ts, &bytes).map_err(|e| format!("temp write failed: {e}"))?;
         let dir = clips_dir(cfg);
         std::fs::create_dir_all(&dir).map_err(|e| format!("clip folder: {e}"))?;
-        let out = dir.join(format!("Clip_{}.mp4", now_local_stamp()));
+        let out = dir.join(format!("Clip_{stamp}.mp4"));
         let secs = cfg.seconds.clamp(5, 600);
-        let status = Command::new(ffmpeg)
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-sseof", &format!("-{secs}"), "-i"])
-            .arg(&tmp_ts)
-            .args(["-c", "copy", "-movflags", "+faststart"])
-            .arg(&out)
-            .status();
+        // Game sound: last N seconds of WASAPI loopback PCM as a temporary WAV.
+        let wav = save_loopback_wav(self, &tmp_dir, &stamp, secs);
+        let mic_on = cfg.mic_enabled && cfg.mic_volume > 0;
+        let result = mux_ts_to_mp4(ffmpeg, &tmp_ts, &out, Some(secs), wav.as_deref(), mic_on);
         let _ = std::fs::remove_file(&tmp_ts);
-        match status {
-            Ok(s) if s.success() => {}
-            Ok(s) => return Err(format!("remux failed ({s})")),
-            Err(e) => return Err(format!("remux did not start: {e}")),
+        if let Some(w) = &wav {
+            let _ = std::fs::remove_file(w);
         }
+        result?;
         let _ = apply_storage_cap(cfg);
         let info = probe_clip(ffmpeg, &out);
         Ok((out, info))
@@ -962,6 +1038,9 @@ impl Clipper {
     pub fn start_record(&mut self, cfg: &ClipSettings, data_dir: &Path, ffmpeg: &Path) -> Result<(), String> {
         if self.record.is_some() {
             return Ok(());
+        }
+        if self.loopback.is_none() {
+            self.loopback = crate::loopback::Loopback::start();
         }
         let tmp = data_dir.join("clip-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| format!("{e}"))?;
@@ -1013,18 +1092,20 @@ impl Clipper {
         }
         let dir = clips_dir(cfg);
         std::fs::create_dir_all(&dir).map_err(|e| format!("clip folder: {e}"))?;
-        let out = dir.join(format!("REC_{}.mp4", now_local_stamp()));
-        let status = Command::new(ffmpeg)
-            .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
-            .arg(&r.ts_path)
-            .args(["-c", "copy", "-movflags", "+faststart"])
-            .arg(&out)
-            .status();
+        let stamp = now_local_stamp();
+        let out = dir.join(format!("REC_{stamp}.mp4"));
+        let tmp_dir = r.ts_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::env::temp_dir());
+        let record_secs = (r.started.elapsed().as_secs() + 1) as u32;
+        let wav = save_loopback_wav(self, &tmp_dir, &format!("rec-{stamp}"), record_secs);
+        let mic_on = cfg.mic_enabled && cfg.mic_volume > 0;
+        let result = mux_ts_to_mp4(ffmpeg, &r.ts_path, &out, None, wav.as_deref(), mic_on);
         let _ = std::fs::remove_file(&r.ts_path);
-        match status {
-            Ok(s) if s.success() => {}
-            Ok(s) => return Err(format!("remux failed ({s})")),
-            Err(e) => return Err(format!("remux did not start: {e}")),
+        if let Some(w) = &wav {
+            let _ = std::fs::remove_file(w);
+        }
+        result?;
+        if self.buffer.is_none() {
+            self.loopback = None;
         }
         let _ = apply_storage_cap(cfg);
         let info = probe_clip(ffmpeg, &out);
@@ -1039,6 +1120,53 @@ impl Clipper {
             let _ = r.child.wait();
             let _ = std::fs::remove_file(&r.ts_path);
         }
+        self.loopback = None;
+    }
+}
+
+/// Remux the MPEG-TS (video + AAC microphone) and, when present, the loopback
+/// WAV as a separate AAC track. Video and mic are copied without re-encoding.
+/// Track order in the MP4: 0 video, 1 microphone (when on), 2 game sound.
+fn mux_ts_to_mp4(ffmpeg: &Path, ts: &Path, out: &Path, trim: Option<u32>, wav: Option<&Path>, mic: bool) -> Result<(), String> {
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+    if let Some(s) = trim {
+        cmd.args(["-sseof", &format!("-{s}")]);
+    }
+    cmd.arg("-i").arg(ts);
+    if let Some(w) = wav {
+        cmd.arg("-i").arg(w);
+    }
+    match (wav.is_some(), mic) {
+        (true, true) => {
+            cmd.args(["-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0", "-c:v", "copy", "-c:a:0", "copy", "-c:a:1", "aac", "-b:a:1", "160k", "-shortest"]);
+        }
+        (true, false) => {
+            cmd.args(["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a:0", "aac", "-b:a:0", "160k", "-shortest"]);
+        }
+        _ => {
+            cmd.args(["-c", "copy"]);
+        }
+    }
+    cmd.args(["-movflags", "+faststart"]).arg(out);
+    match cmd.status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("remux failed ({s})")),
+        Err(e) => Err(format!("remux did not start: {e}")),
+    }
+}
+
+fn save_loopback_wav(clipper: &Clipper, tmp_dir: &Path, tag: &str, secs: u32) -> Option<PathBuf> {
+    let lb = clipper.loopback.as_ref()?;
+    let pcm = lb.snapshot_bytes(secs)?;
+    if pcm.len() < 4800 {
+        return None;
+    }
+    let wav = tmp_dir.join(format!("game-{tag}.wav"));
+    if lb.write_wav(&wav, &pcm).is_ok() {
+        Some(wav)
+    } else {
+        None
     }
 }
 
@@ -1148,6 +1276,14 @@ pub fn clip_test_cli(args: &[String]) -> i32 {
         println!("FATAL: buffer start failed: {e}");
         return 3;
     }
+    match &clipper.loopback {
+        Some(lb) => {
+            let i = lb.info();
+            println!("game sound loopback: {} Hz, {} channels, {}-bit {} on {}", i.rate, i.channels, i.bits, if i.float { "float" } else { "PCM" }, i.endpoint);
+        }
+        None => println!("game sound loopback: NOT running ({:?})", clipper.last_loopback_error),
+    }
+    println!("capture backend probed: {}", pick_capture(&cfg));
     println!("buffer started; waiting {} s + 3 s so at least {} s of video is in RAM", seconds, seconds + 3);
     let wait = Duration::from_secs(seconds as u64 + 3);
     let start = Instant::now();
@@ -1163,12 +1299,14 @@ pub fn clip_test_cli(args: &[String]) -> i32 {
                 clipper.buffer_cpu = s;
                 samples.push(s);
                 println!(
-                    "  t={:.0}s ram={:.1}MB ffmpeg_cpu={:.1}% system_cpu={:.1}%",
+                    "  t={:.0}s ram={:.1}MB game_pcm={:.1}s/{:.1}MB ffmpeg_cpu={:.1}% system_cpu={:.1}%",
                     start.elapsed().as_secs_f32(),
                     {
                         let r = b.ring.lock().unwrap();
                         r.data.len() as f32 / (1024.0 * 1024.0)
                     },
+                    clipper.game_sound_seconds(),
+                    clipper.game_sound_mb(),
                     s.process_percent,
                     s.system_percent
                 );

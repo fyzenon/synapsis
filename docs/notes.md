@@ -299,3 +299,12 @@
 - ffmpeg lives in dist/ffmpeg (gitignored); SYNAPSIS_FFMPEG overrides the path.
 - Audio: mic AAC track only; game-sound loopback is not available on this machine.
 - Proof: verification/round16-clip-proof.log; clips in verification/clips-test/.
+
+## Round 17 notes (2026-12-20)
+
+- WASAPI loopback capture lives in src/loopback.rs (default render endpoint, shared mode,
+  AUDCLNT_STREAMFLAGS_LOOPBACK, 32-bit float stereo 48 kHz into a RAM ring). ffmpeg muxes
+  the WAV as AAC track 2 next to mic track 1 and video track 0.
+- Capture backend: ddagrab is probed once (2 frames in 5 s); on this PC the desktop session
+  is locked (LockApp.exe), so DXGI duplication returns no frame and the GDI fallback is used.
+- Proof: verification/round17-clip-proof.log + verification/clips-test17/.

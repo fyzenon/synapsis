@@ -165,3 +165,10 @@ Round 16 (2026-12-20)
   synapsis.exe (ffmpeg 9.1 essentials build).
 - Replay buffer keeps the last 15/30/60/120 s in RAM; Ctrl+Alt+C saves a clip,
   Ctrl+Alt+R starts/stops a manual recording. Default folder Videos\Synapsis\Clips.
+
+Round 17 (2026-12-20)
+- Game sound is captured with WASAPI loopback on the default playback endpoint and
+  muxed as a second AAC track (track 1 = microphone, track 2 = game sound).
+- The clipping engine is a bundled ffmpeg 9.1 essentials build in dist/ffmpeg
+  (ffmpeg.exe + ffprobe.exe, about 220 MB, not in git). The app also reads the
+  SYNAPSIS_FFMPEG environment variable. Fetch the bundle with tools\get-ffmpeg.ps1.
