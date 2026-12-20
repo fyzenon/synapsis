@@ -172,9 +172,9 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                 });
                                 ui.horizontal(|ui| {
                                     tiny_tag(ui, spec.pid_label().as_str(), CYAN);
-                                    ui.label(RichText::new(format!("Â· {} Â· {}", spec.category.label(), settings.lighting.effect.kind.label())).size(11.5).color(MUTED));
+                                    ui.label(RichText::new(format!("· {} · {}", spec.category.label(), settings.lighting.effect.kind.label())).size(11.5).color(MUTED));
                                     if let Some((pct, charging)) = dev.battery {
-                                        ui.label(RichText::new(format!("Â· battery {pct}%{}", if charging { "  +" } else { "" })).size(11.5).color(AMBER));
+                                        ui.label(RichText::new(format!("· battery {pct}%{}", if charging { "  +" } else { "" })).size(11.5).color(AMBER));
                                     }
                                 });
                                 ui.add_space(4.0);
@@ -201,7 +201,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                     }
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         let zones = spec.mesh_zones();
-                                        let iface_note = format!("{zones} zones Â· {} HID path(s)", dev.interfaces.len());
+                                        let iface_note = format!("{zones} zones · {} HID path(s)", dev.interfaces.len());
                                         ui.label(RichText::new(iface_note).size(10.5).color(MUTED));
                                     });
                                 });
@@ -222,7 +222,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 if ui.add(egui::TextEdit::singleline(&mut search).hint_text("Name or PID, e.g. Basilisk or 028D").desired_width(320.0)).changed() {
                     app.catalog_search = search.clone();
                 }
-                ui.label(RichText::new("Â·").size(12.0).color(BORDER));
+                ui.label(RichText::new("·").size(12.0).color(BORDER));
                 let mut cat = app.catalog_category;
                 if ui.add(egui::Button::new(RichText::new("All").size(12.0).color(if cat.is_none() { ACCENT } else { TEXT_DIM })).fill(if cat.is_none() { Color32::from_rgb(17, 45, 34) } else { SURFACE_2 }).stroke(Stroke::new(1.0_f32, if cat.is_none() { ACCENT } else { BORDER })).corner_radius(7)).clicked() {
                     app.catalog_category = None;
@@ -241,7 +241,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.label(note(ui, &format!("{} model(s) found. Catalog facts are read-only reference; a model appears in My Devices when the HID scan finds it.", results.len())));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    badge(ui, "CATALOG FACTS Â· OPENRAZER TABLES + RAZER MANIFEST", MUTED);
+                    badge(ui, "CATALOG FACTS · OPENRAZER TABLES + RAZER MANIFEST", MUTED);
                 });
             });
             ui.add_space(6.0);
@@ -276,7 +276,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                     badge(ui, cat.tag(), CYAN);
                                     ui.vertical(|ui| {
                                         ui.add(egui::Label::new(RichText::new(name).size(12.5).strong().color(TEXT)).truncate());
-                                        ui.label(RichText::new(format!("{} Â· 0x{:04X}", cat.label(), pid)).size(10.5).color(MUTED).monospace());
+                                        ui.label(RichText::new(format!("{} · 0x{:04X}", cat.label(), pid)).size(10.5).color(MUTED).monospace());
                                     });
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if *already {
@@ -373,7 +373,7 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     badge(ui, spec.category.tag(), CYAN);
                 }
             });
-            ui.label(body(format!("{} Â· {} LED layout Â· {} zones Â· {}", spec.pid_label(), spec.layout.label(), spec.mesh_zones(), spec.catalog_source)));
+            ui.label(body(format!("{} · {} LED layout · {} zones · {}", spec.pid_label(), spec.layout.label(), spec.mesh_zones(), spec.catalog_source)));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if primary_button_with(ui, "Push lighting", header_push_reason.is_none(), header_push_reason.as_deref().unwrap_or("")).clicked() {
@@ -401,10 +401,10 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     if dev.interfaces.len() > 1 {
         let iface_labels: Vec<String> = dev.interfaces.iter().enumerate().map(|(i, path)| match app.engine.interfaces.iter().find(|x| &x.device_path == path) {
             Some(x) => format!(
-                "#{} Â· usage 0x{:04X}:0x{:04X} Â· feature {} B Â· out {} B",
+                "#{} · usage 0x{:04X}:0x{:04X} · feature {} B · out {} B",
                 i + 1, x.usage_page, x.usage, x.feature_report_len, x.output_report_len
             ),
-            None => format!("#{} Â· {}", i + 1, short_path(path)),
+            None => format!("#{} · {}", i + 1, short_path(path)),
         }).collect();
         Frame::new()
             .fill(SURFACE)
@@ -468,12 +468,12 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     });
                     ui.add_space(4.0);
                     let active = &settings_preview.lighting;
-                    ui.label(RichText::new(format!("{} Â· {}% brightness", active.effect.kind.label(), active.brightness)).size(13.0).strong().color(TEXT));
+                    ui.label(RichText::new(format!("{} · {}% brightness", active.effect.kind.label(), active.brightness)).size(13.0).strong().color(TEXT));
                     let dpi = settings_preview.performance.dpi_stages.get(settings_preview.performance.active_dpi_stage).copied().unwrap_or(1600);
                     ui.label(body(format!(
                         "{}{}{}",
-                        if spec.capabilities.dpi { format!("{} DPI Â· ", dpi) } else { String::new() },
-                        if spec.capabilities.polling_rates.is_empty() { String::new() } else { format!("{} Hz polling Â· ", settings_preview.performance.polling_rate) },
+                        if spec.capabilities.dpi { format!("{} DPI · ", dpi) } else { String::new() },
+                        if spec.capabilities.polling_rates.is_empty() { String::new() } else { format!("{} Hz polling · ", settings_preview.performance.polling_rate) },
                         format!("{} control(s) mapped", settings_preview.controls.len())
                     )));
                     ui.horizontal_wrapped(|ui| {
@@ -481,12 +481,12 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.label(note(ui, "90-byte protocol from public OpenRazer facts. Only the Kraken V4 is tested live on this PC."));
                     });
                     if let Some(fw) = dev.firmware {
-                        ui.label(note(ui, &format!("Firmware {}.{}.{}.{} Â· serial {}", fw.0, fw.1, fw.2, fw.3, dev.serial.clone().unwrap_or_default())));
+                        ui.label(note(ui, &format!("Firmware {}.{}.{}.{} · serial {}", fw.0, fw.1, fw.2, fw.3, dev.serial.clone().unwrap_or_default())));
                     }
                     if let Some((pct, charging)) = dev.battery {
-                        ui.label(RichText::new(format!("Battery {pct}%{}", if charging { " Â· charging" } else { "" })).size(12.5).strong().color(if pct < 20 { RED } else { ACCENT }));
+                        ui.label(RichText::new(format!("Battery {pct}%{}", if charging { " · charging" } else { "" })).size(12.5).strong().color(if pct < 20 { RED } else { ACCENT }));
                     }
-                    ui.label(note(ui, &format!("Detected device Â· {} HID collection(s) Â· TX ID 0x{:02X}", dev.interfaces.len(), app.engine.tx_for(spec.pid))));
+                    ui.label(note(ui, &format!("Detected device · {} HID collection(s) · TX ID 0x{:02X}", dev.interfaces.len(), app.engine.tx_for(spec.pid))));
                 });
             });
         });
@@ -859,7 +859,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     _ => 140.0,
                 };
                 mesh_preview(ui, spec.layout, &frame, egui::vec2(ui.available_width(), h));
-                ui.label(note(ui, &format!("{} LEDs Â· {} hardware zone(s) Â· {}% brightness", spec.mesh_zones(), spec.capabilities.zones, settings.lighting.brightness)));
+                ui.label(note(ui, &format!("{} LEDs · {} hardware zone(s) · {}% brightness", spec.mesh_zones(), spec.capabilities.zones, settings.lighting.brightness)));
             });
         });
 
@@ -888,6 +888,32 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 } else {
                     let ext = driver::uses_extended_matrix(spec);
                     badge(ui, if ext { "EXTENDED MATRIX" } else { "STANDARD MATRIX" }, if ext { CYAN } else { MUTED });
+                }
+                ui.add_space(6.0);
+
+                // Quick effects list: one click picks a full preset, like Razer's Quick Effects.
+                ui.label(label("QUICK EFFECTS"));
+                let mut quick: Option<EffectKind> = None;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                    for k in EffectKind::all_quick() {
+                        let selected = settings.lighting.effect.kind == k;
+                        let b = egui::Button::new(RichText::new(k.label()).size(11.5).color(if selected { DARK_TEXT } else { TEXT }))
+                            .fill(if selected { ACCENT } else { SURFACE_2 })
+                            .stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
+                            .corner_radius(4)
+                            .min_size(egui::vec2(0.0, 24.0));
+                        if ui.add(b).clicked() {
+                            quick = Some(k);
+                        }
+                    }
+                });
+                if let Some(k) = quick {
+                    let brightness = settings.lighting.brightness;
+                    settings.lighting.effect = EffectSpec::preset(k);
+                    settings.lighting.enabled = true;
+                    settings.lighting.brightness = brightness;
+                    changed = true;
                 }
                 ui.add_space(6.0);
 
@@ -2547,7 +2573,7 @@ fn info_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSp
                 kv_row(ui, "Catalog name", &spec.name);
                 kv_row(ui, "Product ID", &format!("0x{:04X}", spec.pid));
                 kv_row(ui, "Category", spec.category.label());
-                kv_row(ui, "LED layout", &format!("{} Â· {} zones", spec.layout.label(), spec.mesh_zones()));
+                kv_row(ui, "LED layout", &format!("{} · {} zones", spec.layout.label(), spec.mesh_zones()));
                 kv_row(ui, "Origin", match dev.origin {
                     DeviceOrigin::Detected => "Detected (read-only HID scan)",
                 });
@@ -2588,7 +2614,7 @@ fn info_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSp
                     None => kv_row(ui, "Device mode", "not queried yet"),
                 }
                 match dev.battery {
-                    Some((pct, charging)) => kv_row(ui, "Battery", &format!("{pct}%{}", if charging { " Â· charging" } else { "" })),
+                    Some((pct, charging)) => kv_row(ui, "Battery", &format!("{pct}%{}", if charging { " · charging" } else { "" })),
                     None => kv_row(ui, "Battery", "not queried yet"),
                 }
                 ui.label(note(ui, "Query info reads live values from the detected device. Nothing is simulated."));
@@ -2607,7 +2633,7 @@ fn info_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSp
                     ui.label(note(ui, "No HID interface paths were reported for this device."));
                 } else {
                     for (i, path) in dev.interfaces.iter().enumerate() {
-                        let meta = app.engine.interfaces.iter().find(|x| &x.device_path == path).map(|x| format!("usage 0x{:04X}:0x{:04X} Â· feature {} B Â· out {} B Â· in {} B", x.usage_page, x.usage, x.feature_report_len, x.output_report_len, x.input_report_len)).unwrap_or_else(|| short_path(path));
+                        let meta = app.engine.interfaces.iter().find(|x| &x.device_path == path).map(|x| format!("usage 0x{:04X}:0x{:04X} · feature {} B · out {} B · in {} B", x.usage_page, x.usage, x.feature_report_len, x.output_report_len, x.input_report_len)).unwrap_or_else(|| short_path(path));
                         ui.horizontal(|ui| {
                             badge(ui, &format!("#{}", i + 1), if i == dev.selected_interface { ACCENT } else { MUTED });
                             ui.add(egui::Label::new(RichText::new(meta).size(11.0).color(TEXT_DIM).monospace()).truncate()).on_hover_text(path);

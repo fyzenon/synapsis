@@ -1,0 +1,13 @@
+Round 18 clip actions in the running app (data dir synapsis-r17, buffer on in Everything mode, 0.01 GB = 10.24 MB cap)
+
+Log lines seen live in the app log (rename and delete lines were printed before the log file was reset for the cap test; copied here from the same session):
+[05:26.532] INFO Clip renamed: C:\Users\joema\Videos\Synapsis\Clips\Clip_20261220_020544.mp4 -> C:\Users\joema\Videos\Synapsis\Clips\Clip_renamed_by_test.mp4
+[05:36.911] INFO Clip deleted: C:\Users\joema\Videos\Synapsis\Clips\Clip_renamed_by_test.mp4
+
+Storage cap log lines from the current app log:
+[01:43.823] INFO Clipping: Clip saved: Clip_20261220_021800.mp4 (10.1 s, 0.6 MB)
+[01:43.823] INFO Storage cap: removed oldest clip REC_20261220_015657.mp4
+[01:43.824] INFO Storage cap: removed oldest clip Clip_20261220_021106.mp4
+
+Folder after cap trigger (Videos\Synapsis\Clips):
+count=18 totalMB=9.861 oldest=Clip_20261220_021108.mp4 newest=Clip_20261220_021800.mp4

@@ -10,7 +10,8 @@ use crate::driver::LogLevel;
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     // Razer Linked Games strip: GAMES is the selected green pill; DEVICES is a plain label.
-    ui.horizontal(|ui| {
+    // Wrapped left to right so the Views and Order controls never clip at 1280 width.
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
         ui.add(
             egui::Button::new(RichText::new("GAMES").size(11.5).strong().color(DARK_TEXT))
@@ -26,25 +27,24 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 .corner_radius(14)
                 .min_size(egui::vec2(88.0, 28.0)),
         );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new("Order").size(11.0).color(MUTED));
-            ui.add(
-                egui::Button::new(RichText::new("Name (A - Z)").size(11.5).color(TEXT))
-                    .fill(SURFACE_2)
-                    .stroke(Stroke::new(1.0_f32, BORDER))
-                    .corner_radius(4)
-                    .min_size(egui::vec2(140.0, 28.0)),
-            );
-            ui.add_space(8.0);
-            ui.label(RichText::new("Views").size(11.0).color(MUTED));
-            ui.add(
-                egui::Button::new(RichText::new("All games").size(11.5).color(TEXT))
-                    .fill(SURFACE_2)
-                    .stroke(Stroke::new(1.0_f32, BORDER))
-                    .corner_radius(4)
-                    .min_size(egui::vec2(120.0, 28.0)),
-            );
-        });
+        ui.add_space(12.0);
+        ui.label(RichText::new("Views").size(11.0).color(MUTED));
+        ui.add(
+            egui::Button::new(RichText::new("All games").size(11.5).color(TEXT))
+                .fill(SURFACE_2)
+                .stroke(Stroke::new(1.0_f32, BORDER))
+                .corner_radius(4)
+                .min_size(egui::vec2(120.0, 28.0)),
+        );
+        ui.add_space(8.0);
+        ui.label(RichText::new("Order").size(11.0).color(MUTED));
+        ui.add(
+            egui::Button::new(RichText::new("Name (A - Z)").size(11.5).color(TEXT))
+                .fill(SURFACE_2)
+                .stroke(Stroke::new(1.0_f32, BORDER))
+                .corner_radius(4)
+                .min_size(egui::vec2(140.0, 28.0)),
+        );
     });
     ui.add_space(6.0);
     ui.label(note(ui, "Switch profiles when a game starts. Each profile can also list programs that switch to it; add them on the Profiles page. Pause writes in games is optional and off by default."));

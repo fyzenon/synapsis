@@ -627,11 +627,16 @@ pub fn list_clips(cfg: &ClipSettings, ffmpeg: Option<&Path>) -> Vec<ClipInfo> {
         for e in rd.flatten() {
             let p = e.path();
             if p.extension().map(|x| x.eq_ignore_ascii_case("mp4")).unwrap_or(false) {
+                // Empty or partial files are never shown as clips.
+                let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                if len == 0 {
+                    continue;
+                }
                 out.push(match ffmpeg {
                     Some(ff) => probe_clip(ff, &p),
                     None => ClipInfo {
                         name: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                        size_bytes: std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
+                        size_bytes: len,
                         modified: std::fs::metadata(&p).ok().and_then(|m| m.modified().ok()),
                         path: p.clone(),
                         ..Default::default()
@@ -647,7 +652,7 @@ pub fn list_clips(cfg: &ClipSettings, ffmpeg: Option<&Path>) -> Vec<ClipInfo> {
 /// Remove the oldest clips until the folder fits the storage cap.
 pub fn apply_storage_cap(cfg: &ClipSettings) -> Vec<PathBuf> {
     let mut removed = Vec::new();
-    let cap_bytes = (cfg.storage_cap_gb.max(0.2) as f64 * 1024.0 * 1024.0 * 1024.0) as u64;
+    let cap_bytes = (cfg.storage_cap_gb.max(0.01) as f64 * 1024.0 * 1024.0 * 1024.0) as u64;
     let dir = clips_dir(cfg);
     let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -660,6 +665,15 @@ pub fn apply_storage_cap(cfg: &ClipSettings) -> Vec<PathBuf> {
             }
         }
     }
+    // Empty leftovers count as nothing and go first.
+    files.retain(|f| {
+        if f.1 == 0 {
+            let _ = std::fs::remove_file(&f.2);
+            false
+        } else {
+            true
+        }
+    });
     let mut total: u64 = files.iter().map(|f| f.1).sum();
     files.sort_by_key(|f| f.0);
     for (_, len, path) in files {
@@ -729,6 +743,8 @@ pub struct Clipper {
     pub buffer_cpu: CpuSample,
     pub record_cpu: CpuSample,
     pub buffer_failed: Option<String>,
+    /// Clips removed by the storage cap during the last save.
+    pub last_removed: Vec<PathBuf>,
 }
 
 impl Default for Clipper {
@@ -752,6 +768,7 @@ impl Clipper {
             buffer_cpu: CpuSample::default(),
             record_cpu: CpuSample::default(),
             buffer_failed: None,
+            last_removed: Vec::new(),
         }
     }
 
@@ -875,6 +892,7 @@ impl Clipper {
                         Ok((path, info)) => {
                             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                             self.push(NoticeKind::Saved, format!("Clip saved: {} ({:.1} s, {:.1} MB)", name, info.seconds, info.size_bytes as f32 / (1024.0 * 1024.0)));
+                            self.push_cap_removed();
                         }
                         Err(e) => self.push(NoticeKind::Error, format!("Clip not saved: {e}")),
                     }
@@ -885,6 +903,7 @@ impl Clipper {
                             Ok((path, info)) => {
                                 let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                                 self.push(NoticeKind::Info, format!("Recording saved: {} ({:.1} s, {:.1} MB)", name, info.seconds, info.size_bytes as f32 / (1024.0 * 1024.0)));
+                                self.push_cap_removed();
                             }
                             Err(e) => self.push(NoticeKind::Error, format!("Recording failed: {e}")),
                         }
@@ -899,6 +918,15 @@ impl Clipper {
             }
         }
         self.take_notices()
+    }
+
+    /// Report clips removed by the storage cap after a hotkey save.
+    fn push_cap_removed(&mut self) {
+        let removed = std::mem::take(&mut self.last_removed);
+        for p in removed {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            self.push(NoticeKind::Info, format!("Storage cap: removed oldest clip {name}"));
+        }
     }
 
     fn buffer_output_args(&self, cfg: &ClipSettings) -> Vec<String> {
@@ -1018,7 +1046,12 @@ impl Clipper {
         std::fs::write(&tmp_ts, &bytes).map_err(|e| format!("temp write failed: {e}"))?;
         let dir = clips_dir(cfg);
         std::fs::create_dir_all(&dir).map_err(|e| format!("clip folder: {e}"))?;
-        let out = dir.join(format!("Clip_{stamp}.mp4"));
+        let mut out = dir.join(format!("Clip_{stamp}.mp4"));
+        let mut n = 2;
+        while out.exists() {
+            out = dir.join(format!("Clip_{stamp}_{n}.mp4"));
+            n += 1;
+        }
         let secs = cfg.seconds.clamp(5, 600);
         // Game sound: last N seconds of WASAPI loopback PCM as a temporary WAV.
         let wav = save_loopback_wav(self, &tmp_dir, &stamp, secs);
@@ -1029,7 +1062,7 @@ impl Clipper {
             let _ = std::fs::remove_file(w);
         }
         result?;
-        let _ = apply_storage_cap(cfg);
+        self.last_removed = apply_storage_cap(cfg);
         let info = probe_clip(ffmpeg, &out);
         Ok((out, info))
     }
@@ -1093,7 +1126,12 @@ impl Clipper {
         let dir = clips_dir(cfg);
         std::fs::create_dir_all(&dir).map_err(|e| format!("clip folder: {e}"))?;
         let stamp = now_local_stamp();
-        let out = dir.join(format!("REC_{stamp}.mp4"));
+        let mut out = dir.join(format!("REC_{stamp}.mp4"));
+        let mut n = 2;
+        while out.exists() {
+            out = dir.join(format!("REC_{stamp}_{n}.mp4"));
+            n += 1;
+        }
         let tmp_dir = r.ts_path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::env::temp_dir());
         let record_secs = (r.started.elapsed().as_secs() + 1) as u32;
         let wav = save_loopback_wav(self, &tmp_dir, &format!("rec-{stamp}"), record_secs);
@@ -1107,7 +1145,7 @@ impl Clipper {
         if self.buffer.is_none() {
             self.loopback = None;
         }
-        let _ = apply_storage_cap(cfg);
+        self.last_removed = apply_storage_cap(cfg);
         let info = probe_clip(ffmpeg, &out);
         Ok((out, info))
     }
@@ -1128,31 +1166,68 @@ impl Clipper {
 /// WAV as a separate AAC track. Video and mic are copied without re-encoding.
 /// Track order in the MP4: 0 video, 1 microphone (when on), 2 game sound.
 fn mux_ts_to_mp4(ffmpeg: &Path, ts: &Path, out: &Path, trim: Option<u32>, wav: Option<&Path>, mic: bool) -> Result<(), String> {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
-    if let Some(s) = trim {
-        cmd.args(["-sseof", &format!("-{s}")]);
-    }
-    cmd.arg("-i").arg(ts);
-    if let Some(w) = wav {
-        cmd.arg("-i").arg(w);
-    }
-    match (wav.is_some(), mic) {
-        (true, true) => {
-            cmd.args(["-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0", "-c:v", "copy", "-c:a:0", "copy", "-c:a:1", "aac", "-b:a:1", "160k", "-shortest"]);
+    // Write to a .part.mp4 file first, then rename it to the final name.
+    // A failed remux never leaves an empty or broken clip in the clips folder.
+    let stem = out.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "clip".into());
+    let part = out.with_file_name(format!("{stem}.part.mp4"));
+    let run = |trim_secs: Option<u32>| -> Result<(), String> {
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args(["-y", "-hide_banner", "-loglevel", "error"]);
+        if let Some(s) = trim_secs {
+            cmd.args(["-sseof", &format!("-{s}")]);
         }
-        (true, false) => {
-            cmd.args(["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a:0", "aac", "-b:a:0", "160k", "-shortest"]);
+        cmd.arg("-i").arg(ts);
+        if let Some(w) = wav {
+            cmd.arg("-i").arg(w);
         }
-        _ => {
-            cmd.args(["-c", "copy"]);
+        match (wav.is_some(), mic) {
+            (true, true) => {
+                cmd.args(["-map", "0:v:0", "-map", "0:a:0", "-map", "1:a:0", "-c:v", "copy", "-c:a:0", "copy", "-c:a:1", "aac", "-b:a:1", "160k", "-shortest"]);
+            }
+            (true, false) => {
+                cmd.args(["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a:0", "aac", "-b:a:0", "160k", "-shortest"]);
+            }
+            _ => {
+                cmd.args(["-c", "copy"]);
+            }
+        }
+        cmd.args(["-movflags", "+faststart"]).arg(&part);
+        match cmd.status() {
+            Ok(s) if s.success() => {
+                let len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                if len < 8 * 1024 {
+                    return Err("remux wrote no data".into());
+                }
+                Ok(())
+            }
+            Ok(s) => Err(format!("remux failed ({s})")),
+            Err(e) => Err(format!("remux did not start: {e}")),
+        }
+    };
+    let mut result = run(trim);
+    if result.is_err() {
+        // The ring snapshot can start mid-packet. One retry with a shorter tail
+        // usually lands on a clean packet boundary.
+        let _ = std::fs::remove_file(&part);
+        if let Some(s) = trim {
+            if s > 3 {
+                result = run(Some(s - 1));
+            }
         }
     }
-    cmd.args(["-movflags", "+faststart"]).arg(out);
-    match cmd.status() {
-        Ok(s) if s.success() => Ok(()),
-        Ok(s) => Err(format!("remux failed ({s})")),
-        Err(e) => Err(format!("remux did not start: {e}")),
+    match result {
+        Ok(()) => {
+            if std::fs::rename(&part, out).is_ok() {
+                Ok(())
+            } else {
+                let _ = std::fs::remove_file(&part);
+                Err("could not move the clip into the clips folder".into())
+            }
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            Err(e)
+        }
     }
 }
 

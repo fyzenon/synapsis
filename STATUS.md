@@ -317,3 +317,60 @@ Current build: `dist/synapsis.exe`, 11,805,184 bytes, SHA-256
   in this round, quick effects list, custom mic EQ, lighting/DND switch-off command,
   wireless timeout 0xAC, Chroma Connect bridge, firmware update path, remaining Round 15
   1280x720 screenshot review.
+
+## Round 18 (2026-12-20): clip list actions, storage cap, 1280 screenshots, gap review
+
+- Clip actions tested in the running app (real clicks, 1920x1080 window, data dir synapsis-r17,
+  buffer on in Everything mode):
+  - Play opened the clip through Windows: this PC has no working default .mp4 app, so Windows
+    showed the "Select an app to open this .mp4 file" dialog. Evidence:
+    screenshots/round18-1920x1080-clip-play-openwith.png. Fix needed later: Play could fall back to
+    ffplay when no handler is set.
+  - Open in folder opened Explorer at the clips folder with the clip selected
+    (round18-1920x1080-clip-open-in-folder.png, explorer PID 21812 started).
+  - Rename opened the inline editor, accepted "Clip_renamed_by_test", renamed the file and logged
+    "Clip renamed: ...Clip_20261220_020544.mp4 -> ...Clip_renamed_by_test.mp4"
+    (round18-1920x1080-clip-rename-edit.png, round18-1920x1080-clip-renamed.png).
+  - Delete removed Clip_renamed_by_test.mp4 and logged "Clip deleted: ..." (file count 5 -> 4,
+    round18-1920x1080-clip-deleted.png).
+  - Storage cap: the cap slider and cap logic now allow 0.01 GB so a test can trigger it. With the
+    cap at 0.01 GB (10.24 MB) and 18-19 real clips in Videos\Synapsis\Clips, Save clip now saved
+    Clip_20261220_021800.mp4 (0.6 MB), the app logged "Storage cap: removed oldest clip
+    REC_20261220_015657.mp4" then "...Clip_20261220_021106.mp4", and the folder went to 18 clips,
+    9.861 MB, oldest now Clip_20261220_021108.mp4 (verification/round18-clip-actions.log,
+    round18-1920x1080-storage-cap-triggered.png).
+  - Bugs found and fixed while testing: failed remuxes could leave 0-byte .mp4 files in the clips
+    folder (now mux writes a .part.mp4, checks the size, retries once with a 1 s shorter tail and
+    renames on success; list_clips and the cap ignore/remove empty files); two saves in the same
+    second could reuse a name (now _2, _3 suffix); cap removals were not logged for hotkey saves
+    (now logged).
+- Older gaps:
+  - Quick effects list: BUILT. The device Lighting tab now has a QUICK EFFECTS row of 12 one-click
+    chips (Static, Breathing, Spectrum Cycling, Wave, Reactive, Ripple, Starlight, Fire, Wheel,
+    Gradient, Sweep, Morph). Retaken: screenshots/round15-1280x720-device-lighting.png.
+  - Custom mic EQ: not built. Kraken V4 rejects write 0x17 / read 0x05 (Round 15 probe). Razer's
+    own app exposes only the three mic EQ presets on this model.
+  - Lighting / DND switch-off command: not built. No HID command found for sleep lighting, idle
+    dim or DND; controls stay profile-only/disabled.
+  - Wireless timeout 0xAC: not sent. The command is on the wireless dongle (0x056C) and that dongle
+    has no linked headset on this PC.
+  - Chroma Connect bridge: not built. Needs the Razer Chroma SDK and third-party Works-with-Chroma
+    apps; Synapsis Chroma Connect stays a status page that pauses lighting while a Chroma app runs.
+  - Firmware update path: not built. No firmware image or update protocol is available; Razer
+    Synapse downloads firmware through Razer's service and sends it over the device's own
+    bootloader command, which is not in the captured protocol.
+- 1280x720 screenshots from Rounds 15, 16 and 17 viewed. Fixed and retaken:
+  - devices.rs had 19 double-encoded "Â·" separators (devices, device-info, device-lighting); now
+    proper "·". Retaken: round15-1280x720-devices.png, round15-1280x720-device-info.png,
+    round15-1280x720-device-lighting.png.
+  - Linked Games top strip clipped "Order" at 1280; the Views/Order controls now wrap left to right.
+    Retaken: round15-1280x720-linked.png.
+  - Studio shot had a hover tooltip over the top buttons; retaken: round15-1280x720-studio.png.
+  - Round 16/17 clips 1280 shots were stale or cut off the page top; retaken from the current build:
+    round17-1280x720-clips.png (top of page), round16-1280x720-clips.png,
+    round16-1280x720-clips-list.png (SAVED CLIPS section).
+- Comparison with the captured Razer pages: docs/round18-comparison.md.
+- Checks: cargo test --release 118 passed, 0 failed (verification/round18-unit-tests.log).
+  dist/synapsis.exe 12,135,936 bytes, SHA-256 717bffbbe8a9c889361a06a8cd42f051244aaca4f94d4ccbfc93957a1764b9c4.
+- Still open: DXGI capture and cost during motion (need the unlocked PC), Play fallback when no
+  .mp4 handler exists, and the comparison gaps in docs/round18-comparison.md.

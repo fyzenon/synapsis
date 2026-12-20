@@ -181,7 +181,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let buffer_on = app.clipper.is_buffering();
     let recording = app.clipper.is_recording();
     let game = app.clipper.active_game().map(|s| s.to_string());
-    let cap_gb = cfg.storage_cap_gb.max(0.1) as f64;
+    let cap_gb = cfg.storage_cap_gb.max(0.01) as f64;
     let used_pct = (app.clips_ui.storage_used as f64 / (cap_gb * 1024.0 * 1024.0 * 1024.0) * 100.0).clamp(0.0, 100.0) as f32;
 
     let avail = ui.available_width();
@@ -212,7 +212,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         let rec_sub = format!("{} · {} fps target", cfg.hotkey_record, 60);
         stat_tile(ui, tile_w, "RECORDING", &rec_text, &rec_sub, if recording { RED } else { MUTED });
         let store_text = format!("{} clips · {}", app.clips_ui.storage_files, human_size(app.clips_ui.storage_used));
-        let store_sub = format!("Cap {:.0} GB · oldest removed first ({:.0}% used)", cfg.storage_cap_gb, used_pct);
+        let store_sub = format!("Cap {:.2} GB · oldest removed first ({:.0}% used)", cfg.storage_cap_gb, used_pct);
         stat_tile(ui, tile_w, "CLIP STORAGE", &store_text, &store_sub, if used_pct > 90.0 { AMBER } else { CYAN });
     });
 
@@ -333,6 +333,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         Ok((path, info)) => {
                             let msg = format!("Clip saved: {} ({:.1} s, {})", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), info.seconds, human_size(info.size_bytes));
                             app.notify_clip_saved(&msg);
+                            log_cap_removed(app);
                             refresh_clips(app);
                         }
                         Err(e) => app.err(format!("Clip not saved: {e}")),
@@ -344,6 +345,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             Ok((path, info)) => {
                                 let msg = format!("Recording saved: {} ({:.1} s, {})", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), info.seconds, human_size(info.size_bytes));
                                 app.notify_clip_saved(&msg);
+                                log_cap_removed(app);
                                 refresh_clips(app);
                             }
                             Err(e) => app.err(format!("Recording failed: {e}")),
@@ -396,6 +398,14 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
             }
         }
+    }
+}
+
+fn log_cap_removed(app: &mut SynapsisApp) {
+    let removed = std::mem::take(&mut app.clipper.last_removed);
+    for p in removed {
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        app.engine.log(LogLevel::Info, format!("Storage cap: removed oldest clip {name}"));
     }
 }
 
@@ -509,11 +519,11 @@ fn settings_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings, d
 
         ui.label(label("STORAGE"));
         let mut cap = c.storage_cap_gb;
-        if razer_slider(ui, &mut cap, 1.0, 100.0, ui.available_width().min(420.0), "1 GB", "100 GB", 0) {
-            c.storage_cap_gb = cap.round().clamp(1.0, 100.0);
+        if razer_slider(ui, &mut cap, 0.01, 100.0, ui.available_width().min(420.0), "0.01 GB", "100 GB", 2) {
+            c.storage_cap_gb = cap.clamp(0.01, 100.0);
             changed = true;
         }
-        ui.label(note(ui, &format!("Storage cap {} GB. When the folder is over the cap, the oldest clips are removed first.", c.storage_cap_gb.round())));
+        ui.label(note(ui, &format!("Storage cap {:.2} GB. When the folder is over the cap, the oldest clips are removed first.", c.storage_cap_gb)));
         if razer_toggle(ui, &mut c.show_notice, "Show the small \"clip saved\" notice") {
             changed = true;
         }

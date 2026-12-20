@@ -1,0 +1,1 @@
+717bffbbe8a9c889361a06a8cd42f051244aaca4f94d4ccbfc93957a1764b9c4 *dist/synapsis.exe
