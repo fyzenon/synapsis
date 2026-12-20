@@ -1,0 +1,32 @@
+Synapsis 0.1.0 - connected Razer device probe (read-only GET commands)
+=== Device: Razer Kraken V4 (Wired) 0x056B ===
+Interface: \\?\hid#vid_1532&pid_056b&mi_05&col04#9&3ff7c0e&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030} (usage 0xFF14:0x0001, feature 9 bytes)
+Protocol: Kraken 64-byte HID (GET only)
+  [ANSWER] link state (cmd 0x20): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 57 00
+  [ANSWER] firmware (cmd 0x02): 01 06 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 7B 00
+  [ANSWER] chroma (cmd 0x40): 0A 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 3F 00
+  [ANSWER] brightness (cmd 0x41): FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 CA 00
+  [ANSWER] EQ preset (cmd 0x13): 07 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 67 00
+  [ANSWER] EQ bands (cmd 0x15): 01 02 01 FE 00 02 03 01 01 FF 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 65 00
+  [ANSWER] speaker EQ status (cmd 0x1E): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6F 00
+  [ANSWER] game/chat balance (cmd 0xE5): 0A 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9F 00
+  [ANSWER] mic EQ preset (cmd 0x16): 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 68 00
+  [ANSWER] headset mic mute (cmd 0x55): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 2B 00
+  [ANSWER] sidetone enable (cmd 0x18): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 65 00
+  [ANSWER] sidetone level (cmd 0x19): 08 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 6D 00
+  [ANSWER] battery (cmd 0x21): 62 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 38 00
+  Lighting/chroma answered: true (chroma Some(10), brightness Some(255))
+  Audio answers: 4 | Mic answers: 4
+  THX container: {6B511AE0-A04A-5511-BA7E-069DF575B834}
+  Tabs from probe: [Lighting, Audio, Mic, Info]
+
+=== Device: Razer Kraken V4 0x056C ===
+Interface: \\?\hid#vid_1532&pid_056c&mi_05&col04#8&159b7f&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030} (usage 0xFF14:0x0001, feature 9 bytes)
+Protocol: Kraken 64-byte HID (GET only)
+  [NO ANSWER] link state (cmd 0x20): No reply from the headset. Check that it is powered on and linked.
+  Lighting/chroma answered: false (chroma None, brightness None)
+  Audio answers: 0 | Mic answers: 0
+  THX container: {DCF223DC-E412-5016-9F6D-F977CF00C37F}
+  Stop: GET 0x20 got no linked-headset state (data[0]=0x00 or no reply); headset-addressed probes were not sent.
+  Tabs from probe: [Info]
+

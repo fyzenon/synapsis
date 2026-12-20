@@ -141,7 +141,6 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ));
             ui.add_space(8.0);
             kv_row(ui, "Process watch", match &game { Some(g) => g.as_str(), None => "No linked game or fullscreen app detected" });
-            kv_row(ui, "Synapse", if app.engine.synapse_running() { "Running" } else { "Closed" });
             kv_row(ui, "Windows audio endpoints", if app.data.settings.audio_guard { "Blocked by Audio Guard" } else { "Available on Kraken V4 Audio tab" });
             ui.add_space(10.0);
             if secondary_button(ui, "Open Driver Lab").clicked() {

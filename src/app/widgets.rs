@@ -15,21 +15,21 @@ use crate::core::model::{DeviceSpec, LayoutKind, Rgb};
 
 pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
     ui.add(
-        Button::new(RichText::new(text).size(13.5).strong().color(DARK_TEXT))
+        Button::new(RichText::new(text).size(15.0).strong().color(DARK_TEXT))
             .fill(ACCENT)
             .stroke(Stroke::NONE)
             .corner_radius(4)
-            .min_size(Vec2::new(0.0, 32.0)),
+            .min_size(Vec2::new(0.0, 34.0)),
     )
 }
 
 pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
     ui.add(
-        Button::new(RichText::new(text).size(12.5).color(TEXT))
+        Button::new(RichText::new(text).size(14.0).color(TEXT))
             .fill(SURFACE_2)
             .stroke(Stroke::new(1.0_f32, BORDER))
             .corner_radius(4)
-            .min_size(Vec2::new(0.0, 30.0)),
+            .min_size(Vec2::new(0.0, 32.0)),
     )
 }
 
@@ -70,7 +70,7 @@ pub fn secondary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &st
 
 pub fn ghost_button(ui: &mut Ui, text: &str) -> Response {
     ui.add(
-        Button::new(RichText::new(text).size(12.5).color(TEXT_DIM))
+        Button::new(RichText::new(text).size(14.0).color(TEXT_DIM))
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::NONE)
             .corner_radius(7),
@@ -95,11 +95,11 @@ pub fn toggle_chip(ui: &mut Ui, value: &mut bool, on_text: &str, off_text: &str)
         (SURFACE_2, Stroke::new(1.0_f32, BORDER), TEXT_DIM, off_text.to_string())
     };
     let resp = ui.add(
-        Button::new(RichText::new(text).size(12.0).strong().color(fg))
+        Button::new(RichText::new(text).size(13.5).strong().color(fg))
             .fill(fill)
             .stroke(stroke)
             .corner_radius(20)
-            .min_size(Vec2::new(0.0, 26.0)),
+            .min_size(Vec2::new(0.0, 28.0)),
     );
     if resp.clicked() {
         *value = !*value;
@@ -126,11 +126,11 @@ pub fn choice_chips<T: PartialEq + Copy>(
                 (SURFACE_2, Stroke::new(1.0_f32, BORDER), TEXT_DIM)
             };
             let resp = ui.add(
-                Button::new(RichText::new(*text).size(11.5).color(fg).strong())
+                Button::new(RichText::new(*text).size(13.0).color(fg).strong())
                     .fill(fill)
                     .stroke(stroke)
-                    .corner_radius(14)
-                    .min_size(Vec2::new(0.0, 26.0)),
+                    .corner_radius(15)
+                    .min_size(Vec2::new(0.0, 28.0)),
             );
             if resp.clicked() && !selected {
                 *value = *opt;
@@ -153,7 +153,7 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
         .corner_radius(CornerRadius::same(5))
         .inner_margin(Margin::symmetric(7, 3))
         .show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).size(10.0).strong().color(color)).selectable(false));
+            ui.add(egui::Label::new(RichText::new(text).size(11.5).strong().color(color)).selectable(false));
         })
         .response
 }
@@ -189,11 +189,11 @@ pub fn section_title(ui: &mut Ui, title: &str, subtitle: &str) {
 
 pub fn kv_row(ui: &mut Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(key).size(12.0).color(MUTED));
+        ui.label(RichText::new(key).size(13.5).color(MUTED));
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             // Truncate long values (file paths, interface paths) inside the row so they never
             // overlap the key label; hover shows the full text.
-            let resp = ui.add(egui::Label::new(RichText::new(value).size(12.0).color(TEXT_DIM).monospace()).truncate());
+            let resp = ui.add(egui::Label::new(RichText::new(value).size(13.5).color(TEXT_DIM).monospace()).truncate());
             if value.chars().count() > 20 {
                 resp.on_hover_text(value);
             }
@@ -233,7 +233,7 @@ pub fn selectable_card<R>(
 
 /// Green uppercase card heading (e.g. BRIGHTNESS, AUDIO EQUALIZER).
 pub fn card_heading(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text.to_ascii_uppercase()).size(12.5).strong().color(ACCENT));
+    ui.label(RichText::new(text.to_ascii_uppercase()).size(14.0).strong().color(ACCENT));
 }
 
 /// Small circled help mark with a hover tip.
@@ -257,25 +257,25 @@ pub fn card_heading_row(ui: &mut Ui, text: &str, tip: &str) {
 /// Uppercase grey section label used in Settings and list stacks.
 pub fn section_label(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
-    ui.label(RichText::new(text.to_ascii_uppercase()).size(10.5).strong().color(MUTED));
+    ui.label(RichText::new(text.to_ascii_uppercase()).size(12.0).strong().color(MUTED));
 }
 
 /// Razer-style pill toggle: 34x16 track, grey off, green on, round white knob.
 pub fn razer_toggle(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(34.0, 16.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(38.0, 18.0), Sense::click());
         let on = *value;
         let track = if on { ACCENT } else { Color32::from_rgb(74, 74, 74) };
-        ui.painter().rect_filled(rect, CornerRadius::same(8), track);
-        let knob_x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
-        ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 6.0, Color32::from_rgb(245, 245, 245));
+        ui.painter().rect_filled(rect, CornerRadius::same(9), track);
+        let knob_x = if on { rect.right() - 9.0 } else { rect.left() + 9.0 };
+        ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 7.0, Color32::from_rgb(245, 245, 245));
         if resp.clicked() {
             *value = !on;
             changed = true;
         }
         if !label.is_empty() {
-            ui.label(RichText::new(label).size(12.5).color(TEXT));
+            ui.label(RichText::new(label).size(14.0).color(TEXT));
         }
     });
     changed
@@ -294,11 +294,11 @@ pub fn razer_tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T
                 (Color32::TRANSPARENT, Color32::from_rgb(175, 175, 175))
             };
             let resp = ui.add(
-                Button::new(RichText::new(text.to_ascii_uppercase()).size(11.5).strong().color(fg))
+                Button::new(RichText::new(text.to_ascii_uppercase()).size(13.0).strong().color(fg))
                     .fill(fill)
                     .stroke(Stroke::NONE)
-                    .corner_radius(14)
-                    .min_size(Vec2::new(88.0, 28.0)),
+                    .corner_radius(15)
+                    .min_size(Vec2::new(96.0, 30.0)),
             );
             if resp.clicked() && !selected {
                 *value = *opt;
@@ -313,12 +313,12 @@ pub fn razer_tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T
 /// thumb and min/max labels at the ends. Returns true when the value changed.
 pub fn razer_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32, min_label: &str, max_label: &str, decimals: usize) -> bool {
     let width = width.max(80.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 50.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 56.0), Sense::hover());
     let id = ui.next_auto_id();
     let resp = ui.interact(rect, id, Sense::click_and_drag());
     let track_x0 = rect.left() + 8.0;
     let track_x1 = rect.right() - 8.0;
-    let track_y = rect.top() + 30.0;
+    let track_y = rect.top() + 34.0;
     let span = (max - min).max(0.0001);
     let mut changed = false;
     if resp.dragged() || resp.clicked() {
@@ -345,14 +345,14 @@ pub fn razer_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32
     painter.circle_filled(egui::pos2(thumb_x, track_y), 6.0, ACCENT);
     // Value box above the thumb.
     let value_text = if decimals == 0 { format!("{:.0}", *value) } else { format!("{:.*}", decimals, *value) };
-    let box_w = (value_text.len() as f32 * 7.0 + 12.0).max(26.0);
+    let box_w = (value_text.len() as f32 * 8.0 + 14.0).max(30.0);
     let bx = (thumb_x - box_w / 2.0).clamp(rect.left(), rect.right() - box_w);
-    let brect = egui::Rect::from_min_size(egui::pos2(bx, rect.top() + 2.0), Vec2::new(box_w, 17.0));
+    let brect = egui::Rect::from_min_size(egui::pos2(bx, rect.top() + 2.0), Vec2::new(box_w, 20.0));
     painter.rect_filled(brect, CornerRadius::same(3), Color32::from_rgb(18, 18, 18));
     painter.rect_stroke(brect, CornerRadius::same(3), Stroke::new(1.0_f32, Color32::from_rgb(60, 120, 48)), egui::StrokeKind::Inside);
-    painter.text(brect.center(), Align2::CENTER_CENTER, value_text, FontId::proportional(9.5), ACCENT);
-    painter.text(egui::pos2(track_x0, track_y + 8.0), Align2::LEFT_TOP, min_label, FontId::proportional(9.5), MUTED);
-    painter.text(egui::pos2(track_x1, track_y + 8.0), Align2::RIGHT_TOP, max_label, FontId::proportional(9.5), MUTED);
+    painter.text(brect.center(), Align2::CENTER_CENTER, value_text, FontId::proportional(11.0), ACCENT);
+    painter.text(egui::pos2(track_x0, track_y + 9.0), Align2::LEFT_TOP, min_label, FontId::proportional(11.0), MUTED);
+    painter.text(egui::pos2(track_x1, track_y + 9.0), Align2::RIGHT_TOP, max_label, FontId::proportional(11.0), MUTED);
     changed
 }
 
@@ -550,7 +550,7 @@ pub fn field_row(ui: &mut Ui, label_text: &str, add: impl FnOnce(&mut Ui)) {
 }
 
 pub fn tiny_tag(ui: &mut Ui, text: &str, color: Color32) {
-    ui.label(RichText::new(text).size(10.0).strong().color(color).monospace());
+    ui.label(RichText::new(text).size(11.5).strong().color(color).monospace());
 }
 
 /// Draw a device mesh automatically from a spec, using the supplied frame.
@@ -577,8 +577,8 @@ pub fn empty_state(ui: &mut Ui, title: &str, text: &str) {
         ui.painter().circle_stroke(c, 17.0, Stroke::new(2.0_f32, BORDER));
         ui.painter().line_segment([c + Vec2::new(-7.0, 0.0), c + Vec2::new(7.0, 0.0)], Stroke::new(2.0_f32, MUTED));
         ui.add_space(6.0);
-        ui.label(RichText::new(title).size(14.0).strong().color(TEXT_DIM));
-        ui.label(RichText::new(text).size(12.0).color(MUTED));
+        ui.label(RichText::new(title).size(15.5).strong().color(TEXT_DIM));
+        ui.label(RichText::new(text).size(13.5).color(MUTED));
         ui.add_space(12.0);
     });
 }
@@ -620,7 +620,7 @@ mod tests {
 
 /// Soft text note. Returns styled text so callers can pass it to `ui.label`.
 pub fn note(_ui: &Ui, text: &str) -> RichText {
-    RichText::new(text).size(11.5).color(MUTED)
+    RichText::new(text).size(13.5).color(MUTED)
 }
 
 pub fn accent_dot(painter: &egui::Painter, center: egui::Pos2, color: Color32) {

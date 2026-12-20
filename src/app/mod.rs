@@ -249,6 +249,18 @@ pub enum DongleLinkState {
 }
 
 /// Compact Dashboard status line built from the real detected device list (one PID per detected
+/// Settings key for a detected Razer product. The Kraken V4 USB cable (0x056B) and its
+/// wireless dongle (0x056C) are one headset, so both links map to the same key and share one
+/// set of settings in the active profile. A change made on one link is the same saved setting
+/// on the other link. The app pairs the two links by the Kraken V4 product family; the headset
+/// has no readable serial number that is shared across both links.
+pub fn canonical_device_key(pid: u16) -> String {
+    match pid {
+        0x056C => "det-056B".to_string(),
+        _ => format!("det-{pid:04X}"),
+    }
+}
+
 /// Razer device family) and the read-only dongle link state. `detected_pids` contains only
 /// devices from the live HID scan.
 pub fn machine_status_line(detected_pids: &[u16], link: &DongleLinkState) -> String {
@@ -1122,6 +1134,19 @@ impl SynapsisApp {
         self.devices.iter().find(|d| d.key == key)
     }
 
+    /// Devices for lists and counts: one entry per settings key. The wired Kraken V4 link
+    /// (0x056B) comes before its wireless dongle (0x056C), so the wire is the active link while
+    /// it is plugged in; when the wire is removed the dongle carries the same key and settings.
+    pub fn listed_devices(&self) -> Vec<RuntimeDevice> {
+        let mut seen = HashSet::new();
+        self.devices.iter().filter(|d| seen.insert(d.key.clone())).cloned().collect()
+    }
+
+    /// The Kraken V4 wireless dongle runtime entry (0x056C) when it is detected.
+    pub fn kraken_v4_dongle(&self) -> Option<&RuntimeDevice> {
+        self.devices.iter().find(|d| d.spec.pid == 0x056C && d.origin == DeviceOrigin::Detected)
+    }
+
     pub fn device_mut(&mut self, key: &str) -> Option<&mut RuntimeDevice> {
         self.devices.iter_mut().find(|d| d.key == key)
     }
@@ -1227,7 +1252,7 @@ impl SynapsisApp {
                 .cloned()
                 .collect();
             let paths: Vec<String> = matching.iter().map(|i| i.device_path.clone()).collect();
-            let key = format!("det-{pid:04X}");
+            let key = canonical_device_key(pid);
             // Keep a manual HID collection choice while that collection is still present (hotplug
             // refreshes rebuild every device). Otherwise pick the best default: Kraken 64-byte
             // vendor collection first, then a collection with 90-byte feature reports, then any
@@ -1235,7 +1260,7 @@ impl SynapsisApp {
             let prior_path = self
                 .devices
                 .iter()
-                .find(|d| d.key == key)
+                .find(|d| d.key == key && d.spec.pid == pid)
                 .and_then(|d| d.interface_path())
                 .map(|p| p.to_string());
             let prior_index = prior_path.as_ref().and_then(|path| paths.iter().position(|p| p == path));
@@ -1326,7 +1351,7 @@ impl SynapsisApp {
 
         // Refresh detection metadata for devices that persist across a rescan.
         for dev in &mut out {
-            if let Some(old) = self.devices.iter().find(|d| d.key == dev.key) {
+            if let Some(old) = self.devices.iter().find(|d| d.key == dev.key && d.spec.pid == dev.spec.pid) {
                 dev.firmware = old.firmware;
                 dev.serial = old.serial.clone();
                 dev.device_mode = old.device_mode;
@@ -1405,7 +1430,10 @@ impl SynapsisApp {
             self.dongle_link = DongleLinkState::Blocked(short_link_block_reason(&reason));
             return;
         }
-        let Some(iface) = self.interface_for(&dev.key) else {
+        let Some(iface) = dev
+            .interface_path()
+            .and_then(|path| self.engine.interfaces.iter().find(|i| i.device_path == path).cloned())
+        else {
             self.dongle_link = DongleLinkState::Blocked(short_link_block_reason(&driver::BlockReason::MissingInterface));
             return;
         };
@@ -1598,7 +1626,7 @@ impl SynapsisApp {
         self.engine.describe_interfaces();
         self.engine.refresh_processes(&self.data);
         self.rebuild_devices();
-        let razer = self.devices.iter().filter(|d| d.origin == DeviceOrigin::Detected).count();
+        let razer = self.listed_devices().iter().filter(|d| d.origin == DeviceOrigin::Detected).count();
         self.ok(format!("Scan finished: {razer} Razer device family group(s) detected (read-only)."));
     }
 
@@ -1799,9 +1827,22 @@ impl SynapsisApp {
     /// Apply real Kraken V4 audio settings: HID commands for EQ, microphone EQ, sidetone and
     /// wireless timeout; THX V3 native API for THX Spatial Audio and microphone noise
     /// cancellation, sensitivity and volume normalization; HID 0x9E/0x1E firmware speaker EQ
-    /// status kept inverse to THX like Synapse; plus Windows endpoint volume/mute when no game
-    /// runs and Audio Guard is off.
+    /// status kept inverse to THX (as Razer Synapse does); plus Windows endpoint volume/mute
+    /// when no game runs and Audio Guard is off. Full apply (playback + microphone), used by
+    /// the Mic tab.
     pub fn push_audio_key_result(&mut self, key: &str) -> Result<String, String> {
+        self.push_audio_key_result_scoped(key, true)
+    }
+
+    /// Playback-only apply used by the Sound, Enhancement, Power and Demo pages: playback HID
+    /// commands, THX V3 render controls and the Windows playback endpoint only. Microphone HID
+    /// commands, THX capture controls and the Windows capture endpoint are never touched, so a
+    /// playback change cannot unmute the mic or trigger the headset/Windows "mic on" chime.
+    pub fn push_audio_key_render_result(&mut self, key: &str) -> Result<String, String> {
+        self.push_audio_key_result_scoped(key, false)
+    }
+
+    fn push_audio_key_result_scoped(&mut self, key: &str, include_mic: bool) -> Result<String, String> {
         let Some(dev) = self.device(key).cloned() else {
             return Err("Device no longer exists.".into());
         };
@@ -1816,35 +1857,19 @@ impl SynapsisApp {
                 dev.spec.name
             ));
         }
-        let hid_msg = self
-            .engine
-            .apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?;
+        let hid_msg = if include_mic {
+            self.engine.apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?
+        } else {
+            self.engine.apply_kraken64_audio_no_mic(&dev.spec, &audio, iface.as_ref(), &self.data)?
+        };
         let mut parts = vec![hid_msg];
-        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, &mut parts) {
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), include_mic, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
-        if let Some(reason) = self.engine.audio_endpoint_block(&self.data) {
-            parts.push(format!("HID audio settings were sent. Windows volume/mute were not changed: {reason}"));
-        } else if !crate::driver::audio_endpoints::endpoint_pid_supported(dev.spec.pid) {
-            parts.push("Windows audio endpoints are not mapped for this model.".into());
-        } else {
-            match crate::driver::audio_endpoints::apply_kraken(
-                dev.spec.pid,
-                audio.master_volume,
-                audio.master_muted,
-                audio.mic_volume,
-                audio.mic_muted,
-            ) {
-                Ok(msg) => {
-                    self.engine.log(LogLevel::Info, format!("{}: {msg}", dev.spec.name));
-                    parts.push(msg);
-                }
-                Err(err) => {
-                    self.engine.log(LogLevel::Warn, format!("{}: Windows audio endpoint write failed: {err}", dev.spec.name));
-                    return Err(format!("{}: {} Endpoint error: {err}", dev.spec.name, parts.join(" ")));
-                }
-            }
-        }
+        // Windows playback and microphone volume/mute are never written here: Apply writes only
+        // the HID/THX setting it is for. Only the volume slider and mute controls write Windows
+        // endpoints (apply_windows_playback_levels / apply_windows_capture_levels).
+        parts.push("Windows playback and microphone volume/mute were not changed (only the volume and mute controls write Windows endpoints).".into());
         Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
     }
 
@@ -1870,7 +1895,7 @@ impl SynapsisApp {
             });
         } else {
             // The THX DLL rejects SetRenderSpatialProcessing(true) while the headset firmware
-            // speaker EQ status (HID 0x1E) is on. Clear and verify it first, as Synapse does.
+            // speaker EQ status (HID 0x1E) is on. Clear and verify it first, as Razer Synapse does.
             if audio.spatial_audio {
                 if let Err(err) = self.engine.set_kraken64_speaker_eq_status(spec, false, iface, &self.data) {
                     return Err(format!("Firmware speaker EQ status pre-clear (HID 0x9E/0x1E) failed: {err}"));
@@ -1992,13 +2017,73 @@ impl SynapsisApp {
         Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
     }
 
+    /// Write only the Windows playback endpoint (volume and mute) from the saved profile value.
+    /// Called only when the user changes the playback volume slider or Mute playback toggle.
+    pub fn apply_windows_playback_levels(&mut self, key: &str) {
+        self.apply_windows_levels(key, false);
+    }
+
+    /// Write only the Windows capture endpoint (microphone volume and mute) from the saved
+    /// profile value. Called only when the user changes the microphone volume or mute control.
+    pub fn apply_windows_capture_levels(&mut self, key: &str) {
+        self.apply_windows_levels(key, true);
+    }
+
+    fn apply_windows_levels(&mut self, key: &str, capture: bool) {
+        let Some(dev) = self.device(key).cloned() else { return };
+        if !crate::driver::audio_endpoints::endpoint_pid_supported(dev.spec.pid) {
+            return;
+        }
+        if let Some(reason) = self.engine.audio_endpoint_block(&self.data) {
+            let msg = format!(
+                "{}: Windows {} level was not written: {reason}",
+                dev.spec.name,
+                if capture { "microphone" } else { "playback" }
+            );
+            self.engine.log(LogLevel::Warn, msg.clone());
+            self.audio_status = Some((key.to_string(), false, msg.clone()));
+            self.info(msg);
+            return;
+        }
+        let audio = self.data.settings_for_device(key, &dev.spec).clone().audio;
+        let result = if capture {
+            crate::driver::audio_endpoints::apply_kraken_capture(dev.spec.pid, audio.mic_volume, audio.mic_muted)
+        } else {
+            crate::driver::audio_endpoints::apply_kraken_render(dev.spec.pid, audio.master_volume, audio.master_muted)
+        };
+        match result {
+            Ok(msg) => {
+                self.engine.log(LogLevel::Info, format!("{}: {msg}", dev.spec.name));
+                self.audio_status = Some((key.to_string(), true, msg.clone()));
+                self.ok(format!("{}: {msg}", dev.spec.name));
+            }
+            Err(err) => {
+                self.engine.log(LogLevel::Warn, format!("{}: Windows audio endpoint write failed: {err}", dev.spec.name));
+                self.audio_status = Some((key.to_string(), false, err.clone()));
+                self.err(err);
+            }
+        }
+    }
+
+    /// Full apply (playback + microphone), used by the Mic tab Apply button.
     pub fn push_audio_key(&mut self, key: &str) {
+        self.push_audio_key_scoped(key, true);
+    }
+
+    /// Playback-only apply, used by the Sound, Enhancement, Power and Demo pages. Never
+    /// touches microphone HID commands, THX capture controls or the Windows capture endpoint.
+    pub fn push_audio_key_render(&mut self, key: &str) {
+        self.push_audio_key_scoped(key, false);
+    }
+
+    fn push_audio_key_scoped(&mut self, key: &str, include_mic: bool) {
         let endpoint_paused = self
             .device(key)
             .map(|d| crate::driver::audio_endpoints::endpoint_pid_supported(d.spec.pid))
             .unwrap_or(false)
             && self.engine.audio_endpoint_block(&self.data).is_some();
-        match self.push_audio_key_result(key) {
+        let result = if include_mic { self.push_audio_key_result(key) } else { self.push_audio_key_render_result(key) };
+        match result {
             Ok(msg) => {
                 self.audio_status = Some((key.to_string(), true, msg.clone()));
                 if endpoint_paused {
@@ -2792,7 +2877,7 @@ impl SynapsisApp {
                     for (text, selected, target, dev_key) in tabs {
                         let fg = if selected { ACCENT } else { Color32::from_rgb(175, 175, 175) };
                         let resp = ui.add(
-                            Button::new(RichText::new(text.as_str()).size(10.5).strong().color(fg))
+                            Button::new(RichText::new(text.as_str()).size(12.0).strong().color(fg))
                                 .fill(Color32::TRANSPARENT)
                                 .stroke(Stroke::NONE)
                                 .corner_radius(4)
@@ -2826,7 +2911,6 @@ impl SynapsisApp {
                                 None => "No game",
                             },
                         );
-                        ui.label(RichText::new(if self.engine.synapse_running() { "Synapse running" } else { "Synapse closed" }).size(10.5).color(MUTED));
                     });
                 });
             });
@@ -2842,7 +2926,7 @@ impl SynapsisApp {
                         .selected_runtime()
                         .filter(|_| self.device_detail)
                         .map(|d| self.data.device_display_name(&d.key, &d.spec).to_ascii_uppercase())
-                        .unwrap_or_else(|| "RAZER SYNAPSE".into()),
+                        .unwrap_or_else(|| "RAZER SYNAPSIS".into()),
                     Page::Effects | Page::Connect => "RAZER CHROMA".into(),
                     Page::Studio => "RAZER CHROMA STUDIO".into(),
                     Page::Performance => "RAZER CORTEX".into(),
@@ -2856,7 +2940,7 @@ impl SynapsisApp {
                     rect.center(),
                     Align2::CENTER_CENTER,
                     title,
-                    FontId::proportional(12.5),
+                    FontId::proportional(14.0),
                     Color32::from_rgb(205, 205, 205),
                 );
                 ui.horizontal_centered(|ui| {
@@ -2878,7 +2962,7 @@ impl SynapsisApp {
                         if gear.on_hover_text("Settings").clicked() {
                             go = Some(Page::Settings);
                         }
-                        ui.add(Button::new(RichText::new("▦").size(14.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0))).on_hover_text("Apps: Synapse, Chroma, Performance");
+                        ui.add(Button::new(RichText::new("▦").size(14.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0))).on_hover_text("Apps: Synapsis, Chroma, Performance");
                     });
                 });
             });
@@ -2898,7 +2982,7 @@ impl SynapsisApp {
 
     fn render_sidebar(&mut self, ctx: &egui::Context) {
         let mut go: Option<Page> = None;
-        let mut open_device: Option<String> = None;
+        let open_device: Option<String> = None;
         let mut switch_profile: Option<String> = None;
         egui::SidePanel::left("sidebar")
             .exact_width(230.0)
@@ -2910,8 +2994,7 @@ impl SynapsisApp {
                     draw_mark(ui, 24.0);
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
-                        ui.label(RichText::new("SYNAPSIS").size(14.0).strong().color(TEXT));
-                        ui.label(RichText::new("SYNAPSE + CHROMA + CORTEX").size(7.5).strong().color(MUTED));
+                        ui.label(RichText::new("SYNAPSIS").size(16.0).strong().color(TEXT));
                     });
                 });
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
@@ -2919,7 +3002,7 @@ impl SynapsisApp {
                 ui.add_space(1.0);
 
                 // Modules list: same order a Razer user expects across the three apps.
-                ui.label(RichText::new("MODULES").size(9.0).strong().color(MUTED));
+                ui.add_space(4.0);
                 let items: [(Page, &str); 10] = [
                     (Page::Dashboard, "DASHBOARD"),
                     (Page::Devices, "DEVICES"),
@@ -2937,8 +3020,8 @@ impl SynapsisApp {
                     let fg = if selected { ACCENT } else { Color32::from_rgb(175, 175, 175) };
                     let fill = if selected { Color32::from_rgb(30, 42, 27) } else { Color32::TRANSPARENT };
                     let resp = ui.add_sized(
-                        [ui.available_width(), 23.0],
-                        Button::new(RichText::new(label_text).size(10.0).strong().color(fg))
+                        [ui.available_width(), 29.0],
+                        Button::new(RichText::new(label_text).size(12.0).strong().color(fg))
                             .fill(fill)
                             .stroke(Stroke::NONE)
                             .corner_radius(3),
@@ -2952,77 +3035,27 @@ impl SynapsisApp {
                     }
                 }
 
-                ui.add_space(2.0);
-                ui.label(RichText::new("DEVICES").size(9.0).strong().color(MUTED));
-                let dev_rows: Vec<(String, String, bool)> = self
-                    .devices
-                    .iter()
-                    .map(|d| {
-                        let name = self.data.device_display_name(&d.key, &d.spec);
-                        let selected = self.page == Page::Devices && self.selected_device.as_deref() == Some(d.key.as_str());
-                        (d.key.clone(), name, selected)
-                    })
-                    .collect();
-                if dev_rows.is_empty() {
-                    ui.label(RichText::new("No Razer device detected").size(10.0).color(MUTED));
-                }
-                for (key, name, selected) in dev_rows.iter().take(4) {
-                    let fg = if *selected { TEXT } else { Color32::from_rgb(175, 175, 175) };
-                    let resp = ui.add_sized(
-                        [ui.available_width(), 23.0],
-                        Button::new(RichText::new(format!("  ●  {}", name.to_ascii_uppercase())).size(9.8).strong().color(fg))
-                            .fill(if *selected { Color32::from_rgb(38, 38, 38) } else { Color32::TRANSPARENT })
-                            .stroke(Stroke::NONE)
-                            .corner_radius(3),
-                    );
-                    if resp.clicked() {
-                        open_device = Some(key.clone());
-                    }
-                }
-                if self.devices.len() > 4 {
-                    ui.label(RichText::new(format!("+ {} more on Devices", self.devices.len() - 4)).size(9.5).color(MUTED));
-                }
-
+                // Simple sidebar: brand and the module list only, plus one compact profile
+                // selector at the bottom. Device rows, safety text and duplicate counts are
+                // left to the Dashboard, Devices page and status bar.
                 let rest = ui.available_height();
-                if rest > 108.0 {
-                    ui.add_space(rest - 108.0);
+                if rest > 56.0 {
+                    ui.add_space(rest - 56.0);
                 }
-                // Bottom profile + safety card.
-                Frame::new()
-                    .fill(Color32::from_rgb(16, 16, 16))
-                    .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                    .corner_radius(CornerRadius::same(5))
-                    .inner_margin(Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
-                            ui.painter().circle_filled(dot.center(), 3.5, ACCENT);
-                            ui.label(RichText::new("LIVE · HID writes enabled").size(9.5).strong().color(ACCENT));
-                        });
-                        let old = self.data.active_profile_id.clone();
-                        let mut sel = old.clone();
-                        ComboBox::from_id_salt("side_profile")
-                            .selected_text(RichText::new(self.data.active_profile().name.clone()).size(11.5).color(TEXT))
-                            .width(ui.available_width() - 6.0)
-                            .show_ui(ui, |ui| {
-                                for p in &self.data.profiles {
-                                    ui.selectable_value(&mut sel, p.id.clone(), p.name.clone());
-                                }
-                            });
-                        if sel != old {
-                            switch_profile = Some(sel);
-                        }
-                        if self.devices.is_empty() {
-                            ui.label(RichText::new("No Razer device found").size(9.5).color(AMBER));
-                        } else {
-                            let zones: usize = self.devices.iter().map(|d| d.spec.mesh_zones()).sum();
-                            ui.label(RichText::new(format!("{} device(s) · {} zone(s)", self.devices.len(), zones)).size(9.5).color(MUTED));
-                        }
-                        if ghost_button(ui, "Startup & Settings ->").clicked() {
-                            go = Some(Page::Settings);
+                ui.label(RichText::new("PROFILE").size(10.5).strong().color(MUTED));
+                let old = self.data.active_profile_id.clone();
+                let mut sel = old.clone();
+                ComboBox::from_id_salt("side_profile")
+                    .selected_text(RichText::new(self.data.active_profile().name.clone()).size(13.0).color(TEXT))
+                    .width(ui.available_width() - 6.0)
+                    .show_ui(ui, |ui| {
+                        for p in &self.data.profiles {
+                            ui.selectable_value(&mut sel, p.id.clone(), p.name.clone());
                         }
                     });
+                if sel != old {
+                    switch_profile = Some(sel);
+                }
             });
         if let Some(page) = go {
             self.navigate(page);
@@ -3044,18 +3077,18 @@ impl SynapsisApp {
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     let razer_ifaces = self.engine.interfaces.iter().filter(|i| i.vendor_id == 0x1532).count();
-                    ui.label(RichText::new(format!("READ-ONLY SCAN  {razer_ifaces} Razer HID interface(s)")).size(10.0).color(MUTED).monospace());
-                    ui.label(RichText::new("·").size(10.0).color(BORDER));
+                    ui.label(RichText::new(format!("READ-ONLY SCAN  {razer_ifaces} Razer HID interface(s)")).size(11.5).color(MUTED).monospace());
+                    ui.label(RichText::new("·").size(11.5).color(BORDER));
                     let save = if self.store.dirty {
                         "SAVING…".to_string()
                     } else {
                         "SAVED".to_string()
                     };
-                    ui.label(RichText::new(format!("AUTOSAVE  {save}")).size(10.0).color(MUTED).monospace());
+                    ui.label(RichText::new(format!("AUTOSAVE  {save}")).size(11.5).color(MUTED).monospace());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(format!("v{}", APP_VERSION)).size(10.0).color(MUTED).monospace());
-                        ui.label(RichText::new("·").size(10.0).color(BORDER));
-                        ui.label(RichText::new(self.store.dir.display().to_string()).size(10.0).color(MUTED).monospace());
+                        ui.label(RichText::new(format!("v{}", APP_VERSION)).size(11.5).color(MUTED).monospace());
+                        ui.label(RichText::new("·").size(11.5).color(BORDER));
+                        ui.label(RichText::new(self.store.dir.display().to_string()).size(11.5).color(MUTED).monospace());
                     });
                 });
             });
@@ -3088,8 +3121,8 @@ impl SynapsisApp {
                     .show(ui, |ui| {
                         ui.set_max_width(440.0);
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(tag).size(10.5).strong().color(color).monospace());
-                            ui.add(egui::Label::new(RichText::new(&toast.text).size(12.5).color(TEXT)).wrap());
+                            ui.label(RichText::new(tag).size(12.0).strong().color(color).monospace());
+                            ui.add(egui::Label::new(RichText::new(&toast.text).size(14.0).color(TEXT)).wrap());
                         });
                     });
             });

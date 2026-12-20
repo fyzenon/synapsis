@@ -1,0 +1,88 @@
+Round 15 live volume proof (wired Razer Kraken V4, 0x056B plugged in)
+=====================================================================
+Date: 2026-12-20. Build: dist/synapsis.exe (Round 15, after the volume fix).
+Tool: C:/Users/joema/AppData/Local/Temp/r15_audio.ps1 reads and sets the Windows
+default playback endpoint volume/mute (IAudioEndpointVolume, eConsole role).
+The app reads the same endpoints: Speakers (Razer Kraken V4 USB - Game) and
+Microphone (Razer Kraken V4 USB - Chat).
+
+Root cause found
+----------------
+Every Apply button called push_audio_key_result_scoped / push_audio_key_render_result /
+push_audio_key_scoped. Those functions wrote the Windows playback endpoint (and for the
+Mic tab the capture endpoint) from the values saved in the profile
+(audio.master_volume / audio.mic_volume, saved in state.json). So a saved volume came
+back on top of the volume Joseph set outside the app each time he pressed Apply on
+Sound, Enhancement, Power, Demo or Mic. The old live log line was:
+  "Windows playback updated and read back (...). The capture endpoint was not touched."
+Fix: Apply no longer calls audio_endpoints::apply_kraken_render / apply_kraken_capture.
+Only two new functions write Windows endpoints: apply_windows_playback_levels (playback
+volume slider and Mute playback toggle on Sound) and apply_windows_capture_levels
+(microphone volume slider and mute toggle on Mic). Each writes its own endpoint only.
+Code grep after the fix: the only calls to apply_kraken_render/apply_kraken_capture are
+in apply_windows_levels (src/app/mod.rs).
+
+Test setup
+----------
+$ r15_audio.ps1 -Action set -Kind render -Value 40 -Mute 0   -> 40% muted=no
+$ r15_audio.ps1 -Action set -Kind capture -Value 75 -Mute 0 -> 75% muted=no
+App log (Read Windows levels, data dir synapsis-r15c):
+  [01:15.823] INFO Windows audio read: playback 40% (Speakers (Razer Kraken V4 USB - Game)),
+  microphone 75% (Microphone (Razer Kraken V4 USB - Chat)).
+
+Every change below was made by clicking the real button in the running app.
+
+1. EQ setting (Sound > MUSIC > Apply to headset)
+   App log: Kraken audio read (GET only): EQ Music, EQ bands [...], mic EQ Mic boost, ...
+            THX V3 render controls ... Microphone capture controls were not changed.
+   Endpoints after: render 40% muted=no / capture 75% muted=no.
+
+2. THX setting (Sound > STEREO > Apply to headset)
+   App log [03:03.036]: THX V3 API playback controls applied and read back: THX V3 render
+   controls: THX Spatial Audio off; ... Microphone capture controls were not changed.
+   Endpoints after: render 40% muted=no / capture 75% muted=no.
+
+3. Mic setting (Mic > MIC EQ Broadcast > Apply to headset)
+   App log [01:53.038]: THX V3 API applied and read back: ... mic controls ...
+   Kraken audio read (GET only): ... mic EQ Broadcast ...
+   Endpoints after: render 40% muted=no / capture 75% muted=no.
+
+4. Lighting setting (Lighting > Push lighting)
+   App log [00:33.977]: Kraken stream started: Breathing at 25 fps (40 ms interval,
+   9 LEDs, brightness 100%). Frame #0 was the push frame; frame #1 is due at t=0.040 s.
+   App log [00:38.991]: Kraken stream summary: 121 frames total, 121 in the last 5.0 s
+   (24.2 fps), Breathing at brightness 100%.
+   Endpoints after: render 40% muted=no / capture 75% muted=no.
+
+5. Page opens (sidebar clicks: Dashboard 141, Devices 175, Linked Games 211,
+   Chroma Effects 248, Chroma Studio 284, Chroma Connect 320, Performance 355,
+   Profiles 390, Macros 425, Driver Lab 460; screenshot confirmed Dashboard opened)
+   Endpoints after each page: render 40% muted=no / capture 75% muted=no (10/10).
+
+6. Control test: the volume controls DO write their own endpoint only.
+   Click on the microphone volume slider (Mic page, ~50%):
+   Endpoints: render 40% muted=no / capture 50% muted=no
+   App log [02:34.368]: Windows microphone updated and read back (microphone
+   'Microphone (Razer Kraken V4 USB - Chat)' read back 50%).
+   Render stayed 40%. Restored capture with the script: 75% muted=no.
+
+Restore after the test
+----------------------
+- THX Spatial Audio ON and EQ Game (default profile values) applied again in a fresh
+  session: App log [00:17.477] EQ Game ... THX Spatial Audio on; Firmware speaker EQ
+  status off verified by GET 0x1E. Probe: EQ preset (cmd 0x13) = 07 (Game).
+- Mic EQ: Mic boost. Sidetone: off at 8/15. Game/chat 10/20. Mic mute off.
+- Windows endpoint volumes set back to playback 70%, capture 75%, both unmuted.
+
+Headset volume wheel and firmware volume state
+-----------------------------------------------
+- The Kraken V4 volume wheel is a hardware control on the headset. The headset does not
+  send a HID event to Windows for the wheel; Windows sees the result as a change of the
+  endpoint volume. The app does not poll or write the wheel.
+- The Kraken V4 64-byte HID protocol tested in this build has no volume GET/SET command
+  (probe reads: link 0x20, firmware 0x02, chroma 0x40, brightness 0x41, EQ preset 0x13,
+  EQ bands 0x15, speaker EQ status 0x1E, game/chat 0xE5, mic EQ 0x16, mic mute 0x55,
+  sidetone 0x18/0x19, battery 0x21, charging 0x2A). Volume and mute live in Windows
+  endpoints, not in firmware state.
+- Audio Guard and the fullscreen/game pause still close the endpoints when they are on;
+  while paused the app neither reads nor writes endpoint volume.

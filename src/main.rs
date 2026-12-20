@@ -21,7 +21,7 @@ use synapsis::driver::protocol::*;
 use synapsis::driver::{self, DriverEngine, LogLevel};
 
 const HELP: &str = "\
-Synapsis - clean-room Razer control studio (Synapse + Chroma workflows)
+Synapsis - clean-room Razer control studio (Synapsis + Chroma workflows)
 
 USAGE:
     synapsis [OPTIONS]
@@ -1067,7 +1067,7 @@ fn self_check() -> bool {
         check(
             &mut results,
             live && synapse_ok && game_allowed_by_default && game_blocks && headset_allowed_by_default && headset_audio_guard && engine.safety.sim_mode,
-            "live mode works with Synapse running; optional pause-in-games and Audio Guard switches block only when ON",
+            "live mode works with Razer Synapse running; optional pause-in-games and Audio Guard switches block only when ON",
         );
     } else {
         check(&mut results, engine.safety.arm().is_err(), "live mode is unavailable without a live transport");

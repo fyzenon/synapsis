@@ -73,6 +73,13 @@ impl Profile {
     }
 
     pub fn ensure_device_settings(&mut self, key: &str, spec: &DeviceSpec) -> &mut DeviceSettings {
+        // One headset, two links: settings saved under the old wireless dongle key (det-056C)
+        // move to the shared Kraken V4 key (det-056B) the first time the headset is seen.
+        if key == "det-056B" && !self.device_settings.contains_key(key) {
+            if let Some(old) = self.device_settings.remove("det-056C") {
+                self.device_settings.insert(key.to_string(), old);
+            }
+        }
         let controls = default_controls(spec);
         let entry = self.device_settings.entry(key.to_string()).or_insert_with(|| {
             let mut s = DeviceSettings::default();

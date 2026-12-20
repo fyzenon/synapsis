@@ -275,3 +275,17 @@
   - `Razer Kraken V4` 0x056C, `\\?\hid#vid_1532&pid_056c&mi_05&col04...`:
     GET 0x20 no reply (no linked headset); early stop. THX
     `{DCF223DC-E412-5016-9F6D-F977CF00C37F}`. Tabs: Info only.
+
+## Round 15 notes (2026-12-20)
+
+- Volume bug cause: Apply on Sound/Enhancement/Power/Demo/Mic called the Windows endpoint
+  writers with saved profile values (master_volume, mic_volume). Removed from Apply; new
+  apply_windows_playback_levels / apply_windows_capture_levels are called only from the
+  volume slider and mute toggle handlers. See verification/round15-volume-proof.log.
+- One headset, two links: canonical_device_key maps 0x056C to det-056B. listed_devices()
+  shows one card per settings key. Kraken V4 has no serial shared across wire and dongle;
+  pairing is by product family. Settings live in the profile JSON, not on the headset.
+- Mic chime: playback apply never calls SetCaptureDevice or opens the capture endpoint.
+- Chroma takeover test this round used the Chroma Test Client, not Wallpaper Engine.
+- Text scale +15%: theme.rs, widgets.rs, sidebar, top bar, status bar, notices, tabs.
+- Screenshots: screenshots/round15-1920x1080-*.png, screenshots/round15-1280x720-*.png.

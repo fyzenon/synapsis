@@ -192,3 +192,39 @@ Current build: `dist/synapsis.exe`, 11,805,184 bytes, SHA-256
 - `verification/round13-{unit-tests.log,self-check.log,watch-check.log,probe.txt}`
   - final checks.
 - `screenshots/round13-*` - 22 page shots plus Chroma, Razer and tray shots.
+
+## Round 15 (2026-12-20): volume bug, one Kraken V4 device, text scale, sidebar
+
+- Volume bug (fixed): every Apply wrote the Windows playback/capture endpoint from the
+  saved profile values (`push_audio_key_scoped` / `push_audio_key_result_scoped` /
+  `push_audio_key_render_result` called `audio_endpoints::apply_kraken_render` and
+  `apply_kraken_capture`). A volume set outside the app was overwritten on the next Apply.
+  Apply now writes only the HID/THX setting it is for. Only the playback slider / Mute
+  playback toggle write the playback endpoint (`apply_windows_playback_levels`) and only
+  the microphone slider / mute toggle write the capture endpoint
+  (`apply_windows_capture_levels`). Proof: `verification/round15-volume-proof.log`
+  (40% playback / 75% capture unchanged across EQ, THX, mic, lighting push and all 10
+  page opens; the mic slider changed capture to 50% and left playback at 40%).
+- One Kraken V4 device: wired 0x056B and wireless dongle 0x056C now map to one settings
+  key (`canonical_device_key`, det-056B). One device entry and one set of EQ, THX, mic,
+  lighting, power and notification settings apply to whichever link is active (the wire
+  wins while it is plugged in; the dongle carries the same key when the wire is removed).
+  Old det-056C settings migrate to det-056B. The INFO tab lists both links under the one
+  device. Identity is the Kraken V4 product family; the headset gives no serial shared
+  across both links. Settings are stored in the profile on the PC, not on the headset.
+- Mic chime: Windows writes are split so playback changes never open the capture endpoint
+  or re-enable the mic; full mic apply still uses the capture endpoint.
+- Renames: wrong "Synapse" text changed to "Synapsis"; "Razer Synapse" kept for Razer's
+  product. Top-bar and Performance "Synapse open/closed" text removed; the Razer app
+  warning, detection, modal and tests stay.
+- UI: larger text across the app (theme, widgets, sidebar, top bar, status bar, notices,
+  tabs, sliders, cards) and a simpler sidebar (brand, module list, profile selector only).
+  Screenshots: `screenshots/round15-{1920x1080,1280x720}-*.png` (38 files).
+- Chroma takeover test done with the Chroma Test Client (Wallpaper Engine stayed closed):
+  `verification/round15-chroma-test-client.log`.
+- Checks: 112 tests pass, self-check 32 pass, watch-check 3 pass, probe exit 0
+  (`verification/round15-*.log`). dist/synapsis.exe size 11,823,616 bytes, SHA-256
+  b4a97eab1173cc78740095d218ed99bb68486b5edae30f6d66c783bf7eb7f112.
+- Gaps that stay: quick effects list, custom mic EQ (0x17 rejected 0x05), lighting/DND
+  switch-off command (none), wireless timeout 0xAC (dongle link only, dongle unlinked
+  here), Chroma Connect bridge, firmware update.

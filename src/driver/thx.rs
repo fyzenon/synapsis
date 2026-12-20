@@ -232,7 +232,7 @@ mod imp {
             }
         }
         Err(format!(
-            "THX V3 native library not found (expected ThxV3Native_v1.1.42.1.dll in {}). Install Razer Synapse with THX Spatial Audio and start Synapse once.",
+            "THX V3 native library not found (expected ThxV3Native_v1.1.42.1.dll in {}). Install Razer Synapse with THX Spatial Audio and start it once.",
             dir.display()
         ))
     }

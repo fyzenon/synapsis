@@ -170,7 +170,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         },
     );
 
-    if app.devices.is_empty() {
+    if app.listed_devices().is_empty() {
         banner(
             ui,
             AMBER,
@@ -213,7 +213,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.add_space(12.0);
 
     // Target selector
-    let devices = app.devices.clone();
+    let devices = app.listed_devices();
     if !devices.iter().any(|d| d.key == app.lab_target) {
         if let Some(first) = devices.first() {
             app.lab_target = first.key.clone();

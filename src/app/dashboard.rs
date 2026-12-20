@@ -1,12 +1,47 @@
-//! Synapse-style Dashboard: device card first, then modules, plus real connection status.
+//! Razer Synapse-style Dashboard: DEVICES cover card, MODULES tile grid, plus real
+//! connection status and recent activity.
 
-use eframe::egui::{self, Align, Button, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke};
+use eframe::egui::{self, Align, Align2, Button, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, Sense, Stroke, StrokeKind, Vec2};
 
 use super::theme::*;
 use super::widgets::*;
 use super::{Page, SynapsisApp};
 use crate::core::model::*;
+use crate::core::quick_frame;
 use crate::driver;
+
+/// Small grey collapsible section header used by Razer for DEVICES / MODULES.
+fn section_header(ui: &mut egui::Ui, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
+        ui.label(RichText::new("▾").size(10.0).color(MUTED));
+        ui.label(RichText::new(text.to_ascii_uppercase()).size(11.0).strong().color(MUTED));
+    });
+}
+
+/// Draw a small battery outline with a fill meter and the percent text. Real values only.
+fn battery_mark(ui: &mut egui::Ui, pct: Option<u8>) {
+    if let Some(p) = pct {
+        ui.label(RichText::new(format!("{p}%")).size(11.5).strong().color(TEXT));
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 11.0), Sense::hover());
+        let p = ui.painter();
+        p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0_f32, TEXT_DIM), StrokeKind::Inside);
+        p.rect_filled(
+            egui::Rect::from_min_size(rect.min + Vec2::new(2.0, 2.0), Vec2::new((rect.width() - 4.0) * pct.unwrap_or(0) as f32 / 100.0, rect.height() - 4.0)),
+            CornerRadius::same(1),
+            if pct.unwrap_or(0) < 20 { RED } else { ACCENT },
+        );
+        p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.right() - 1.0, rect.center().y - 2.0), Vec2::new(2.0, 4.0)), 1.0, TEXT_DIM);
+    }
+}
+
+/// Green circle with a dark glyph, like the Razer module icons.
+fn module_icon(ui: &mut egui::Ui, glyph: &str, diameter: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(diameter, diameter), Sense::hover());
+    let c = rect.center();
+    ui.painter().circle_filled(c, diameter * 0.5, ACCENT);
+    ui.painter().text(c, Align2::CENTER_CENTER, glyph, FontId::proportional(diameter * 0.34), Color32::from_rgb(10, 20, 10));
+}
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let mut action: Option<Page> = None;
@@ -24,7 +59,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     .fill(fill)
                     .stroke(Stroke::NONE)
                     .corner_radius(14)
-                    .min_size(egui::vec2(if selected { 0.0 } else { 0.0 }, 28.0)),
+                    .min_size(egui::vec2(0.0, 28.0)),
             );
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -33,9 +68,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }
         });
     });
-    ui.add_space(10.0);
+    ui.add_space(8.0);
 
-    // Detected-now status line (real HID scan state only).
+    // Detected-now status line (real HID scan state only). Kept as a quiet inline line.
     let detected_pids: Vec<u16> = app
         .devices
         .iter()
@@ -44,153 +79,152 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         .collect();
     let any_connected = !detected_pids.is_empty();
     let status_line = super::machine_status_line(&detected_pids, &app.dongle_link);
-    let strip_w = ui.available_width();
-    Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, if any_connected { Color32::from_rgb(32, 32, 32) } else { AMBER }))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::symmetric(14, 9))
-        .show(ui, |ui| {
-            ui.set_width(strip_w - 28.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-                ui.label(RichText::new("DETECTED NOW").size(10.0).strong().color(ACCENT));
-                ui.label(RichText::new(status_line.as_str()).size(12.0).strong().color(if any_connected { TEXT } else { AMBER }));
-            });
-        });
-    ui.add_space(14.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+        ui.label(RichText::new("DETECTED NOW").size(10.0).strong().color(ACCENT));
+        ui.label(RichText::new(status_line.as_str()).size(11.5).color(if any_connected { TEXT_DIM } else { AMBER }));
+    });
+    ui.add_space(12.0);
 
     let profile = app.data.active_profile().clone();
-    let devices = app.devices.clone();
+    let devices = app.listed_devices();
     let guard_rows = driver::safety_summary(&app.engine, &app.data);
     let live = app.engine.safety.mode() == driver::EngineMode::LiveArmed;
     let total_w = ui.available_width();
-    let gap = 16.0;
-    let left_w = ((total_w - gap) * 0.62).max(440.0);
-    let right_w = (total_w - gap - left_w).max(280.0);
+    let anim_time = app.anim_time;
 
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(left_w);
-            card_frame().show(ui, |ui| {
-                ui.set_width(left_w - 40.0);
-                card_heading_row(ui, "DEVICES", "Devices detected by the read-only HID scan. Click a device to open its page.");
-                ui.add_space(6.0);
-                if devices.is_empty() {
-                    ui.label(body("No Razer device found. Connect a Razer device with a USB data cable and press Rescan HID."));
-                }
-                for dev in devices.iter() {
-                    let spec = &dev.spec;
-                    let display_name = app.data.device_display_name(&dev.key, spec);
-                    let settings = app.data.settings_for_device_ref(&dev.key, spec);
-                    let pct = dev.battery.map(|(p, _)| p);
-                    let accent = pct.map(|p| if p < 20 { RED } else { ACCENT }).unwrap_or(ACCENT);
-                    let (resp, _) = selectable_card(ui, app.selected_device.as_deref() == Some(dev.key.as_str()), ("dash-dev", &dev.key), |ui| {
-                        ui.horizontal(|ui| {
-                            // Battery ring / percent (real value only; "—" when not read).
-                            let (rect, _) = ui.allocate_exact_size(egui::vec2(46.0, 46.0), Sense::hover());
-                            let c = rect.center();
-                            ui.painter().circle_stroke(c, 19.0, Stroke::new(2.5_f32, Color32::from_rgb(50, 50, 50)));
-                            if let Some(p) = pct {
-                                let frac = (p as f32 / 100.0).clamp(0.0, 1.0);
-                                let mut prev = c + egui::vec2(0.0, -19.0);
-                                let steps = 36;
-                                for i in 1..=steps {
-                                    let a = -std::f32::consts::FRAC_PI_2 + frac * std::f32::consts::TAU * (i as f32 / steps as f32);
-                                    let pt = c + egui::vec2(a.cos() * 19.0, a.sin() * 19.0);
-                                    ui.painter().line_segment([prev, pt], Stroke::new(2.5_f32, accent));
-                                    prev = pt;
-                                }
-                            }
-                            ui.painter().text(c, egui::Align2::CENTER_CENTER, pct.map(|p| format!("{p}%")).unwrap_or_else(|| "?".into()), egui::FontId::proportional(11.0), TEXT);
-                            ui.add_space(6.0);
-                            ui.vertical(|ui| {
-                                ui.add(egui::Label::new(RichText::new(display_name.to_ascii_uppercase()).size(14.0).strong().color(TEXT)).truncate());
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&profile.name).size(11.5).color(TEXT_DIM));
-                                    ui.label(RichText::new(format!("· {} · {}% brightness", settings.lighting.effect.kind.label(), settings.lighting.brightness)).size(11.0).color(MUTED));
-                                });
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                badge(ui, spec.pid_label().as_str(), MUTED);
-                                if spec.category.is_audio() {
-                                    badge(ui, "AUDIO DEVICE", CYAN);
-                                }
-                            });
+    // ---------------------------------------------------------------- DEVICES
+    section_header(ui, "DEVICES");
+    ui.add_space(6.0);
+    if devices.is_empty() {
+        card_frame().show(ui, |ui| {
+            ui.set_width(total_w - 40.0);
+            ui.label(body("No Razer device found. Connect a Razer device with a USB data cable and press Rescan HID."));
+        });
+    } else {
+        let card_gap = 16.0;
+        let cols = ((total_w + card_gap) / (292.0 + card_gap)).floor().max(1.0) as usize;
+        let card_w = ((total_w - card_gap * (cols as f32 - 1.0)) / cols as f32).min(292.0).max(180.0);
+        let card_h = (card_w * 0.757).clamp(170.0, 221.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(card_gap, card_gap);
+            for dev in devices.iter() {
+                let spec = &dev.spec;
+                let display_name = app.data.device_display_name(&dev.key, spec);
+                let settings = app.data.settings_for_device_ref(&dev.key, spec);
+                let pct = dev.battery.map(|(p, _)| p);
+                let selected = app.selected_device.as_deref() == Some(dev.key.as_str());
+                let frame = Frame::new()
+                    .fill(SURFACE)
+                    .stroke(Stroke::new(if selected { 1.3_f32 } else { 1.0_f32 }, if selected { ACCENT } else { BORDER }))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(14));
+                let inner = frame.show(ui, |ui| {
+                    // The frame is created inside horizontal_wrapped, so its child inherits a
+                    // horizontal layout. A vertical child gives the card its own column.
+                    ui.vertical(|ui| {
+                    ui.set_width(card_w - 28.0);
+                    ui.set_height(card_h - 28.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(spec.pid_label()).size(10.0).color(MUTED).monospace());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            battery_mark(ui, pct);
                         });
                     });
-                    if resp.clicked() {
-                        open_key = Some(dev.key.clone());
-                    }
                     ui.add_space(4.0);
-                }
-                ui.add_space(2.0);
-                ui.horizontal_wrapped(|ui| {
-                    if secondary_button(ui, "Open Devices").clicked() {
-                        action = Some(Page::Devices);
-                    }
-                    if secondary_button(ui, "Device Catalog").clicked() {
-                        app.devices_tab = super::DevicesTab::Catalog;
-                        app.device_detail = false;
-                        action = Some(Page::Devices);
-                    }
-                    if ghost_button(ui, &format!("Active profile: {} ->", profile.name)).clicked() {
-                        action = Some(Page::Profiles);
-                    }
+                    let colors = quick_frame(spec, &settings.lighting.effect, settings.lighting.brightness, anim_time);
+                    let mesh_size = Vec2::new((card_w - 80.0).clamp(80.0, 180.0), (card_h - 105.0).clamp(60.0, 116.0));
+                    ui.vertical_centered(|ui| {
+                        mesh_preview(ui, spec.layout, &colors, mesh_size);
+                    });
+                    ui.vertical_centered(|ui| {
+                        ui.add(egui::Label::new(RichText::new(display_name.to_ascii_uppercase()).size(12.5).strong().color(TEXT)).truncate());
+                        ui.label(RichText::new(format!("Profile: {}", profile.name)).size(11.5).color(ACCENT));
+                    });
+                    });
                 });
-            });
-
-            ui.add_space(14.0);
-
-            // MODULES list, in the order Razer lists its Synapse modules.
-            card_frame().show(ui, |ui| {
-                ui.set_width(left_w - 40.0);
-                card_heading_row(ui, "MODULES", "Synapsis pages grouped like the Razer Synapse modules.");
-                ui.add_space(4.0);
-                let modules: [(&str, String, Page); 8] = [
-                    ("Macro", format!("{} macro(s) · record, preview and play keys", app.data.macros.len()), Page::Macros),
-                    ("Linked Games", format!("{} linked game(s) · switch profiles by game", app.data.linked_games.len()), Page::Linked),
-                    ("Chroma Effects", format!("{} quick effect preset(s)", EffectKind::all_quick().len()), Page::Effects),
-                    ("Chroma Studio", format!("{} layer(s) · top layer wins", app.data.studio.layers.len()), Page::Studio),
-                    ("Chroma Connect", "Chroma SDK status and what this build does not do".into(), Page::Connect),
-                    ("Performance", "Cortex-style booster summary and real device settings".into(), Page::Performance),
-                    ("Profiles", format!("{} profile(s) · export and backup", app.data.profiles.len()), Page::Profiles),
-                    ("Driver Lab", "Protocol frames, HID scan and safety checks".into(), Page::DriverLab),
-                ];
-                for (title, sub, page) in modules {
-                    Frame::new()
-                        .fill(Color32::from_rgb(20, 20, 20))
-                        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(Margin::symmetric(12, 8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                let (dot, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
-                                ui.painter().circle_filled(dot.center(), 10.0, Color32::from_rgb(38, 38, 38));
-                                ui.painter().circle_stroke(dot.center(), 4.0, Stroke::new(1.5_f32, ACCENT));
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(title).size(12.5).strong().color(TEXT));
-                                    ui.label(RichText::new(sub).size(11.0).color(MUTED));
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ghost_button(ui, "Open  ›").clicked() {
-                                        action = Some(page);
-                                    }
-                                });
-                            });
-                        });
-                    ui.add_space(4.0);
+                let resp = ui.interact(inner.response.rect, ui.id().with(("dash-dev", &dev.key)), Sense::click());
+                if resp.clicked() {
+                    open_key = Some(dev.key.clone());
                 }
-            });
+            }
         });
+    }
+    ui.add_space(10.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+        if secondary_button(ui, "Open Devices").clicked() {
+            action = Some(Page::Devices);
+        }
+        if secondary_button(ui, "Device Catalog").clicked() {
+            app.devices_tab = super::DevicesTab::Catalog;
+            app.device_detail = false;
+            action = Some(Page::Devices);
+        }
+        if ghost_button(ui, &format!("Active profile: {} ->", profile.name)).clicked() {
+            action = Some(Page::Profiles);
+        }
+    });
 
-        ui.add_space(gap);
+    ui.add_space(16.0);
 
+    // ---------------------------------------------------------------- MODULES
+    section_header(ui, "MODULES");
+    ui.add_space(6.0);
+    let modules: [(&str, &str, String, Page); 8] = [
+        ("M", "Macro", format!("{} macro(s) · record, preview and play keys", app.data.macros.len()), Page::Macros),
+        ("G", "Linked Games", format!("{} linked game(s) · switch profiles by game", app.data.linked_games.len()), Page::Linked),
+        ("E", "Chroma Effects", format!("{} quick effect preset(s)", EffectKind::all_quick().len()), Page::Effects),
+        ("S", "Chroma Studio", format!("{} layer(s) · top layer wins", app.data.studio.layers.len()), Page::Studio),
+        ("C", "Chroma Connect", "Chroma SDK status and what this build does not do".into(), Page::Connect),
+        ("B", "Performance", "Cortex-style booster summary and real device settings".into(), Page::Performance),
+        ("P", "Profiles", format!("{} profile(s) · export and backup", app.data.profiles.len()), Page::Profiles),
+        ("L", "Driver Lab", "Protocol frames, HID scan and safety checks".into(), Page::DriverLab),
+    ];
+    let tile_gap = 16.0;
+    let tile_cols = ((total_w + tile_gap) / (220.0 + tile_gap)).floor().clamp(2.0, 4.0) as usize;
+    let tile_w = ((total_w - tile_gap * (tile_cols as f32 - 1.0)) / tile_cols as f32).floor();
+    let tile_h = (tile_w * 0.757).clamp(132.0, 221.0);
+    for row in modules.chunks(tile_cols) {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(tile_gap, tile_gap);
+            for (glyph, title, sub, page) in row {
+                let frame = Frame::new()
+                    .fill(SURFACE)
+                    .stroke(Stroke::new(1.0_f32, BORDER))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin::same(12));
+                let inner = frame.show(ui, |ui| {
+                    ui.set_width(tile_w - 24.0);
+                    ui.set_height(tile_h - 24.0);
+                    ui.vertical_centered(|ui| {
+                        ui.add_space((tile_h * 0.10).clamp(4.0, 22.0));
+                        module_icon(ui, glyph, (tile_h * 0.34).clamp(46.0, 76.0));
+                        ui.add_space(10.0);
+                        ui.add(egui::Label::new(RichText::new(title.to_ascii_uppercase()).size(11.5).strong().color(TEXT)).wrap());
+                        ui.add(egui::Label::new(RichText::new(sub.as_str()).size(10.0).color(MUTED)).wrap());
+                    });
+                });
+                let resp = ui.interact(inner.response.rect, ui.id().with(("dash-mod", title)), Sense::click());
+                if resp.clicked() {
+                    action = Some(*page);
+                }
+            }
+        });
+        ui.add_space(tile_gap);
+    }
+
+    ui.add_space(4.0);
+
+    // ------------------------------------------- CONNECTION + RECENT ACTIVITY
+    let gap = 16.0;
+    let col_w = ((total_w - gap) / 2.0).max(300.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(gap, 0.0);
         ui.vertical(|ui| {
-            ui.set_width(right_w);
+            ui.set_width(col_w);
             card_frame().show(ui, |ui| {
-                ui.set_width(right_w - 40.0);
+                ui.set_width(col_w - 40.0);
                 ui.horizontal(|ui| {
                     card_heading(ui, "CONNECTION");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -214,11 +248,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     action = Some(Page::DriverLab);
                 }
             });
-
-            ui.add_space(14.0);
-
+        });
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
             card_frame().show(ui, |ui| {
-                ui.set_width(right_w - 40.0);
+                ui.set_width(col_w - 40.0);
                 card_heading_row(ui, "RECENT ACTIVITY", "Last five log lines. The full log is on Driver Lab.");
                 ui.add_space(4.0);
                 let logs: Vec<_> = app.engine.logs.iter().rev().take(5).cloned().collect();
@@ -249,9 +283,4 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     if let Some(page) = action {
         app.navigate(page);
     }
-}
-
-#[allow(dead_code)]
-fn _unused() -> egui::Vec2 {
-    egui::vec2(0.0, 0.0)
 }

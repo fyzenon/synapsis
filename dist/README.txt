@@ -149,3 +149,13 @@ Round 13 - volume-on-open, short notices, Razer warning, Chroma takeover, tray
   - Chroma SDK takeover: lighting pages detect an app controlling lighting via Razer Chroma SDK (for example Wallpaper Engine), show "Lighting controlled by {app} (Razer Chroma SDK)", gray controls and pause lighting; detection is live and controls return when the controller stops. Live WPE takeover at 1920/1280 plus own Chroma Test Client start/stop and controls-return proof are in screenshots/round13-1920x1080-chroma-{wpe-takeover,returned,test-client-takeover}.png, screenshots/round13-1280x720-chroma-wpe-takeover.png and verification/round13-chroma.log. WPE was briefly stopped for the return proof and restored through Steam with its Chroma plugin loaded.
   - Tray/startup proofs: close hides to tray; tray left-click/Open restores the saved window state and page; tray menu has one Exit Synapsis and leaves no process or tray icon; normal and maximized geometry plus last page restore; Start with Windows toggles HKCU Run; Start hidden in the tray starts with no visible window (first-frame visibility fixed); a second launch keeps one process and brings the window to the front (verification/round13-tray.log, round13-start-hidden.log, screenshots/round13-tray-menu.png).
   - Screenshots: all 11 pages fresh on the final build at 1920x1080 and 1280x720 (22 PNGs, including missing 1280x720 Macros, Driver Lab and Settings), plus Chroma, Razer warning and tray proof shots in project screenshots/round13-*.
+
+Round 15 (2026-12-20)
+- Volume fix: Apply no longer rewrites Windows volume or mute. Only the volume sliders
+  and mute toggles write their own endpoint.
+- Wired Kraken V4 (0x056B) and wireless dongle (0x056C) are one device with one set of
+  settings; the wire is the active link while plugged in.
+- Wrong "Synapse" text renamed to "Synapsis". "Synapse open/closed" text removed; Razer
+  app warning kept. Larger text, simpler sidebar.
+- dist/synapsis.exe: 11,823,616 bytes, SHA-256
+  b4a97eab1173cc78740095d218ed99bb68486b5edae30f6d66c783bf7eb7f112

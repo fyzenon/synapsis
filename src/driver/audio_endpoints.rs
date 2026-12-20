@@ -249,6 +249,42 @@ mod imp {
         })
     }
 
+    /// Playback endpoint only. The capture endpoint is never opened, activated or written here,
+    /// so a playback change cannot touch the microphone or trigger a headset/Windows mic chime.
+    pub fn apply_render(pid: u16, render_volume: u8, render_mute: bool) -> Result<String, String> {
+        if !endpoint_pid_supported(pid) {
+            return Err(UNSUPPORTED_PID.into());
+        }
+        with_enumerator(|en| {
+            let Some((dev, name)) = find_endpoint(en, eRender, false, pid)? else {
+                return Err("No active Razer Kraken V4 playback endpoint was found.".into());
+            };
+            let (v, m) = write_volume(&dev, render_volume, render_mute)?;
+            Ok(format!(
+                "Windows playback updated and read back (playback '{name}' read back {v}%{}). The capture endpoint was not touched.",
+                if m { ", muted" } else { "" }
+            ))
+        })
+    }
+
+    /// Capture endpoint only. Used by the Mic tab Apply to headset.
+    pub fn apply_capture(pid: u16, capture_volume: u8, capture_mute: bool) -> Result<String, String> {
+        if !endpoint_pid_supported(pid) {
+            return Err(UNSUPPORTED_PID.into());
+        }
+        with_enumerator(|en| {
+            let Some((dev, name)) = find_endpoint(en, eCapture, true, pid)? else {
+                return Err("No active Razer Kraken V4 capture endpoint was found.".into());
+            };
+            let (v, m) = write_volume(&dev, capture_volume, capture_mute)?;
+            Ok(format!(
+                "Windows microphone updated and read back (microphone '{name}' read back {v}%{}).",
+                if m { ", muted" } else { "" }
+            ))
+        })
+    }
+
+    #[allow(dead_code)]
     pub fn apply(pid: u16, render_volume: u8, render_mute: bool, capture_volume: u8, capture_mute: bool) -> Result<String, String> {
         if !endpoint_pid_supported(pid) {
             return Err(UNSUPPORTED_PID.into());
@@ -289,6 +325,20 @@ mod imp {
         Err("Windows audio endpoints are not available on this platform.".into())
     }
 
+    pub fn apply_render(pid: u16, _render_volume: u8, _render_mute: bool) -> Result<String, String> {
+        if !endpoint_pid_supported(pid) {
+            return Err(UNSUPPORTED_PID.into());
+        }
+        Err("Windows audio endpoints are not available on this platform.".into())
+    }
+
+    pub fn apply_capture(pid: u16, _capture_volume: u8, _capture_mute: bool) -> Result<String, String> {
+        if !endpoint_pid_supported(pid) {
+            return Err(UNSUPPORTED_PID.into());
+        }
+        Err("Windows audio endpoints are not available on this platform.".into())
+    }
+
     pub fn thx_endpoints(pid: u16) -> Result<super::ThxEndpointIds, String> {
         if !endpoint_pid_supported(pid) {
             return Err(UNSUPPORTED_PID.into());
@@ -306,6 +356,16 @@ pub fn read_kraken(pid: u16) -> Result<AudioEndpointInfo, String> {
 /// Apply playback and microphone volume/mute settings in one COM session.
 pub fn apply_kraken(pid: u16, render_volume: u8, render_mute: bool, capture_volume: u8, capture_mute: bool) -> Result<String, String> {
     imp::apply(pid, render_volume, render_mute, capture_volume, capture_mute)
+}
+
+/// Write only the Windows playback endpoint (volume and mute). Never touches the capture endpoint.
+pub fn apply_kraken_render(pid: u16, render_volume: u8, render_mute: bool) -> Result<String, String> {
+    imp::apply_render(pid, render_volume, render_mute)
+}
+
+/// Write only the Windows capture endpoint (microphone volume and mute).
+pub fn apply_kraken_capture(pid: u16, capture_volume: u8, capture_mute: bool) -> Result<String, String> {
+    imp::apply_capture(pid, capture_volume, capture_mute)
 }
 
 /// Resolve the Kraken V4 audio endpoint container id and render/capture endpoint ids for THX.

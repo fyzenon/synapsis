@@ -1,6 +1,6 @@
 //! Devices: My Devices fleet, catalog browser, add-by-PID and the per-device editor.
 
-use eframe::egui::{self, Color32, ComboBox, CornerRadius, Frame, Margin, RichText, Sense, Stroke};
+use eframe::egui::{self, Align, Align2, Button, Color32, ComboBox, CornerRadius, Frame, Layout, Margin, Response, RichText, Sense, Stroke, Vec2};
 
 use super::theme::*;
 use super::widgets::*;
@@ -106,7 +106,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 (Color32::TRANSPARENT, Stroke::NONE, Color32::from_rgb(175, 175, 175))
             };
             let label_text = match tab {
-                DevicesTab::Mine => format!("{}  ({})", tab.label().to_ascii_uppercase(), app.devices.len()),
+                DevicesTab::Mine => format!("{}  ({})", tab.label().to_ascii_uppercase(), app.listed_devices().len()),
                 DevicesTab::Catalog => format!("{}  ({})", tab.label().to_ascii_uppercase(), catalog::catalog_count()),
             };
             if ui.add(egui::Button::new(RichText::new(label_text).size(11.5).strong().color(fg)).fill(fill).stroke(stroke).corner_radius(14).min_size(egui::vec2(160.0, 28.0))).clicked() && !selected {
@@ -121,7 +121,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     match app.devices_tab {
         DevicesTab::Mine => {
-            let detected = app.devices.len();
+            let detected = app.listed_devices().len();
             if detected == 0 {
                 banner(
                     ui,
@@ -130,15 +130,11 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     "Connect a Razer device with a USB data cable, then press Rescan HID. The scan is read-only.",
                 );
             } else {
-                banner(
-                    ui,
-                    CYAN,
-                    &format!("{} detected device family group(s).", detected),
-                    "My Devices lists only Razer hardware found by the read-only HID scan. The Device Catalog tab is reference information.",
-                );
+                let _ = detected;
+                ui.label(note(ui, "My Devices lists only Razer hardware found by the read-only HID scan. The Device Catalog tab is reference information."));
             }
             ui.add_space(10.0);
-            let devices = app.devices.clone();
+            let devices = app.listed_devices();
             if devices.is_empty() {
                 empty_state(
                     ui,
@@ -324,6 +320,33 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let mut query = false;
     let mut push = false;
     let mut battery_read = false;
+    // Kraken V4: Razer Synapse device layout (device strip + SOUND / ENHANCEMENT / MIC /
+    // LIGHTING / POWER / DEMO / INFO). No debug header or HID selector sits above the
+    // strip: device info, battery and lighting push live in their own tabs.
+    if crate::driver::k64_pid_supported(spec.pid) {
+        // Read-only battery query once per visit so the device strip shows the real percent
+        // (GET 0x21 battery, GET 0x2A charging) as in Razer Synapse.
+        if spec.capabilities.battery && dev.battery.is_none() {
+            let tried_id = egui::Id::new(("kraken_battery_try", key.as_str()));
+            let already = ui.memory(|m| m.data.get_temp::<bool>(tried_id).unwrap_or(false));
+            if !already {
+                ui.memory_mut(|m| m.data.insert_temp(tried_id, true));
+                if let Ok((pct, charging)) = app.query_battery_key(&key) {
+                    dev.battery = Some((pct, charging));
+                    if let Some(d) = app.device_mut(&key) {
+                        d.battery = Some((pct, charging));
+                    }
+                }
+            }
+        }
+        let mut query = false;
+        let mut battery_read = false;
+        let push = false;
+        kraken_detail_ui(app, ui, &key, &spec, &mut dev, &mut query, &mut battery_read);
+        finish_detail_actions(app, &key, query, battery_read, push);
+        return;
+    }
+
     let header_push_reason = {
         let s = app.data.settings_for_device_ref(&key, &spec);
         app.lighting_push_disable_reason(&key, &spec, &s.lighting.effect, s.lighting.enabled)
@@ -409,14 +432,6 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 ui.add(egui::Label::new(note(ui, "Kraken V4 uses usage page 0xFF14, usage 1 (64-byte reports). 90-byte models use a collection with feature 90 B or more. Synapsis selects the best collection automatically.")).wrap());
             });
         ui.add_space(8.0);
-    }
-
-    // Kraken V4: Razer Synapse device layout (device strip + SOUND / ENHANCEMENT / MIC /
-    // LIGHTING / POWER / DEMO / INFO). The old tab enum stays for probe-driven tab rules.
-    if crate::driver::k64_pid_supported(spec.pid) {
-        kraken_detail_ui(app, ui, &key, &spec, &mut dev, &mut query, &mut battery_read);
-        finish_detail_actions(app, &key, query, battery_read, push);
-        return;
     }
 
     // Summary hero (non-Kraken models)
@@ -547,6 +562,54 @@ fn finish_detail_actions(app: &mut SynapsisApp, key: &str, query: bool, battery_
     }
 }
 
+/// Razer-style outline pill (green outline + green text when selected, dark pill otherwise).
+fn razer_outline_pill(ui: &mut egui::Ui, text: &str, selected: bool, min_w: f32) -> Response {
+    let (fill, stroke, fg) = if selected {
+        (Color32::from_rgb(22, 38, 20), Stroke::new(1.2_f32, ACCENT), ACCENT)
+    } else {
+        (Color32::from_rgb(30, 30, 30), Stroke::new(1.0_f32, Color32::from_rgb(58, 58, 58)), TEXT_DIM)
+    };
+    ui.add(
+                        Button::new(RichText::new(text.to_ascii_uppercase()).size(12.0).strong().color(fg))
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(14)
+            .min_size(Vec2::new(min_w, 28.0)),
+    )
+}
+
+/// Razer-style outline choice row: returns true when the selection changed.
+fn razer_choice<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+        for (opt, text) in options {
+            let selected = *value == *opt;
+            if razer_outline_pill(ui, text, selected, 0.0).clicked() && !selected {
+                *value = *opt;
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
+/// Razer-style selectable option box (GAME / MOVIE / MUSIC / CUSTOM etc.).
+fn razer_option_box(ui: &mut egui::Ui, text: &str, selected: bool, width: f32) -> Response {
+    let (fill, stroke, fg) = if selected {
+        (Color32::from_rgb(22, 38, 20), Stroke::new(1.2_f32, ACCENT), ACCENT)
+    } else {
+        (Color32::from_rgb(26, 26, 26), Stroke::new(1.0_f32, Color32::from_rgb(52, 52, 52)), TEXT_DIM)
+    };
+    ui.add(
+                        Button::new(RichText::new(text.to_ascii_uppercase()).size(12.0).strong().color(fg))
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(4)
+            .min_size(Vec2::new(width, 30.0)),
+    )
+}
+
 // Kraken V4 device strip and sub-views: SOUND, ENHANCEMENT, MIC, LIGHTING, POWER, DEMO, INFO.
 fn kraken_detail_ui(
     app: &mut SynapsisApp,
@@ -581,53 +644,77 @@ fn kraken_detail_ui(
     };
     let profile_name = app.data.active_profile().name.clone();
     let mut clicked: Option<u8> = None;
-    Frame::new()
-        .fill(Color32::from_rgb(24, 24, 24))
-        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::symmetric(14, 8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                // Profile block
-                let (mark, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), Sense::hover());
-                let c = mark.center();
-                ui.painter().circle_filled(c, 12.0, Color32::from_rgb(35, 35, 35));
-                ui.painter().circle_stroke(c, 11.0, Stroke::new(1.5_f32, ACCENT));
-                let initial = profile_name.chars().next().unwrap_or('D').to_ascii_uppercase().to_string();
-                ui.painter().text(c, egui::Align2::CENTER_CENTER, initial, egui::FontId::proportional(11.0), TEXT);
-                ui.label(RichText::new(&profile_name).size(12.5).strong().color(TEXT));
-                ui.label(RichText::new("...").size(12.0).color(MUTED));
-                ui.add_space(14.0);
-                for (name, idx) in tabs {
-                    let selected = active == idx;
-                    let (fill, fg) = if selected { (ACCENT, DARK_TEXT) } else { (Color32::TRANSPARENT, Color32::from_rgb(175, 175, 175)) };
-                    if ui
-                        .add(
-                            egui::Button::new(RichText::new(name).size(10.5).strong().color(fg))
-                                .fill(fill)
-                                .stroke(Stroke::NONE)
-                                .corner_radius(14)
-                                .min_size(egui::vec2(72.0, 26.0)),
-                        )
-                        .clicked()
-                        && !selected
-                    {
-                        clicked = Some(idx);
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some((pct, charging)) = dev.battery {
-                        ui.label(RichText::new(format!("{pct} %{}", if charging { " +" } else { "" })).size(12.0).strong().color(if pct < 20 { RED } else { ACCENT }));
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(18.0, 10.0), Sense::hover());
-                        let p = ui.painter();
-                        p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0_f32, MUTED), egui::StrokeKind::Inside);
-                        p.rect_filled(egui::Rect::from_min_size(rect.min + egui::vec2(2.0, 2.0), egui::vec2((rect.width() - 4.0) * pct as f32 / 100.0, rect.height() - 4.0)), CornerRadius::same(1), ACCENT);
-                        help_dot(ui, "Battery level read from the headset");
-                    }
-                });
-            });
+    // Razer device strip: flat on the page body, profile block on the left, pill tabs
+    // centred, battery percent and help mark on the right.
+    let total_w = ui.available_width();
+    let left_w = 250.0_f32;
+    let right_w = 170.0_f32;
+    let centre_w = (total_w - left_w - right_w - 16.0).max(10.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+        // Left: profile block
+        ui.allocate_ui_with_layout(Vec2::new(left_w, 34.0), Layout::left_to_right(Align::Center), |ui| {
+            let (mark, _) = ui.allocate_exact_size(Vec2::new(26.0, 26.0), Sense::hover());
+            let c = mark.center();
+            ui.painter().circle_filled(c, 12.0, Color32::from_rgb(35, 35, 35));
+            ui.painter().circle_stroke(c, 11.0, Stroke::new(1.5_f32, ACCENT));
+            let initial = profile_name.chars().next().unwrap_or('D').to_ascii_uppercase().to_string();
+            ui.painter().text(c, Align2::CENTER_CENTER, initial, egui::FontId::proportional(11.0), TEXT);
+            ui.label(RichText::new(&profile_name).size(12.5).strong().color(TEXT));
+            // Small drawn chevron, as in the Razer profile dropdown.
+            let (chev, _) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), Sense::hover());
+            let p = ui.painter();
+            let m = chev.center();
+            p.line_segment([egui::pos2(m.x - 3.5, m.y - 1.5), egui::pos2(m.x, m.y + 2.0)], Stroke::new(1.4_f32, MUTED));
+            p.line_segment([egui::pos2(m.x, m.y + 2.0), egui::pos2(m.x + 3.5, m.y - 1.5)], Stroke::new(1.4_f32, MUTED));
+            ui.label(RichText::new("...").size(12.0).color(MUTED));
         });
+        // Centre: pill tabs
+        ui.allocate_ui_with_layout(Vec2::new(centre_w, 34.0), Layout::left_to_right(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
+            let tab_w = 82.0_f32;
+            let tabs_w = tabs.len() as f32 * tab_w + (tabs.len() as f32 - 1.0) * 6.0;
+            ui.add_space(((centre_w - tabs_w) * 0.5).max(0.0));
+            for (name, idx) in tabs {
+                let selected = active == idx;
+                let (fill, fg) = if selected { (ACCENT, DARK_TEXT) } else { (Color32::TRANSPARENT, Color32::from_rgb(175, 175, 175)) };
+                if ui
+                    .add(
+                        Button::new(RichText::new(name).size(11.5).strong().color(fg))
+                            .fill(fill)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(15)
+                            .min_size(Vec2::new(tab_w, 30.0)),
+                    )
+                    .clicked()
+                    && !selected
+                {
+                    clicked = Some(idx);
+                }
+            }
+        });
+        // Right: battery percent and icon, then help mark
+        ui.allocate_ui_with_layout(Vec2::new(right_w, 34.0), Layout::right_to_left(Align::Center), |ui| {
+            help_dot(ui, "Battery level from HID GET 0x21; charging state from GET 0x2A.");
+            if let Some((pct, charging)) = dev.battery {
+                let (br, _) = ui.allocate_exact_size(Vec2::new(22.0, 11.0), Sense::hover());
+                let p = ui.painter();
+                p.rect_stroke(br, CornerRadius::same(2), Stroke::new(1.2_f32, MUTED), egui::StrokeKind::Inside);
+                p.rect_filled(egui::Rect::from_min_size(br.min + Vec2::new(1.5, 1.5), Vec2::new(4.0, br.height() - 3.0)), CornerRadius::same(1), MUTED);
+                let inner_w = (br.width() - 6.0) * (pct as f32 / 100.0).clamp(0.0, 1.0);
+                p.rect_filled(egui::Rect::from_min_size(br.min + Vec2::new(3.0, 3.0), Vec2::new(inner_w.max(1.0), br.height() - 6.0)), CornerRadius::same(1), if pct < 20 { RED } else { ACCENT });
+                ui.label(RichText::new(format!("{pct} %", )).size(12.0).strong().color(TEXT));
+                if charging {
+                    let (bolt, _) = ui.allocate_exact_size(Vec2::new(10.0, 12.0), Sense::hover());
+                    let c = bolt.center();
+                    let tri = vec![egui::pos2(c.x + 1.5, c.y - 6.0), egui::pos2(c.x - 3.0, c.y + 1.0), egui::pos2(c.x + 0.5, c.y + 1.0), egui::pos2(c.x - 1.5, c.y + 6.0), egui::pos2(c.x + 3.0, c.y - 1.0), egui::pos2(c.x - 0.5, c.y - 1.0)];
+                    ui.painter().add(egui::Shape::convex_polygon(tri, ACCENT, Stroke::NONE));
+                }
+            } else {
+                ui.label(RichText::new("-- %").size(12.0).color(MUTED));
+            }
+        });
+    });
     if let Some(idx) = clicked {
         match idx {
             0 => {
@@ -658,7 +745,7 @@ fn kraken_detail_ui(
     match app.device_tab {
         DeviceDetailTab::Audio => match sub {
             1 => enhancement_view(app, ui, key, spec),
-            4 => power_view(app, ui, key, spec),
+            4 => power_view(app, ui, key, spec, dev, battery_read),
             5 => demo_view(app, ui, key, spec),
             _ => sound_view(app, ui, key, spec),
         },
@@ -727,8 +814,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     settings.lighting.brightness = br.round().clamp(0.0, 100.0) as u8;
                     changed = true;
                 }
-                ui.label(body("Tune the active profile's lighting for this device. The preview updates as you edit; nothing is sent until you press Push lighting."));
-                ui.label(note(ui, &format!("{} Â· {} LEDs Â· {} hardware zone(s)", spec.name, spec.mesh_zones(), spec.capabilities.zones)));
+                ui.label(note(ui, "Takes effect when you press Push lighting. The preview updates as you edit."));
             });
             ui.add_space(12.0);
             if k64 {
@@ -784,10 +870,9 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
             card_frame().show(ui, |ui| {
                 ui.set_width(right_w - 40.0);
                 card_heading_row(ui, "EFFECTS", "Choose the lighting effect and tune its colours and speed.");
-                ui.label(body("Select the Chroma effect. The preview updates as you edit; nothing is sent until you press Push lighting."));
-                ui.add_space(4.0);
+                ui.add_space(2.0);
                 if k64 {
-                    badge(ui, "KRAKEN 64-BYTE PROTOCOL", CYAN);
+                    // Kraken V4 effect list: all 12 real effects. No protocol badge on the page; details are in the help tip.
                 } else if driver::is_keyboard_or_mouse(spec) {
                     match driver::device_facts(spec).and_then(|f| f.lighting) {
                         Some(l) if l.extended => {
@@ -865,9 +950,9 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     let text = if k == EffectKind::Off {
                         "Off sends a dark frame."
                     } else if k == EffectKind::Static {
-                        "Kraken V4 shows Static as one direct 9-LED colour frame. It does not move."
+                        "Static is one direct 9-LED colour frame. It does not move."
                     } else {
-                        "Kraken V4: Push sends frame #0, then streams fresh 9-LED frames from the app at 25 fps (one every 40 ms) on the held session, including Wave, while you stay on Devices or Chroma Effects. The stream stops when the effect or a setting changes, you leave the page, or the app closes."
+                        "Push sends frame #0, then streams fresh 9-LED frames at 25 fps while you stay on this page. The stream stops when the effect or a setting changes, you leave the page, or the app closes."
                     };
                     ui.label(note(ui, text));
                 }
@@ -897,11 +982,14 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     }
                     _ => {}
                 }
-                if !matches!(k, EffectKind::Off | EffectKind::Static | EffectKind::Spectrum | EffectKind::Wheel | EffectKind::Reactive) {
-                    ui.label(label("SPEED"));
-                    let mut speed = fx.params.speed as f64;
-                    if ui.add(egui::Slider::new(&mut speed, 0.2..=3.0)).changed() {
-                        fx.params.speed = speed as f32;
+                // Every animated effect uses params.speed in the lighting engine (including
+                // Spectrum, Wheel and Reactive); Off and Static do not move.
+                if !matches!(k, EffectKind::Off | EffectKind::Static) {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("SPEED").size(10.5).strong().color(MUTED));
+                    let mut speed = fx.params.speed as f32;
+                    if razer_slider(ui, &mut speed, 0.2, 3.0, 360.0, "0.2", "3.0", 1) {
+                        fx.params.speed = speed.clamp(0.2, 3.0);
                         changed = true;
                     }
                 }
@@ -932,6 +1020,20 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 }
                 ui.add_space(6.0);
                 divider(ui);
+                if k64 {
+                    ui.horizontal(|ui| {
+                        ui.label(label("PROTOCOL"));
+                        help_dot(ui, "Kraken V4 64-byte protocol on vendor collection 0xFF14: frame #0 selects Static (0xC0, mode 0x01) and brightness (0xC1); direct 9-LED RGB frames (class 0x0F, id 0x03) stream every 40 ms; the first push of a session also sends connect (0x02) and Force Chroma (0xE8).");
+                        let status_path = app.interface_for(key).map(|i| i.device_path);
+                        if let Some(status) = app.engine.kraken_stream_status_for(spec.pid, status_path.as_deref()) {
+                            ui.label(RichText::new(status).size(11.5).strong().color(ACCENT));
+                        }
+                    });
+                    let interface = app.interface_for(key);
+                    let live = app.engine.safety.mode() == driver::EngineMode::LiveArmed;
+                    ui.label(note(ui, if interface.is_some() && live { "Live mode: Push sends HID reports to the selected interface." } else if interface.is_some() { "Live HID transport is unavailable on this OS." } else { "No HID interface path is selected for this device; nothing can be sent." }));
+                    ui.label(note(ui, "24-byte model protocol rows and effects the headset cannot show are left out. Push lighting is the only write; the preview never sends."));
+                } else {
                 ui.label(label("WHAT GETS SENT"));
                 let extended = driver::uses_extended_matrix(spec);
                 let kb_mouse = driver::is_keyboard_or_mouse(spec);
@@ -997,6 +1099,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 let interface = app.interface_for(key);
                 let live = app.engine.safety.mode() == driver::EngineMode::LiveArmed;
                 ui.label(note(ui, if interface.is_some() && live { "Live mode: Push sends HID reports to the selected interface." } else if interface.is_some() { "Live HID transport is unavailable on this OS." } else { "No HID interface path is selected for this device; nothing can be sent." }));
+                }
             });
         });
     });
@@ -1645,13 +1748,19 @@ fn audio_status_box(app: &SynapsisApp, ui: &mut egui::Ui, key: &str) {
     }
 }
 
+fn open_windows_sound_properties() {
+    let _ = std::process::Command::new("control.exe").arg("mmsys.cpl").spawn();
+}
+
 fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
     let mut settings = app.data.settings_for_device(key, spec).clone();
     let mut changed = false;
     let mut apply = false;
     let mut read_levels = false;
     let mut read_hid = false;
-    let caps = &spec.capabilities;
+    let mut reset_eq = false;
+    let mut open_sounds = false;
+    let mut write_playback_levels = false;
     let endpoint_block = app.engine.audio_endpoint_block(&app.data);
     let endpoint_map = crate::driver::audio_endpoints::endpoint_pid_supported(spec.pid);
     let thx_ok = app
@@ -1661,155 +1770,176 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
         .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
     let audio_guard_on = app.data.settings.audio_guard;
     let endpoints_paused = endpoint_block.is_some();
+    let is_wireless = spec.capabilities.wireless;
     let a = &mut settings.audio;
-    let is_wireless = caps.wireless;
     let mut spatial = a.spatial_audio;
 
-    // Hero band: drawn headset glyph on a dotted panel + STEREO / THX SPATIAL AUDIO switch.
+    // Hero band: dotted canvas with the drawn headset and the STEREO / THX SPATIAL AUDIO switch.
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(380.0, 140.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(340.0, 130.0), Sense::hover());
             let p = ui.painter_at(rect);
-            p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(13, 13, 13));
-            let mut yy = rect.top() + 12.0;
+            p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(16, 16, 16));
+            let mut yy = rect.top() + 10.0;
             while yy < rect.bottom() - 4.0 {
-                let mut xx = rect.left() + 12.0;
+                let mut xx = rect.left() + 10.0;
                 while xx < rect.right() - 4.0 {
-                    p.circle_filled(egui::pos2(xx, yy), 1.1, Color32::from_rgb(36, 36, 36));
-                    xx += 16.0;
+                    p.circle_filled(egui::pos2(xx, yy), 1.0, Color32::from_rgb(42, 42, 42));
+                    xx += 14.0;
                 }
-                yy += 16.0;
+                yy += 14.0;
             }
             let c = rect.center();
-            p.circle_stroke(egui::pos2(c.x, c.y - 4.0), 36.0, Stroke::new(6.0_f32, Color32::from_rgb(70, 70, 70)));
-            p.circle_stroke(egui::pos2(c.x, c.y - 4.0), 36.0, Stroke::new(2.0_f32, ACCENT));
-            for dx in [-40.0_f32, 40.0] {
-                let cup = egui::Rect::from_center_size(egui::pos2(c.x + dx, c.y + 14.0), egui::vec2(18.0, 36.0));
-                p.rect_filled(cup, CornerRadius::same(7), Color32::from_rgb(45, 45, 45));
-                p.rect_stroke(cup, CornerRadius::same(7), Stroke::new(1.5_f32, ACCENT), egui::StrokeKind::Inside);
+            let arc = egui::Rect::from_center_size(egui::pos2(c.x, c.y - 4.0), Vec2::new(96.0, 92.0));
+            p.rect_stroke(arc, CornerRadius::same(44), Stroke::new(1.5_f32, Color32::from_rgb(120, 120, 120)), egui::StrokeKind::Inside);
+            for dx in [-46.0_f32, 46.0] {
+                let cup = egui::Rect::from_center_size(egui::pos2(c.x + dx, c.y + 18.0), Vec2::new(24.0, 42.0));
+                p.rect_filled(cup, CornerRadius::same(9), Color32::from_rgb(30, 30, 30));
+                p.rect_stroke(cup, CornerRadius::same(9), Stroke::new(1.5_f32, Color32::from_rgb(120, 120, 120)), egui::StrokeKind::Inside);
             }
-            p.circle_filled(egui::pos2(c.x + 36.0, c.y + 18.0), 4.0, ACCENT);
-            ui.add_space(10.0);
+            let mic = egui::Rect::from_center_size(egui::pos2(c.x + 58.0, c.y + 24.0), Vec2::new(14.0, 30.0));
+            p.rect_filled(mic, CornerRadius::same(7), Color32::from_rgb(30, 30, 30));
+            p.rect_stroke(mic, CornerRadius::same(7), Stroke::new(1.5_f32, ACCENT), egui::StrokeKind::Inside);
+            ui.add_space(14.0);
             ui.vertical(|ui| {
-                card_heading(ui, "AUDIO EQ");
+                ui.add_space(8.0);
                 ui.label(RichText::new("Switch Audio EQ").size(18.0).strong().color(TEXT));
-                ui.add_space(2.0);
-                if is_wireless {
-                    badge(ui, "WIRELESS DONGLE 0x056C", AMBER);
-                }
-                let badge_text = match (endpoint_map, thx_ok) {
-                    (true, true) => "LIVE HID + THX V3 + ENDPOINTS",
-                    (true, false) => "LIVE HID + WINDOWS ENDPOINTS",
-                    (false, true) => "LIVE HID + THX V3",
-                    (false, false) => "LIVE HID AUDIO",
-                };
-                ui.horizontal(|ui| {
-                    badge(ui, badge_text, ACCENT);
-                });
-                ui.add_space(4.0);
+                ui.label(note(ui, "Choose stereo or THX Spatial Audio for this headset."));
+                ui.add_space(8.0);
                 if thx_ok {
-                    if choice_chips(ui, &mut spatial, &[(false, "STEREO"), (true, "THX SPATIAL AUDIO")]) {
+                    if razer_choice(ui, &mut spatial, &[(false, "STEREO"), (true, "THX SPATIAL AUDIO")]) {
                         a.spatial_audio = spatial;
                         changed = true;
                     }
-                    ui.label(note(ui, "THX Spatial Audio uses the THX V3 native API with HID 0x9E/0x1E firmware speaker EQ status sync."));
                 } else {
                     badge(ui, "STEREO", ACCENT);
-                    ui.label(note(ui, "THX Spatial Audio is not available for this device. Stereo only."));
                 }
+            });
+            ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                let tip = if thx_ok {
+                    "THX Spatial Audio uses the THX V3 native API with HID 0x9E/0x1E firmware speaker EQ status sync. The switch saves the profile value; press Apply to write it, or use the DEMO tab to apply it directly."
+                } else {
+                    "THX Spatial Audio is not available for this device. Stereo only."
+                };
+                help_dot(ui, tip);
             });
         });
     });
     ui.add_space(10.0);
     kraken_endpoint_banners(app, ui, &endpoint_block);
-    ui.add_space(4.0);
+    if endpoint_block.is_some() {
+        ui.add_space(6.0);
+    }
 
-    let total = ui.available_width();
-    let left_w = (total * 0.58).max(420.0).min(total - 320.0);
-    let right_w = (total - left_w - 12.0).max(300.0);
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.set_width(left_w);
-            card_frame().show(ui, |ui| {
-                ui.set_width(left_w - 40.0);
-                card_heading_row(ui, "AUDIO EQUALIZER", "Adjust the sound with the 10-band equalizer. Preset chips select the headset preset; moving a band switches to Custom.");
-                ui.label(note(ui, "Choose a preset or tune the bands. The graph shows the bands last read from the headset or edited here."));
-                ui.add_space(4.0);
-                let mut preset = a.eq_preset;
-                if choice_chips(ui, &mut preset, &[
-                    (EqPreset::Game, "GAME"),
-                    (EqPreset::Movie, "MOVIE"),
-                    (EqPreset::Music, "MUSIC"),
-                    (EqPreset::Custom, "CUSTOM"),
-                ]) {
-                    a.eq_preset = preset;
-                    changed = true;
+    // AUDIO EQUALIZER card: preset boxes, green curve graph, band sliders.
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            card_heading(ui, "AUDIO EQUALIZER");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                help_dot(ui, "10-band EQ from 31 Hz to 16 kHz, -12 dB to +12 dB. Read from headset reads preset 0x13 and bands 0x15. Apply sends 0x93 Custom first, then the curve (0x95), with GET read-back.");
+                if ghost_button(ui, "Reset").clicked() {
+                    reset_eq = true;
                 }
-                ui.add_space(6.0);
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 150.0), Sense::hover());
-                let painter = ui.painter_at(rect);
-                painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(12, 12, 12));
-                painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, BORDER_SOFT), egui::StrokeKind::Inside);
-                painter.line_segment([egui::pos2(rect.left() + 10.0, rect.center().y), egui::pos2(rect.right() - 10.0, rect.center().y)], Stroke::new(1.0_f32, Color32::from_rgb(50, 50, 50)));
-                let band_count = a.eq_bands.len().max(1);
-                let bw = (rect.width() - 24.0) / band_count as f32;
-                for (i, val) in a.eq_bands.iter().enumerate() {
-                    let h = (val.abs() / 12.0) * (rect.height() * 0.40);
-                    let cx = rect.left() + 12.0 + bw * (i as f32 + 0.5);
-                    let bar = if *val >= 0.0 {
-                        egui::Rect::from_center_size(egui::pos2(cx, rect.center().y - h / 2.0), egui::vec2((bw * 0.46).max(4.0), h.max(1.5)))
-                    } else {
-                        egui::Rect::from_center_size(egui::pos2(cx, rect.center().y + h / 2.0), egui::vec2((bw * 0.46).max(4.0), h.max(1.5)))
-                    };
-                    painter.rect_filled(bar, CornerRadius::same(2), ACCENT);
-                    painter.text(egui::pos2(cx, rect.bottom() - 4.0), egui::Align2::CENTER_BOTTOM, EQ_FREQUENCIES[i], egui::FontId::monospace(8.5), MUTED);
-                }
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    for (i, val) in a.eq_bands.iter_mut().enumerate() {
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(EQ_FREQUENCIES[i]).size(9.0).color(MUTED).monospace());
-                            let mut v = *val as f64;
-                            if ui.add(egui::Slider::new(&mut v, -12.0..=12.0).vertical().show_value(false).custom_formatter(|v, _| format!("{:+.1} dB", v))).changed() {
-                                *val = v as f32;
-                                a.eq_preset = EqPreset::Custom;
-                                changed = true;
-                            }
-                        });
-                    }
-                });
-                ui.label(note(ui, "10-band EQ from 31 Hz to 16 kHz, -12 dB to +12 dB. The graph shows the bands last read from the headset (0x15) or edited here; the preset chips select only the 0x13/0x93 preset and do not replace these bands. Moving any band switches the preset to Custom. Apply sends 0x93 Custom first, then the curve (0x95). Read from headset reads preset 0x13 and bands 0x15 from the device."));
             });
         });
-        ui.add_space(12.0);
+        ui.label(note(ui, "Choose a preset or move a band. The curve shows the bands last read from the headset or edited here."));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+            for (p, text) in [(EqPreset::Game, "GAME"), (EqPreset::Movie, "MOVIE"), (EqPreset::Music, "MUSIC"), (EqPreset::Custom, "CUSTOM")] {
+                let selected = a.eq_preset == p;
+                if razer_option_box(ui, text, selected, 112.0).clicked() && !selected {
+                    a.eq_preset = p;
+                    changed = true;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 168.0), Sense::hover());
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(10, 10, 10));
+        p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, BORDER_SOFT), egui::StrokeKind::Inside);
+        let gx0 = rect.left() + 18.0;
+        let gx1 = rect.right() - 46.0;
+        let gy0 = rect.top() + 10.0;
+        let gy1 = rect.bottom() - 24.0;
+        for (db, label) in [(12i32, "+12"), (6, "+6"), (0, "0"), (-6, "-6"), (-12, "-12")] {
+            let y = gy0 + (12.0 - db as f32) / 24.0 * (gy1 - gy0);
+            let col = if db == 0 { Color32::from_rgb(62, 62, 62) } else { Color32::from_rgb(34, 34, 34) };
+            p.line_segment([egui::pos2(gx0, y), egui::pos2(gx1, y)], Stroke::new(1.0_f32, col));
+            p.text(egui::pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, label, egui::FontId::proportional(9.5), MUTED);
+        }
+        let n = a.eq_bands.len().max(1);
+        let band_x = |i: usize| gx0 + (gx1 - gx0) * (i as f32 / (n as f32 - 1.0).max(1.0));
+        let band_y = |v: f32| gy0 + (12.0 - v.clamp(-12.0, 12.0)) / 24.0 * (gy1 - gy0);
+        let points: Vec<egui::Pos2> = a.eq_bands.iter().enumerate().map(|(i, v)| egui::pos2(band_x(i), band_y(*v))).collect();
+        for i in 0..n {
+            p.text(egui::pos2(band_x(i), rect.bottom() - 5.0), Align2::CENTER_BOTTOM, EQ_FREQUENCIES[i], egui::FontId::proportional(9.0), MUTED);
+        }
+        if points.len() >= 2 {
+            p.add(egui::Shape::line(points.clone(), Stroke::new(2.0_f32, ACCENT)));
+        }
+        for pt in &points {
+            p.circle_filled(*pt, 3.5, ACCENT);
+            p.circle_filled(*pt, 1.4, Color32::from_rgb(10, 10, 10));
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(2.0, 4.0);
+            for (i, val) in a.eq_bands.iter_mut().enumerate() {
+                ui.vertical(|ui| {
+                    let mut v = *val as f64;
+                    if ui
+                        .add(egui::Slider::new(&mut v, -12.0..=12.0).vertical().show_value(false))
+                        .on_hover_text(format!("{} Hz", EQ_FREQUENCIES[i]))
+                        .changed()
+                    {
+                        *val = v as f32;
+                        a.eq_preset = EqPreset::Custom;
+                        changed = true;
+                    }
+                });
+            }
+        });
+        ui.label(note(ui, "Moving a band switches the preset to Custom. The three named presets select the firmware preset only; the curve above is the custom 10-band EQ."));
+    });
+    ui.add_space(10.0);
+
+    let total = ui.available_width();
+    let col_w = ((total - 12.0) / 2.0).floor();
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(12.0, 0.0);
         ui.vertical(|ui| {
-            ui.set_width(right_w);
+            ui.set_width(col_w);
             card_frame().show(ui, |ui| {
-                ui.set_width(right_w - 40.0);
-                card_heading_row(ui, "VOLUME", "Playback volume and mute for the Kraken V4 Game endpoint in Windows.");
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "VOLUME", "Playback volume for the Kraken V4 Game endpoint in Windows (0..100). Read Windows levels fills it; Apply writes it.");
                 if endpoint_map {
                     let mut vol = a.master_volume as f32;
                     if razer_slider(ui, &mut vol, 0.0, 100.0, ui.available_width(), "0", "100", 0) {
                         a.master_volume = vol.round().clamp(0.0, 100.0) as u8;
                         changed = true;
+                        write_playback_levels = true;
                     }
                     ui.add_space(4.0);
                     if razer_toggle(ui, &mut a.master_muted, "Mute playback") {
                         changed = true;
+                        write_playback_levels = true;
                     }
-                    ui.label(note(ui, "Uses the Kraken V4 Game playback endpoint in Windows. Read Windows levels fills these from Windows."));
+                    ui.label(note(ui, "This slider and Mute playback write the playback endpoint only. Other settings never change Windows volume or mute."));
                 } else {
                     ui.label(note(ui, "Playback volume and mute are not mapped for this model in this build. No controls are shown."));
                 }
             });
             ui.add_space(12.0);
             card_frame().show(ui, |ui| {
-                ui.set_width(right_w - 40.0);
-                card_heading_row(ui, "GAME/CHAT BALANCE", "Move between game audio and chat audio. 0 = full chat, 10 = middle, 20 = full game.");
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "GAME/CHAT BALANCE", "Move between game audio and chat audio: 0 = full chat, 10 = middle, 20 = full game. Read GET 0xE5; Apply SET 0xE4 with read-back.");
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("MORE CHAT").size(9.5).strong().color(MUTED));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new("MORE GAME").size(9.5).strong().color(MUTED));
                     });
                 });
@@ -1818,12 +1948,26 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                     a.game_chat_hw = bal.clamp(0, 20) as u8;
                     changed = true;
                 }
-                ui.label(RichText::new(format!("{} / 20", a.game_chat_hw)).size(11.5).color(TEXT_DIM).monospace());
-                ui.label(note(ui, "0 = full chat, 10 = middle, 20 = full game. Read from headset uses GET 0xE5; Apply sends SET 0xE4 and reads the value back."));
+            });
+        });
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            card_frame().show(ui, |ui| {
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "SOUND PROPERTIES", "Open the Windows Sound control panel to change playback and recording devices.");
+                if endpoint_map {
+                    if secondary_button(ui, "Open Windows Sound Properties").clicked() {
+                        open_sounds = true;
+                    }
+                    ui.label(note(ui, "Opens the Windows Sound settings dialog (control.exe mmsys.cpl)."));
+                } else {
+                    ui.label(note(ui, "Windows sound properties are not mapped for this model."));
+                }
             });
             ui.add_space(12.0);
             card_frame().show(ui, |ui| {
-                ui.set_width(right_w - 40.0);
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "APPLY", "Read from headset sends HID GET queries and THX V3 getters; it writes nothing. Apply writes HID, THX V3 and Windows endpoints and checks each value with a read-back.");
                 ui.horizontal_wrapped(|ui| {
                     if primary_button_with(ui, "Apply to headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to apply.").clicked() {
                         apply = true;
@@ -1842,25 +1986,39 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                         }
                     }
                 });
-                let action_note = if thx_ok {
-                    "Read from headset sends HID GET queries and reads THX V3 API state; it writes nothing. Apply sends the HID settings, THX V3 controls and Windows levels, and checks each written value with a read-back."
+                ui.label(note(ui, "Apply writes EQ, game/chat balance and THX render controls only. Windows playback and microphone volume/mute stay as they are."));
+                ui.label(note(ui, if is_wireless {
+                    "Live path: wireless dongle 0x056C. HID EQ + THX V3."
                 } else {
-                    "Read from headset sends HID GET queries; it writes nothing. Apply sends the HID settings and Windows levels, and checks each written value with a read-back."
-                };
-                ui.label(note(ui, action_note));
+                    "Live path: wired 0x056B. HID EQ + THX V3."
+                }));
                 audio_status_box(app, ui, key);
             });
         });
     });
 
+    if reset_eq {
+        for b in a.eq_bands.iter_mut() {
+            *b = 0.0;
+        }
+        a.eq_preset = EqPreset::Custom;
+        changed = true;
+        app.info("EQ reset to flat (Custom). Press Apply to write it.");
+    }
     if changed {
         settings.audio.clamp();
         let slot = app.data.settings_for_device(key, spec);
         slot.audio = settings.audio.clone();
         app.dirty();
     }
+    if write_playback_levels && !apply {
+        app.apply_windows_playback_levels(key);
+    }
+    if open_sounds {
+        open_windows_sound_properties();
+    }
     if apply {
-        app.push_audio_key(key);
+        app.push_audio_key_render(key);
     }
     if read_levels {
         app.read_audio_endpoints_key(key);
@@ -1894,71 +2052,53 @@ fn enhancement_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
 
     let sel_id = egui::Id::new(("kraken_enh", key));
     let mut sel: u8 = ui.memory_mut(|m| m.data.get_temp::<u8>(sel_id)).unwrap_or(1);
+    let col_w = (ui.available_width() * 0.5).clamp(420.0, 620.0);
 
-    card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        card_heading_row(ui, "AUDIO ENHANCEMENT", "THX V3 render enhancements: Bass Boost, Sound Normalization and Voice Clarity.");
-        ui.horizontal(|ui| {
-            if razer_toggle(ui, &mut a.spatial_audio, "THX Spatial Audio") {
-                changed = true;
-            }
-            let fw_eq = if a.spatial_audio { "off" } else { "on" };
-            ui.label(note(ui, &format!("Firmware speaker EQ status sent with Apply: {fw_eq} (HID 0x9E, GET 0x1E read-back).")));
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            card_frame().show(ui, |ui| {
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "AUDIO ENHANCEMENT", "THX V3 render enhancers: Bass Boost, Sound Normalization and Voice Clarity. Read fills from the headset; Apply writes and reads back.");
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    for (idx, text) in [(0u8, "SOUND NORMALIZATION"), (1, "BASS BOOST"), (2, "VOICE CLARITY")] {
+                        if razer_outline_pill(ui, text, sel == idx, 0.0).clicked() && sel != idx {
+                            sel = idx;
+                            ui.memory_mut(|m| m.data.insert_temp(sel_id, sel));
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                let (enabled, level, name, desc) = match sel {
+                    0 => (&mut a.sound_normalization, &mut a.sound_normalization_level, "Sound Normalization", "Evens out loud and quiet sounds."),
+                    1 => (&mut a.bass_boost, &mut a.bass_boost_level, "Bass Boost", "Adds bass boost. Synapsis default level 55."),
+                    _ => (&mut a.voice_clarity, &mut a.voice_clarity_level, "Voice Clarity", "Improves speech clarity. Synapsis default level 55."),
+                };
+                if razer_toggle(ui, enabled, name) {
+                    changed = true;
+                }
+                ui.add_space(6.0);
+                let mut v = *level as f32;
+                if razer_slider(ui, &mut v, 0.0, 100.0, 360.0, "LOW", "HIGH", 0) {
+                    *level = v.round().clamp(0.0, 100.0) as u8;
+                    changed = true;
+                }
+                ui.label(note(ui, desc));
+                ui.label(note(ui, "THX V3 render API: Get/SetRenderBassBoost, Get/SetRenderNormalization and Get/SetRenderVocalClarity with their level getters/setters (0..100). Apply checks each getter read-back."));
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    if primary_button_with(ui, "Apply to headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to apply.").clicked() {
+                        apply = true;
+                    }
+                    if secondary_button_with(ui, "Read from headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to read headset audio values.").clicked() {
+                        read_hid = true;
+                    }
+                });
+                ui.label(note(ui, "Microphone voice clarity, high-pass filter, mic preview, noise cancellation, sensitivity and volume normalization are on the MIC tab."));
+                audio_status_box(app, ui, key);
+            });
         });
-        ui.add_space(8.0);
-        if choice_chips(ui, &mut sel, &[
-            (0u8, "SOUND NORMALIZATION"),
-            (1u8, "BASS BOOST"),
-            (2u8, "VOICE CLARITY"),
-        ]) {
-            ui.memory_mut(|m| m.data.insert_temp(sel_id, sel));
-        }
-        ui.add_space(6.0);
-        match sel {
-            0 => {
-                if razer_toggle(ui, &mut a.sound_normalization, "Sound Normalization") {
-                    changed = true;
-                }
-                let mut v = a.sound_normalization_level as f32;
-                if razer_slider(ui, &mut v, 0.0, 100.0, 360.0, "LOW", "HIGH", 0) {
-                    a.sound_normalization_level = v.round().clamp(0.0, 100.0) as u8;
-                    changed = true;
-                }
-            }
-            1 => {
-                if razer_toggle(ui, &mut a.bass_boost, "Bass Boost") {
-                    changed = true;
-                }
-                let mut v = a.bass_boost_level as f32;
-                if razer_slider(ui, &mut v, 0.0, 100.0, 360.0, "LOW", "HIGH", 0) {
-                    a.bass_boost_level = v.round().clamp(0.0, 100.0) as u8;
-                    changed = true;
-                }
-            }
-            _ => {
-                if razer_toggle(ui, &mut a.voice_clarity, "Voice Clarity") {
-                    changed = true;
-                }
-                let mut v = a.voice_clarity_level as f32;
-                if razer_slider(ui, &mut v, 0.0, 100.0, 360.0, "LOW", "HIGH", 0) {
-                    a.voice_clarity_level = v.round().clamp(0.0, 100.0) as u8;
-                    changed = true;
-                }
-            }
-        }
-        ui.label(note(ui, "THX V3 render API: Get/SetRenderBassBoost, Get/SetRenderNormalization and Get/SetRenderVocalClarity with their level getters/setters (0..100, Synapse scale). Read from headset fills these; Apply writes each value and checks the getter read-back."));
-        ui.label(note(ui, "Microphone voice clarity, high-pass filter, mic preview, noise cancellation, sensitivity and volume normalization are on the MIC tab and use the THX V3 capture API."));
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            if primary_button_with(ui, "Apply to headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to apply.").clicked() {
-                apply = true;
-            }
-            if secondary_button_with(ui, "Read from headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to read headset audio values.").clicked() {
-                read_hid = true;
-            }
-        });
-        ui.label(note(ui, "Read from headset sends HID GET queries and reads THX V3 API state; it writes nothing. Apply sends the HID settings and THX V3 controls, and checks each written value with a read-back."));
-        audio_status_box(app, ui, key);
     });
 
     if changed {
@@ -1968,50 +2108,81 @@ fn enhancement_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
         app.dirty();
     }
     if apply {
-        app.push_audio_key(key);
+        app.push_audio_key_render(key);
     }
     if read_hid {
         app.read_audio_hid_key(key);
     }
 }
 
-fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
+fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec, dev: &mut RuntimeDevice, battery_read: &mut bool) {
     let mut settings = app.data.settings_for_device(key, spec).clone();
     let mut changed = false;
     let mut apply = false;
     let mut read_hid = false;
     let audio_guard_on = app.data.settings.audio_guard;
     let a = &mut settings.audio;
+    let total = ui.available_width();
+    let col_w = 760.0_f32.min(total);
 
-    card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        card_heading_row(ui, "WIRELESS POWER SAVING", "Device will turn off after (mins) of inactivity when running on battery.");
-        let mut on = a.wireless_timeout_min != 0;
-        if razer_toggle(ui, &mut on, "Turn off after inactivity") {
-            a.wireless_timeout_min = if on { 15 } else { 0 };
-            changed = true;
-        }
-        ui.label(RichText::new("Device will turn off after (mins) of inactivity when running on battery.").size(12.5).color(TEXT_DIM));
-        ui.add_space(6.0);
-        if a.wireless_timeout_min != 0 {
-            let mut t = a.wireless_timeout_min as i32;
-            if razer_slider_i32(ui, &mut t, 15, 60, 360.0, "15", "60") {
-                a.wireless_timeout_min = t.clamp(15, 60) as u8;
-                changed = true;
-            }
-        }
-        ui.label(note(ui, "0 = off, or 15 to 60 minutes. GET 0xAC reads the timeout and SET 0xAC writes it. The app uses this command on the wireless dongle path only."));
-        ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            if primary_button_with(ui, "Apply to headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to apply.").clicked() {
-                apply = true;
-            }
-            if secondary_button_with(ui, "Read from headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to read headset audio values.").clicked() {
-                read_hid = true;
-            }
+    ui.horizontal(|ui| {
+        ui.add_space(((total - col_w) * 0.5).max(0.0));
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            card_frame().show(ui, |ui| {
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "WIRELESS POWER SAVING", "Device will turn off after (mins) of inactivity when running on battery. GET 0xAC reads the timeout and SET 0xAC writes it; the app uses this command on the wireless dongle path only.");
+                let mut on = a.wireless_timeout_min != 0;
+                if razer_toggle(ui, &mut on, "") {
+                    a.wireless_timeout_min = if on { 15 } else { 0 };
+                    changed = true;
+                }
+                ui.label(RichText::new("Device will turn off after (mins) of inactivity when running on battery.").size(12.5).color(TEXT_DIM));
+                ui.add_space(8.0);
+                if a.wireless_timeout_min != 0 {
+                    let mut t = a.wireless_timeout_min as i32;
+                    if razer_slider_i32(ui, &mut t, 15, 60, 360.0, "15", "60") {
+                        a.wireless_timeout_min = t.clamp(15, 60) as u8;
+                        changed = true;
+                    }
+                } else {
+                    ui.label(note(ui, "Off: the headset stays on until the battery runs out."));
+                }
+                ui.label(note(ui, "0 = off, or 15 to 60 minutes. Wired 0x056B does not answer 0xAC; the command is sent on the 0x056C dongle path only."));
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    if primary_button_with(ui, "Apply to headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to apply.").clicked() {
+                        apply = true;
+                    }
+                    if secondary_button_with(ui, "Read from headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to read headset audio values.").clicked() {
+                        read_hid = true;
+                    }
+                });
+                ui.label(note(ui, "Read from headset sends HID GET queries; it writes nothing. Apply sends the HID settings and checks each written value with a read-back."));
+                audio_status_box(app, ui, key);
+            });
+            ui.add_space(12.0);
+            card_frame().show(ui, |ui| {
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "BATTERY", "Battery percent comes from HID GET 0x21; charging state comes from GET 0x2A when the headset reports it.");
+                ui.horizontal(|ui| {
+                    match dev.battery {
+                        Some((pct, charging)) => {
+                            ui.label(RichText::new(format!("{pct} %")).size(22.0).strong().color(if pct < 20 { RED } else { ACCENT }));
+                            ui.label(RichText::new(if charging { "Charging" } else { "On battery" }).size(12.5).color(TEXT_DIM));
+                        }
+                        None => {
+                            ui.label(note(ui, "No battery reading yet. Press Read battery."));
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if secondary_button(ui, "Read battery").clicked() {
+                            *battery_read = true;
+                        }
+                    });
+                });
+            });
         });
-        ui.label(note(ui, "Read from headset sends HID GET queries; it writes nothing. Apply sends the HID settings and checks each written value with a read-back."));
-        audio_status_box(app, ui, key);
     });
 
     if changed {
@@ -2021,7 +2192,7 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
         app.dirty();
     }
     if apply {
-        app.push_audio_key(key);
+        app.push_audio_key_render(key);
     }
     if read_hid {
         app.read_audio_hid_key(key);
@@ -2037,20 +2208,27 @@ fn demo_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceS
         .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
     let mut spatial = settings.audio.spatial_audio;
     let mut changed = false;
+    let mut apply_now = false;
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.vertical_centered(|ui| {
-            ui.add_space(8.0);
+        ui.horizontal(|ui| {
             if thx_ok {
-                if choice_chips(ui, &mut spatial, &[(false, "STEREO"), (true, "THX SPATIAL AUDIO")]) {
+                if razer_choice(ui, &mut spatial, &[(false, "STEREO"), (true, "THX SPATIAL AUDIO")]) {
                     changed = true;
+                    apply_now = true;
                 }
             } else {
                 badge(ui, "STEREO", ACCENT);
             }
-            ui.label(RichText::new("Experience the difference.").size(22.0).strong().color(TEXT));
-            ui.add_space(10.0);
-            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(820.0), 260.0), Sense::hover());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                help_dot(ui, "Switching here writes THX Spatial Audio to the headset (THX V3 with HID 0x9E/0x1E speaker EQ status) and reads every value back.");
+            });
+        });
+        ui.add_space(8.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new("Experience the difference.").size(22.0).color(TEXT));
+            ui.add_space(8.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(820.0), 260.0), Sense::hover());
             let p = ui.painter_at(rect);
             p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(12, 12, 12));
             p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, BORDER_SOFT), egui::StrokeKind::Inside);
@@ -2059,8 +2237,9 @@ fn demo_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceS
             p.circle_stroke(c, 44.0, Stroke::new(2.0_f32, ACCENT));
             let tri = vec![egui::pos2(c.x - 9.0, c.y - 14.0), egui::pos2(c.x - 9.0, c.y + 14.0), egui::pos2(c.x + 15.0, c.y)];
             p.add(egui::Shape::convex_polygon(tri, ACCENT, Stroke::NONE));
-            p.text(egui::pos2(c.x, rect.bottom() - 22.0), egui::Align2::CENTER_CENTER, "THX SPATIAL AUDIO DEMO", egui::FontId::proportional(11.0), MUTED);
-            ui.label(note(ui, "Audio demo playback is not included in this build. The switch above changes the headset THX Spatial Audio setting; press Apply on the SOUND tab to send it."));
+            p.text(egui::pos2(c.x, rect.bottom() - 22.0), Align2::CENTER_CENTER, "THX SPATIAL AUDIO DEMO", egui::FontId::proportional(11.0), MUTED);
+            ui.add_space(4.0);
+            ui.label(note(ui, "The demo video is not part of this build. The switch above applies THX Spatial Audio to the headset."));
         });
     });
     if changed {
@@ -2070,7 +2249,11 @@ fn demo_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceS
         slot.audio = settings.audio.clone();
         app.dirty();
     }
+    if apply_now {
+        app.push_audio_key_render(key);
+    }
 }
+
 fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
     if !crate::driver::k64_pid_supported(spec.pid) {
         return;
@@ -2080,7 +2263,6 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
     let mut apply = false;
     let mut read_levels = false;
     let mut read_hid = false;
-    let caps = &spec.capabilities;
     let endpoint_block = app.engine.audio_endpoint_block(&app.data);
     let endpoint_map = crate::driver::audio_endpoints::endpoint_pid_supported(spec.pid);
     let thx_ok = app
@@ -2090,150 +2272,185 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
         .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
     let audio_guard_on = app.data.settings.audio_guard;
     let endpoints_paused = endpoint_block.is_some();
-    let is_wireless = caps.wireless;
+    let is_wireless = spec.capabilities.wireless;
+    let sel_id = egui::Id::new(("kraken_mic_enh", key));
+    let mut enh: u8 = ui.memory_mut(|m| m.data.get_temp::<u8>(sel_id)).unwrap_or(0);
+    let mut write_capture_levels = false;
     let a = &mut settings.audio;
 
-    tab_card(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            card_heading(ui, "MICROPHONE");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if is_wireless {
-                    badge(ui, "HEADSET VIA DONGLE 0x056C", AMBER);
-                }
-                let badge_text = match (endpoint_map, thx_ok) {
-                    (true, true) => "LIVE HID + THX V3 + ENDPOINTS",
-                    (true, false) => "LIVE HID + WINDOWS ENDPOINTS",
-                    (false, true) => "LIVE HID + THX V3",
-                    (false, false) => "LIVE HID AUDIO",
-                };
-                badge(ui, badge_text, ACCENT);
-            });
-        });
-        let mic_banner = if thx_ok {
-            "Headset mic mute, mic EQ preset, sidetone enable and sidetone level use 64-byte HID commands with a GET read-back. Mic voice clarity, high-pass filter, mic preview, noise cancellation, mic sensitivity and mic volume normalization use the THX V3 capture API (SetCaptureDevice plus capture getters/setters) and are read back. Mic volume and Windows capture mute use the Kraken V4 Chat microphone endpoint in Windows. Read from headset fills the controls from the device replies and THX getters."
-        } else {
-            "Headset mic mute, mic EQ preset, sidetone enable and sidetone level use 64-byte HID commands with a GET read-back. Mic volume and Windows capture mute use the Kraken V4 Chat microphone endpoint in Windows. Read from headset fills the controls from the device replies."
-        };
-        banner(ui, CYAN, "Kraken V4 microphone settings.", mic_banner);
-        kraken_endpoint_banners(app, ui, &endpoint_block);
-        ui.add_space(8.0);
-
-        ui.columns(2, |cols| {
-            cols[0].vertical(|ui| {
-                ui.label(h3("Mic input"));
+    ui.label(RichText::new("MICROPHONE").size(11.0).strong().color(MUTED));
+    ui.add_space(4.0);
+    kraken_endpoint_banners(app, ui, &endpoint_block);
+    if endpoint_block.is_some() {
+        ui.add_space(6.0);
+    }
+    let total = ui.available_width();
+    let col_w = ((total - 12.0) / 2.0).floor();
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(12.0, 0.0);
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            card_frame().show(ui, |ui| {
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "MICROPHONE", "Microphone input volume and mute. Volume and Windows mute use the Kraken V4 Chat capture endpoint in Windows; the headset mute uses HID 0x55/0xE9 with GET read-back.");
                 if endpoint_map {
-                    ui.horizontal(|ui| {
-                        ui.label(label("MIC VOLUME"));
-                        if ui.add(egui::Slider::new(&mut a.mic_volume, 0..=100).suffix("%")).changed() {
-                            changed = true;
-                        }
-                    });
-                    if ui.checkbox(&mut a.mic_muted, "Mute microphone in Windows").changed() {
+                    let mut vol = a.mic_volume as f32;
+                    if razer_slider(ui, &mut vol, 0.0, 100.0, ui.available_width(), "0", "100", 0) {
+                        a.mic_volume = vol.round().clamp(0.0, 100.0) as u8;
                         changed = true;
+                        write_capture_levels = true;
                     }
-                    ui.label(note(ui, "Uses the Kraken V4 Chat microphone endpoint in Windows. Read Windows levels fills these from Windows."));
+                    ui.add_space(4.0);
+                    if razer_toggle(ui, &mut a.mic_muted, "Mute microphone in Windows") {
+                        changed = true;
+                        write_capture_levels = true;
+                    }
+                    ui.label(note(ui, "This slider and mute toggle write the capture endpoint only. Other settings never change Windows volume or mute."));
+                    ui.add_space(4.0);
                 } else {
                     ui.label(note(ui, "Microphone volume and mute are not mapped for this model in this build. No controls are shown."));
                 }
-                ui.add_space(6.0);
-                if ui.checkbox(&mut a.mic_muted_hw, "Mute microphone on the headset (HID)").changed() {
+                if razer_toggle(ui, &mut a.mic_muted_hw, "Mute microphone on the headset (HID)") {
                     changed = true;
                 }
-                ui.label(note(ui, "Reads with GET 0x55 and writes with SET 0xE9. Apply reads the state back. This is the headset mute state, separate from the Windows capture endpoint mute."));
+                ui.add_space(8.0);
+                if thx_ok {
+                    if razer_outline_pill(ui, if a.mic_preview { "MIC PREVIEW ON" } else { "MIC PREVIEW" }, a.mic_preview, 0.0).clicked() {
+                        a.mic_preview = !a.mic_preview;
+                        changed = true;
+                    }
+                    ui.label(note(ui, "Mic preview plays the microphone back through the headset (THX V3 SetCapturePreview, read back with GetCapturePreview)."));
+                }
             });
-
-            cols[1].vertical(|ui| {
-                ui.label(h3("Mic tone and monitoring"));
-                ui.label(label("MIC EQ PRESET"));
+            ui.add_space(12.0);
+            card_frame().show(ui, |ui| {
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "MIC MONITORING", "Sidetone plays your voice back in the headset. HID SET 0x98 enable and 0x99 level; GET 0x18 and 0x19 read them back.");
+                if razer_toggle(ui, &mut a.mic_sidetone, "SIDETONE") {
+                    changed = true;
+                }
+                ui.add_space(6.0);
+                let mut level = a.mic_sidetone_level as f32;
+                if razer_slider(ui, &mut level, 0.0, 100.0, 360.0, "0", "15", 0) {
+                    a.mic_sidetone_level = level.round().clamp(0.0, 100.0) as u8;
+                    changed = true;
+                }
+                let steps = ((a.mic_sidetone_level.min(100) as u16 * 15 + 50) / 100) as u8;
+                ui.label(note(ui, &format!("{} / 15 hardware steps (0x99).", steps)));
+            });
+        });
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            card_frame().show(ui, |ui| {
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "MIC ENHANCEMENTS", "THX V3 capture enhancements: SetCaptureNormalization, SetCaptureVocalClarity, SetCaptureNoiseReduction and SetCaptureVoiceGate with their level setters. Apply reads each back with the getter.");
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    for (idx, text) in [
+                        (0u8, "VOLUME NORMALIZATION"),
+                        (1, "VOCAL CLARITY"),
+                        (2, "MIC NOISE CANCELLATION"),
+                        (3, "VOICE GATE"),
+                    ] {
+                        if razer_outline_pill(ui, text, enh == idx, 0.0).clicked() && enh != idx {
+                            enh = idx;
+                            ui.memory_mut(|m| m.data.insert_temp(sel_id, enh));
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+                if !thx_ok {
+                    ui.label(note(ui, "THX V3 capture enhancements are not available for this device in this build."));
+                } else {
+                    match enh {
+                        0 => {
+                            if razer_toggle(ui, &mut a.mic_volume_normalization, "Volume Normalization") {
+                                changed = true;
+                            }
+                            let mut v = a.mic_volume_normalization_level as f32;
+                            if razer_slider(ui, &mut v, 10.0, 100.0, 360.0, "LOW", "HIGH", 0) {
+                                a.mic_volume_normalization_level = v.round().clamp(10.0, 100.0) as u8;
+                                changed = true;
+                            }
+                            ui.label(note(ui, "Keeps the microphone level even (THX 10..100)."));
+                        }
+                        1 => {
+                            if razer_toggle(ui, &mut a.mic_voice_clarity, "Vocal Clarity") {
+                                changed = true;
+                            }
+                            let mut v = a.mic_voice_clarity_level as f32;
+                            if razer_slider(ui, &mut v, 0.0, 100.0, 360.0, "LOW", "HIGH", 0) {
+                                a.mic_voice_clarity_level = v.round().clamp(0.0, 100.0) as u8;
+                                changed = true;
+                            }
+                            ui.label(note(ui, "Improves speech clarity (0..100)."));
+                        }
+                        2 => {
+                            if razer_toggle(ui, &mut a.mic_ambient_noise_reduction, "Mic Noise Cancellation") {
+                                changed = true;
+                            }
+                            let mut v = a.mic_anr_level as f32;
+                            if razer_slider(ui, &mut v, 10.0, 100.0, 360.0, "LOW", "HIGH", 0) {
+                                a.mic_anr_level = v.round().clamp(10.0, 100.0) as u8;
+                                changed = true;
+                            }
+                            ui.label(note(ui, "Cuts background noise. UI 10..100 maps to THX 10..60 (Synapsis scaling)."));
+                        }
+                        _ => {
+                            if razer_toggle(ui, &mut a.mic_sensitivity_enabled, "Voice Gate") {
+                                changed = true;
+                            }
+                            let mut v = a.mic_sensitivity as f32;
+                            if razer_slider(ui, &mut v, 1.0, 5.0, 360.0, "1", "5", 0) {
+                                a.mic_sensitivity = v.round().clamp(1.0, 5.0) as u8;
+                                changed = true;
+                            }
+                            ui.label(note(ui, &format!(
+                                "{} / 5 · {:.0} dB gate threshold. Steps 1..5 map to -60..-20 dB (10*n - 70).",
+                                a.mic_sensitivity,
+                                crate::driver::thx::sensitivity_to_db(a.mic_sensitivity)
+                            )));
+                        }
+                    }
+                    ui.add_space(6.0);
+                    divider(ui);
+                    if razer_toggle(ui, &mut a.mic_highpass_filter, "High-pass filter") {
+                        changed = true;
+                    }
+                    ui.add_space(4.0);
+                    let mut hz = a.mic_highpass_hz as f32;
+                    if razer_slider(ui, &mut hz, 20.0, 400.0, 360.0, "20 Hz", "400 Hz", 0) {
+                        a.mic_highpass_hz = hz.round().clamp(20.0, 400.0) as u16;
+                        changed = true;
+                    }
+                    ui.label(note(ui, "Cuts low rumble (THX V3 SetCaptureHighpass + Hz level, read back with the getters)."));
+                }
+            });
+            ui.add_space(12.0);
+            card_frame().show(ui, |ui| {
+                ui.set_width(col_w - 40.0);
+                card_heading_row(ui, "MIC EQUALIZER", "Three firmware microphone presets: HID SET 0x96, GET 0x16 read-back. Custom 10-band mic EQ is not offered: the firmware rejected GET 0x17 with status 0x05 and publishes no confirmed band command.");
                 let mut meq = a.mic_eq_mode;
-                if choice_chips(ui, &mut meq, &MicEqMode::all().map(|m| (m, m.label()))) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
+                    for m in MicEqMode::all() {
+                        let selected = meq == m;
+                        if razer_option_box(ui, m.label(), selected, 132.0).clicked() && !selected {
+                            meq = m;
+                        }
+                    }
+                });
+                if meq != a.mic_eq_mode {
                     a.mic_eq_mode = meq;
                     changed = true;
                 }
-                ui.label(note(ui, "Mic boost, Broadcast and Conference are the three Kraken V4 microphone presets. Read with GET 0x16, write with SET 0x96."));
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.checkbox(&mut a.mic_sidetone, "Sidetone (mic monitoring)").changed() {
-                        changed = true;
-                    }
-                    let steps = ((a.mic_sidetone_level.min(100) as u16 * 15 + 50) / 100) as u8;
-                    ui.label(RichText::new(format!("{steps}/15 hardware steps")).size(11.0).color(MUTED));
-                });
-                ui.horizontal(|ui| {
-                    ui.label(label("SIDETONE LEVEL"));
-                    if ui.add(egui::Slider::new(&mut a.mic_sidetone_level, 0..=100).suffix("%")).changed() {
-                        changed = true;
-                    }
-                });
-                ui.label(note(ui, "Sends the 16-step sidetone level (0x99) and the on/off flag (0x98). Read with GET 0x18 and 0x19."));
-                if thx_ok {
-                    ui.add_space(8.0);
-                    divider(ui);
-                    ui.label(h3("Mic enhancement (THX V3 capture API)"));
-                    if ui.checkbox(&mut a.mic_voice_clarity, "Mic voice clarity").changed() {
-                        changed = true;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label(label("MIC VOICE CLARITY"));
-                        if ui.add(egui::Slider::new(&mut a.mic_voice_clarity_level, 0..=100).suffix("%")).changed() {
-                            changed = true;
-                        }
-                    });
-                    ui.label(note(ui, "SetCaptureVocalClarity + SetCaptureVocalClarityLevel (0..100); GetCaptureVocalClarity and GetCaptureVocalClarityLevel are read back after apply."));
-                    ui.add_space(4.0);
-                    if ui.checkbox(&mut a.mic_highpass_filter, "Mic high-pass filter").changed() {
-                        changed = true;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label(label("HIGH-PASS CUTOFF"));
-                        if ui.add(egui::Slider::new(&mut a.mic_highpass_hz, 20..=400).suffix(" Hz")).changed() {
-                            changed = true;
-                        }
-                    });
-                    if ui.checkbox(&mut a.mic_preview, "Mic preview").changed() {
-                        changed = true;
-                    }
-                    ui.label(note(ui, "THX V3 capture API: Get/SetCaptureHighpass with Get/SetCaptureHighpassLevel (Hz) and Get/SetCapturePreview. Apply writes each value and checks the getter read-back."));
-                    ui.add_space(4.0);
-                    if ui.checkbox(&mut a.mic_ambient_noise_reduction, "Mic noise cancellation").changed() {
-                        changed = true;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label(label("NOISE CANCELLATION"));
-                        if ui.add(egui::Slider::new(&mut a.mic_anr_level, 10..=100).suffix("%")).changed() {
-                            changed = true;
-                        }
-                    });
-                    ui.label(note(ui, "SetCaptureNoiseReduction + SetCaptureNoiseReductionLevel. UI 10..100 maps to THX 10..60 (Synapse scaling); GetCaptureNoiseReduction and GetCaptureNoiseReductionLevel are read back after apply."));
-                    ui.add_space(4.0);
-                    if ui.checkbox(&mut a.mic_sensitivity_enabled, "Mic sensitivity (THX voice gate)").changed() {
-                        changed = true;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label(label("SENSITIVITY"));
-                        if ui.add(egui::Slider::new(&mut a.mic_sensitivity, 1..=5)).changed() {
-                            changed = true;
-                        }
-                        ui.label(RichText::new(format!("{} / 5 Â· {:.0} dB", a.mic_sensitivity, crate::driver::thx::sensitivity_to_db(a.mic_sensitivity))).size(11.5).color(TEXT_DIM).monospace());
-                    });
-                    ui.label(note(ui, "SetCaptureVoiceGate + SetCaptureVoiceGateLevel. Steps 1..5 map to -60, -50, -40, -30 and -20 dB (10*n - 70); GetCaptureVoiceGate and GetCaptureVoiceGateLevel are read back after apply."));
-                    ui.add_space(4.0);
-                    if ui.checkbox(&mut a.mic_volume_normalization, "Mic volume normalization").changed() {
-                        changed = true;
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label(label("NORMALIZATION"));
-                        if ui.add(egui::Slider::new(&mut a.mic_volume_normalization_level, 10..=100).suffix("%")).changed() {
-                            changed = true;
-                        }
-                    });
-                    ui.label(note(ui, "SetCaptureNormalization + SetCaptureNormalizationLevel (10..100); GetCaptureNormalization and GetCaptureNormalizationLevel are read back after apply."));
-                }
+                ui.label(note(ui, "Mic boost, Broadcast and Conference are the three presets the Kraken V4 firmware reports."));
             });
         });
-
-        ui.add_space(8.0);
+    });
+    ui.add_space(10.0);
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             if primary_button_with(ui, "Apply to headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to apply.").clicked() {
                 apply = true;
@@ -2252,12 +2469,12 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                 }
             }
         });
-        let action_note = if thx_ok {
-            "Read from headset sends HID GET queries and reads THX V3 API state; it writes nothing. Apply sends the HID settings, THX V3 controls and Windows levels, and checks each written value with a read-back."
+        ui.label(note(ui, if is_wireless { "Live path: wireless dongle 0x056C." } else { "Live path: wired 0x056B." }));
+        ui.label(note(ui, if thx_ok {
+            "Read from headset sends HID GET queries and reads THX V3 state; it writes nothing. Apply writes HID microphone settings and THX capture controls only, with read-back. Windows microphone volume/mute stay as they are; only the microphone volume slider and mute toggle write the capture endpoint."
         } else {
-            "Read from headset sends HID GET queries; it writes nothing. Apply sends the HID settings and Windows levels, and checks each written value with a read-back."
-        };
-        ui.label(note(ui, action_note));
+            "Read from headset sends HID GET queries; it writes nothing. Apply writes HID microphone settings only, with read-back. Windows microphone volume/mute stay as they are."
+        }));
         audio_status_box(app, ui, key);
     });
 
@@ -2266,6 +2483,9 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
         let slot = app.data.settings_for_device(key, spec);
         slot.audio = settings.audio.clone();
         app.dirty();
+    }
+    if write_capture_levels && !apply {
+        app.apply_windows_capture_levels(key);
     }
     if apply {
         app.push_audio_key(key);
@@ -2331,6 +2551,26 @@ fn info_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSp
                 kv_row(ui, "Origin", match dev.origin {
                     DeviceOrigin::Detected => "Detected (read-only HID scan)",
                 });
+                if spec.pid == 0x056B || spec.pid == 0x056C {
+                    let wired = app.devices.iter().any(|d| d.spec.pid == 0x056B);
+                    let dongle = app.kraken_v4_dongle().is_some();
+                    let active = if wired {
+                        "USB cable (0x056B) is the active link"
+                    } else {
+                        "wireless dongle (0x056C) is the active link"
+                    };
+                    kv_row(ui, "One headset", active);
+                    kv_row(
+                        ui,
+                        "Links",
+                        &format!(
+                            "wire 0x056B {} · wireless dongle 0x056C {}",
+                            if wired { "present" } else { "not present" },
+                            if dongle { "present" } else { "not present" }
+                        ),
+                    );
+                    ui.label(note(ui, "The USB cable and the wireless dongle are the same Kraken V4 headset. They share one set of settings in the active profile: an EQ, THX, mic, lighting, power or notification change made on one link is the same saved setting on the other link. The app pairs the two links by the Kraken V4 product family; the headset does not give a serial number that is shared across both links."));
+                }
                 kv_row(ui, "Catalog source", &spec.catalog_source);
                 kv_row(ui, "Auto TX ID", &format!("0x{:02X}", app.engine.tx_for(spec.pid)));
                 ui.add_space(6.0);
@@ -2382,7 +2622,7 @@ fn info_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSp
                 }
                 if spec.pid == 0x056C || spec.pid == 0x056B {
                     ui.label(body("Kraken V4 facts come from the official Razer manifest: 9-LED ring, Chroma Studio support, THX Spatial Audio, stereo lighting; base model has no Sensa haptics."));
-                    ui.label(body("Kraken V4 live audio: EQ presets and custom 10-band EQ (0x13/0x93, 0x15/0x95), microphone EQ presets (0x16/0x96), sidetone (0x18/0x19, 0x98/0x99), game/chat balance (0xE5/0xE4), microphone mute (0x55/0xE9) and wireless timeout (0xAC on the dongle) use the 64-byte HID channel. HID 0x1E reads the firmware speaker EQ status set by 0x9E; Synapse calls it SpeakerPresetEQStatus (FW EQ) and disables the firmware EQ while THX Spatial Audio is on. Playback and microphone volume/mute use Windows audio endpoints, which stay closed while a linked game, known Call of Duty process, or fullscreen foreground app is detected, or Audio Guard is ON. THX Spatial Audio, Bass Boost, Sound Normalization, Voice Clarity, mic voice clarity, mic high-pass filter, mic preview, mic noise cancellation, mic sensitivity and mic volume normalization use the THX V3 native API on the Kraken V4 container and capture endpoint."));
+                    ui.label(body("Kraken V4 live audio: EQ presets and custom 10-band EQ (0x13/0x93, 0x15/0x95), microphone EQ presets (0x16/0x96), sidetone (0x18/0x19, 0x98/0x99), game/chat balance (0xE5/0xE4), microphone mute (0x55/0xE9) and wireless timeout (0xAC on the dongle) use the 64-byte HID channel. HID 0x1E reads the firmware speaker EQ status set by 0x9E; Razer Synapse calls it SpeakerPresetEQStatus (FW EQ) and disables the firmware EQ while THX Spatial Audio is on. Playback and microphone volume/mute use Windows audio endpoints, which stay closed while a linked game, known Call of Duty process, or fullscreen foreground app is detected, or Audio Guard is ON. THX Spatial Audio, Bass Boost, Sound Normalization, Voice Clarity, mic voice clarity, mic high-pass filter, mic preview, mic noise cancellation, mic sensitivity and mic volume normalization use the THX V3 native API on the Kraken V4 container and capture endpoint."));
                     ui.label(body("Kraken V4 uses the 64-byte report-0x02 command format on vendor collection usage page 0xFF14. Lighting, firmware, serial and battery use that path. Select the 0xFF14 collection in the interface list if a command reports the wrong collection."));
                 }
                 if spec.capabilities.analog {

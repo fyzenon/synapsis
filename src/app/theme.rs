@@ -65,53 +65,54 @@ pub fn setup(ctx: &egui::Context) {
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-    style.spacing.button_padding = egui::vec2(12.0, 6.0);
-    style.spacing.interact_size = egui::vec2(36.0, 30.0);
+    style.spacing.item_spacing = egui::vec2(9.0, 9.0);
+    style.spacing.button_padding = egui::vec2(13.0, 7.0);
+    style.spacing.interact_size = egui::vec2(38.0, 32.0);
     style.spacing.window_margin = Margin::same(14);
     style.spacing.scroll.bar_width = 6.0;
     style.spacing.scroll.floating = true;
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(22.0, FontFamily::Proportional)),
-        (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(12.0, FontFamily::Monospace)),
-        (TextStyle::Button, FontId::new(12.5, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
+        // Text scale (Round 15): about 15 percent larger across the app for readability.
+        (TextStyle::Heading, FontId::new(25.0, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(13.5, FontFamily::Monospace)),
+        (TextStyle::Button, FontId::new(14.0, FontFamily::Proportional)),
+        (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
     ]
     .into();
     ctx.set_style(style);
 }
 
 pub fn h1(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(22.0).strong().color(TEXT)
+    RichText::new(text).size(26.0).strong().color(TEXT)
 }
 
 pub fn h2(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(15.5).strong().color(TEXT)
+    RichText::new(text).size(18.0).strong().color(TEXT)
 }
 
 pub fn h3(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(13.0).strong().color(TEXT)
+    RichText::new(text).size(15.0).strong().color(TEXT)
 }
 
 pub fn body(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(12.8).color(TEXT_DIM)
+    RichText::new(text).size(14.5).color(TEXT_DIM)
 }
 
 pub fn muted(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(11.5).color(MUTED)
+    RichText::new(text).size(13.0).color(MUTED)
 }
 
 pub fn label(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(10.5).color(MUTED).strong()
+    RichText::new(text).size(12.0).color(MUTED).strong()
 }
 
 pub fn mono(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(11.5).color(TEXT_DIM).monospace()
+    RichText::new(text).size(13.0).color(TEXT_DIM).monospace()
 }
 
 pub fn accent_text(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(12.5).strong().color(ACCENT)
+    RichText::new(text).size(14.5).strong().color(ACCENT)
 }
 
 pub fn card_frame() -> egui::Frame {
