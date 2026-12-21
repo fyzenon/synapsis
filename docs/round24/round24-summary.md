@@ -1,6 +1,6 @@
 # Round 24 - wireless power saving timeout fixed; full UI review
 
-Final build: `dist/synapsis.exe`, 12,596,736 bytes, SHA-256 `bd23076e892415fef465b0366b6f67334912c3f1582a2dacdae5036e96808100`.
+Final build: `dist/synapsis.exe`, 12,603,392 bytes, SHA-256 `26c0fbc446ae3e5b92600488222e9c32b42c8d85d7ef0e456ee49705c51803e5`.
 HID proof: `verification/round24-power-hid.log`. Screenshots: `screenshots/round24-*.png`.
 
 ## 1. Wireless power saving slider (reported bug)
@@ -114,8 +114,12 @@ Device pages (Kraken V4)
     SET 0xAC, both 0x056B and 0x056C).
 15. **INFO tab / Power tab texts** - updated to GET 0x2C read / SET 0xAC write on wired and
     dongle; no old "dongle only, 0xAC GET" wording.
-16. **Dongle 0x056C unlinked** - Power tab shows an amber banner when the dongle has no linked
-    headset. Audio pending queue no longer lists the timeout (it is not written by Apply).
+16. **Dongle 0x056C unlinked** - The device detail shows an amber banner when the dongle has no
+    linked headset; on the POWER tab the toggle and slider are disabled with the reason "No headset
+    is linked to the 0x056C dongle. The timeout cannot be read or written until the headset
+    links." The banner now says exactly what the queue sends (lighting and playback Audio/THX);
+    microphone settings and the timeout are saved but not queued. Audio pending queue no longer
+    lists the timeout (it is not written by Apply).
 
 Global widgets and shell
 
@@ -171,8 +175,43 @@ Other pages
     rule. Case-only rename now goes through a temp file instead of a no-op rename.
 31. **PROFILES page** - custom colour picker now sets `p_changed` so the edit persists.
 32. **SETTINGS page** - dead strip buttons became non-interactive labels.
-33. **LINKED GAMES** - covered by the shell/hotkey fixes; no dead controls found in the audit
-    of `src/app/linked.rs` beyond the shared widget fixes.
+33. **LINKED GAMES** - the fake static `GAMES`, `DEVICES` and `All games` strip buttons were
+    changed to plain labels; the shared slider/toggle disabled-state fix applies here too.
+
+Follow-up fixes from the Round 24 audit (commit after `a5db1be`)
+
+34. **DEMO tab STEREO / THX SPATIAL AUDIO switch** still wrote bass boost, sound normalization
+    and voice clarity (the render block) while the text said "only THX Spatial Audio". New
+    `apply_kraken_thx_spatial_only` calls only `SetRenderSpatialProcessing` with its getter
+    read-back; `push_thx_render_key` then syncs HID 0x9E/0x1E only. The switch text now lists
+    the controls that are not changed. Live on the final build (`verification/round24-followup-demo.txt`):
+    STEREO -> "THX V3 API spatial control applied and read back: THX Spatial Audio off. Bass
+    boost, sound normalization, voice clarity and all microphone controls were not changed",
+    HID 0x9E 1 accepted, GET 0x1E = 1; THX SPATIAL AUDIO -> pre-clear 0x9E 0 / GET 0x1E 0, spatial
+    on, 0x9E 0 / GET 0x1E 0; 0 other HID SET frames (EQ, custom EQ, game/chat, mic EQ, sidetone,
+    mic mute, timeout). Restored to THX Spatial Audio on (screenshot `round24-demo-thx-only.png`).
+35. **POWER tab value freshness** - the GET 0x2C sync state lived in egui temp memory and was
+    cleared only while another device sub-tab rendered, so leaving Devices by the sidebar and
+    returning to POWER could show the saved value without a new read; a failed read was hidden.
+    State now lives in `SynapsisApp` (`power_synced_key`, `power_confirmed`, `power_pending`,
+    `power_read_error`), clears when leaving the tab, device or page, and POWER re-reads GET 0x2C
+    on every entry (first open, tab re-entry, sidebar return, device switch). A failed read shows
+    "Not read from the headset: <reason>" and disables the toggle and slider until `Read from
+    headset` succeeds. Live: `verification/round24-followup-reentry.txt`.
+36. **Unlinked dongle queue wording** - `push_audio_key_mic` said microphone settings were queued
+    but the queue calls `push_audio_auto_result` (playback HID + THX render only). Messages now
+    say microphone settings and the timeout are not queued; the queue sends lighting and
+    playback Audio/THX. The duplicated toast/dongle handling moved to one helper
+    (`finish_audio_apply`); dead `push_audio_key` / `push_audio_key_result` wrappers removed.
+37. **Breathing Random renderer** - the note said random ignores the colour pickers, but the
+    renderer used `color1` for LEDs whose hash was <= 0.6. Random now picks a fresh colour per
+    LED for every breath and never reads the pickers (`src/core/lighting.rs`).
+38. **Non-Windows THX stub** - `#[cfg(not(windows))] mod imp::apply` now has the same five
+    parameters as the Windows build (render, capture, spatial-only).
+39. **Result box wording** - the shared status box on the POWER tab was titled "LAST AUDIO
+    ACTION"; it is now "LAST RESULT" (and "ACTION STOPPED" on errors).
+40. **Selector wording** - the SET 0xAC frame is described one way in the code and docs: bytes
+    `00 ac 00 01 TO` (`frame[11]=0x00`, `frame[12]=0x01`, `frame[13]=TO`).
 
 Not changed / audited clean: `src/driver/audio_endpoints.rs` (no issue found).
 Driver Lab note: its target list shows the merged Kraken device (one entry), so raw 0x056C
@@ -187,8 +226,12 @@ not a fake control. `Chroma Apps` unused-import warning is pre-existing.
 - `--probe-devices`: exit 0 (wired 0x056B wireless timeout GET 0x2C answered `00`; unlinked
   0x056C stopped early with the named no-link state).
 - `--handle-loop-check`: 300/300 pushes, handles 158 -> 158, PASS.
-- `verification/round24-checks.txt` holds the command output; `verification/round24-power-hid.log`
-  holds the live HID frame/reply proof.
+- `verification/round24-checks.txt` holds the command output on the final build;
+  `verification/round24-power-hid.log` holds the live HID frame/reply proof (done on build
+  `a5db1be`); `verification/round24-followup-reentry.txt` and
+  `verification/round24-followup-demo.txt` hold the live proof on the final build for the
+  POWER re-read on sidebar return and the spatial-only DEMO switch. The microphone-only Apply
+  HID/THX functions did not change after `a5db1be` (only the toast/dongle helper moved).
 
 ## 4. What needs Joseph on hardware
 

@@ -1,0 +1,27 @@
+Round 24 follow-up - DEMO STEREO / THX SPATIAL AUDIO switch writes only THX Spatial Audio + HID 0x9E/0x1E (final build, wired 0x056B)
+
+=== Click STEREO (THX Spatial Audio off) ===
+[00:40.457] INFO Razer Kraken V4 (Wired): THX V3 API spatial control applied and read back: THX Spatial Audio off. Bass boost, sound normalization, voice clarity and all microphone controls were not changed.
+[00:40.457] TX Kraken firmware speaker EQ status [Kraken 64-byte live] report_id=0x02 size=64 usage=0xff14:0x0001 seq=0x62 data_size=0x05 class=0x00 id=0x00 checksum=0xfb frame=02 00 62 00 00 00 05 00 00 00 9e 00 01 01 00 00 00 00 00 00 00 
+[00:40.464] RX Kraken firmware speaker EQ status -> accepted (status 0x02). 
+[00:40.465] TX Kraken read firmware speaker EQ status [Kraken 64-byte live] report_id=0x02 size=64 usage=0xff14:0x0001 seq=0x63 data_size=0x04 class=0x00 id=0x00 checksum=0x7b frame=02 00 63 00 00 00 04 00 00 00 1e 00 00 00 00 00 00 00 00 0
+[00:40.484] RX Kraken read firmware speaker EQ status -> 51 data byte(s): 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
+[00:40.484] INFO Razer Kraken V4 (Wired): Firmware speaker EQ status on verified by GET 0x1E.
+[00:40.484] INFO Razer Kraken V4 (Wired): THX V3 API spatial control applied and read back: THX Spatial Audio off. Bass boost, sound normalization, voice clarity and all microphone controls were not changed. Firmware speaker EQ status on ve
+
+=== Click THX SPATIAL AUDIO (restore on) ===
+[00:41.955] TX Kraken firmware speaker EQ status [Kraken 64-byte live] report_id=0x02 size=64 usage=0xff14:0x0001 seq=0x64 data_size=0x05 class=0x00 id=0x00 checksum=0xfc frame=02 00 64 00 00 00 05 00 00 00 9e 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+[00:41.964] RX Kraken firmware speaker EQ status -> accepted (status 0x02). 
+[00:41.964] TX Kraken read firmware speaker EQ status [Kraken 64-byte live] report_id=0x02 size=64 usage=0xff14:0x0001 seq=0x65 data_size=0x04 class=0x00 id=0x00 checksum=0x7d frame=02 00 65 00 00 00 04 00 00 00 1e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
+[00:41.988] RX Kraken read firmware speaker EQ status -> 51 data byte(s): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 reply=02 02 65 00 00 00 05 00 80 80 1e 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
+[00:41.998] INFO Razer Kraken V4 (Wired): THX V3 API spatial control applied and read back: THX Spatial Audio on. Bass boost, sound normalization, voice clarity and all microphone controls were not changed.
+[00:41.998] TX Kraken firmware speaker EQ status [Kraken 64-byte live] report_id=0x02 size=64 usage=0xff14:0x0001 seq=0x66 data_size=0x05 class=0x00 id=0x00 checksum=0xfe frame=02 00 66 00 00 00 05 00 00 00 9e 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+[00:42.008] RX Kraken firmware speaker EQ status -> accepted (status 0x02). reply=02 02 66 00 00 00 05 00 80 80 9e 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 0
+[00:42.008] TX Kraken read firmware speaker EQ status [Kraken 64-byte live] report_id=0x02 size=64 usage=0xff14:0x0001 seq=0x67 data_size=0x04 class=0x00 id=0x00 checksum=0x7f frame=02 00 67 00 00 00 04 00 00 00 1e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
+[00:42.028] RX Kraken read firmware speaker EQ status -> 51 data byte(s): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 reply=02 02 67 00 00 00 05 00 80 80 1e 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
+[00:42.028] INFO Razer Kraken V4 (Wired): Firmware speaker EQ status off verified by GET 0x1E.
+[00:42.028] INFO Razer Kraken V4 (Wired): THX V3 API spatial control applied and read back: THX Spatial Audio on. Bass boost, sound normalization, voice clarity and all microphone controls were not changed. Firmware speaker EQ status off verified by GET 0x1E. 
+
+=== Other HID SET frames in this run (EQ preset, custom EQ, game/chat, mic EQ, sidetone, headset mic mute, wireless timeout): 0 (expect 0) ===
+
+=== THX render DLL calls: only SetRenderSpatialProcessing (the log line says bass boost, sound normalization, voice clarity and all microphone controls were not changed) ===

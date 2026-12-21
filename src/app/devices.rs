@@ -645,6 +645,9 @@ fn kraken_detail_ui(
     // Back to the device list (the Kraken V4 detail has no other route back to My Devices).
     if secondary_button(ui, "< Back to My Devices").on_hover_text("Back to My Devices").clicked() {
         app.device_detail = false;
+        app.power_synced_key.clear();
+        app.power_pending = false;
+        app.power_read_error = None;
         return;
     }
     ui.add_space(6.0);
@@ -764,8 +767,8 @@ fn kraken_detail_ui(
     if go_profiles {
         app.navigate(Page::Profiles);
     }
-    // Leaving the POWER tab forgets the one-time GET 0x2C sync, so the next open reads the
-    // headset value again.
+    // Leaving the POWER tab forgets the GET 0x2C sync, so the next open reads the headset
+    // value again. Leaving Devices is handled in SynapsisApp::navigate.
     let active_now = match app.device_tab {
         DeviceDetailTab::Audio => sub,
         DeviceDetailTab::Mic => 2,
@@ -773,19 +776,17 @@ fn kraken_detail_ui(
         DeviceDetailTab::Info => 6,
         _ => 0,
     };
-    if active_now != 4 {
-        ui.memory_mut(|m| {
-            m.data.remove::<bool>(egui::Id::new(("kraken_power_synced", key)));
-            m.data.remove::<u8>(egui::Id::new(("kraken_power_confirmed", key)));
-            m.data.remove::<bool>(egui::Id::new(("kraken_power_pending", key)));
-        });
+    if active_now != 4 && app.power_synced_key == key {
+        app.power_synced_key.clear();
+        app.power_pending = false;
+        app.power_read_error = None;
     }
     if unlinked_dongle {
         banner(
             ui,
             AMBER,
             "NO HEADSET LINKED TO THE DONGLE",
-            "GET 0x20 reports no linked headset. Changes are saved to the active profile and queued; they are sent when the headset links. Read from headset and Apply report the unlinked state.",
+            "GET 0x20 reports no linked headset. Lighting and playback Audio/THX settings stay in the active profile and are queued; the queue sends them when the headset links. Microphone settings and the wireless power saving timeout are saved but not queued: apply them after the headset links.",
         );
         ui.add_space(8.0);
     }
@@ -1826,13 +1827,13 @@ fn audio_status_box(app: &SynapsisApp, ui: &mut egui::Ui, key: &str) {
         if status_key == key {
             ui.add_space(8.0);
             let (color, title) = if ok {
-                (ACCENT, "LAST AUDIO ACTION")
+                (ACCENT, "LAST RESULT")
             } else if msg.contains("no linked headset") {
                 (RED, "NO HEADSET LINKED TO DONGLE")
             } else if msg.to_ascii_lowercase().contains("did not answer") {
                 (RED, "HEADSET DID NOT ANSWER")
             } else {
-                (RED, "AUDIO ACTION STOPPED")
+                (RED, "ACTION STOPPED")
             };
             Frame::new()
                 .fill(Color32::from_rgb(10, 16, 26))
@@ -2271,23 +2272,21 @@ fn enhancement_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
 }
 
 fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec, dev: &mut RuntimeDevice, battery_read: &mut bool) {
-    // When the tab opens: read the headset with HID GET 0x2C (read-only) and show the value
-    // the device really has. Nothing is written by the read.
-    let synced_id = egui::Id::new(("kraken_power_synced", key));
-    let confirmed_id = egui::Id::new(("kraken_power_confirmed", key));
-    let pending_id = egui::Id::new(("kraken_power_pending", key));
-    if !ui.memory(|m| m.data.get_temp::<bool>(synced_id).unwrap_or(false)) {
-        app.sync_wireless_timeout_key(key);
-        let init = app.data.settings_for_device(key, spec).audio.wireless_timeout_min;
-        ui.memory_mut(|m| {
-            m.data.insert_temp(synced_id, true);
-            m.data.insert_temp(confirmed_id, init);
-            m.data.insert_temp(pending_id, false);
-        });
+    let unlinked_dongle = spec.pid == 0x056C
+        && dev.probe.as_ref().and_then(|p| p.stop_reason.as_ref()).is_some();
+    // Every entry to the POWER tab (first open, tab re-entry, sidebar return, device switch)
+    // reads the headset with HID GET 0x2C (read-only) and shows the value the device really has.
+    if app.power_synced_key != key {
+        let read_result = app.sync_wireless_timeout_key(key);
+        let saved_now = app.data.settings_for_device(key, spec).audio.wireless_timeout_min;
+        app.power_synced_key = key.to_string();
+        app.power_confirmed = saved_now;
+        app.power_pending = false;
+        app.power_read_error = read_result.err();
     }
-    let saved_now = app.data.settings_for_device(key, spec).audio.wireless_timeout_min;
-    let mut confirmed: u8 = ui.memory(|m| m.data.get_temp::<u8>(confirmed_id).unwrap_or(saved_now));
-    let mut pending: bool = ui.memory(|m| m.data.get_temp::<bool>(pending_id).unwrap_or(false));
+    let mut confirmed = app.power_confirmed;
+    let mut pending = app.power_pending;
+    let read_error = app.power_read_error.clone();
     let mut settings = app.data.settings_for_device(key, spec).clone();
     let mut changed = false;
     let mut send = false;
@@ -2296,6 +2295,18 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
     let a = &mut settings.audio;
     let total = ui.available_width();
     let col_w = 760.0_f32.min(total);
+    // The controls need a successful GET 0x2C read, no Audio Guard and a linked headset when a
+    // 0x056C dongle is the open device.
+    let block_text: Option<String> = if audio_guard_on {
+        Some("Audio Guard is ON in Settings. The slider and toggle are disabled; turn Audio Guard off to change the timeout.".into())
+    } else if unlinked_dongle {
+        Some("No headset is linked to the 0x056C dongle. The timeout cannot be read or written until the headset links.".into())
+    } else if let Some(err) = &read_error {
+        Some(format!("Not read from the headset: {err}"))
+    } else {
+        None
+    };
+    let controls_enabled = block_text.is_none();
 
     ui.horizontal(|ui| {
         ui.add_space(((total - col_w) * 0.5).max(0.0));
@@ -2303,22 +2314,22 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
             ui.set_width(col_w);
             card_frame().show(ui, |ui| {
                 ui.set_width(col_w - 40.0);
-                card_heading_row(ui, "WIRELESS POWER SAVING", "Device will turn off after this many minutes of inactivity when running on battery. Read with HID GET 0x2C; written with HID SET 0xAC (selector 01, minutes) and checked with a GET 0x2C read-back on wired 0x056B and through the 0x056C dongle.");
+                card_heading_row(ui, "WIRELESS POWER SAVING", "Device will turn off after this many minutes of inactivity when running on battery. Read with HID GET 0x2C; written with HID SET 0xAC (frame bytes 00 ac 00 01 <minutes>, status 0x02) and checked with a GET 0x2C read-back on wired 0x056B and through the 0x056C dongle.");
                 let mut on = a.wireless_timeout_min != 0;
-                let toggle = ui.add_enabled_ui(!audio_guard_on, |ui| razer_toggle(ui, &mut on, ""));
+                let toggle = ui.add_enabled_ui(controls_enabled, |ui| razer_toggle(ui, &mut on, ""));
                 if toggle.inner {
                     a.wireless_timeout_min = if on { 15 } else { 0 };
                     changed = true;
                     send = true;
                 }
-                if audio_guard_on {
-                    toggle.response.on_disabled_hover_text("Audio Guard is ON in Settings. Turn it off to change the wireless power saving timeout.");
+                if let Some(why) = &block_text {
+                    toggle.response.on_disabled_hover_text(why.clone());
                 }
                 ui.label(RichText::new("Device will turn off after (mins) of inactivity when running on battery.").size(12.5).color(TEXT_DIM));
                 ui.add_space(8.0);
                 if a.wireless_timeout_min != 0 {
                     let mut t = a.wireless_timeout_min as i32;
-                    let slider = ui.add_enabled_ui(!audio_guard_on, |ui| razer_slider_i32_commit(ui, &mut t, 15, 60, 360.0, "15", "60"));
+                    let slider = ui.add_enabled_ui(controls_enabled, |ui| razer_slider_i32_commit(ui, &mut t, 15, 60, 360.0, "15", "60"));
                     let (s_changed, s_commit) = slider.inner;
                     if s_changed {
                         a.wireless_timeout_min = t.clamp(15, 60) as u8;
@@ -2329,14 +2340,14 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                         send = true;
                         pending = false;
                     }
-                    if audio_guard_on {
-                        slider.response.on_disabled_hover_text("Audio Guard is ON in Settings. Turn it off to change the wireless power saving timeout.");
+                    if let Some(why) = &block_text {
+                        slider.response.on_disabled_hover_text(why.clone());
                     }
                 } else {
                     ui.label(note(ui, "Off: the headset stays on until the battery runs out."));
                 }
-                if audio_guard_on {
-                    ui.label(note(ui, "Audio Guard is ON in Settings. The slider and toggle are disabled; turn Audio Guard off to change the timeout."));
+                if let Some(why) = &block_text {
+                    ui.label(RichText::new(why).size(11.5).color(AMBER));
                 }
                 ui.label(note(ui, "0 = off, or 15 to 60 minutes. A change is sent when you release the slider or click the toggle: SET 0xAC must be accepted (status 0x02) and the value must match the GET 0x2C read-back. The same command is sent to the wired 0x056B headset and through the 0x056C dongle. Other Apply buttons and profile loads never write this value."));
                 ui.add_space(8.0);
@@ -2380,17 +2391,26 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
     }
     if send {
         confirmed = app.push_wireless_timeout_key(key, confirmed);
-        ui.memory_mut(|m| {
-            m.data.insert_temp(confirmed_id, confirmed);
-            m.data.insert_temp(pending_id, false);
-        });
+        app.power_confirmed = confirmed;
+        app.power_pending = false;
+        let ok = app.audio_status.as_ref().map(|(k, ok, _)| k == key && *ok).unwrap_or(false);
+        if ok {
+            app.power_read_error = None;
+        }
     } else if changed {
-        ui.memory_mut(|m| m.data.insert_temp(pending_id, pending));
+        app.power_pending = pending;
     }
     if read_hid {
         app.read_audio_hid_key(key);
+        let ok = app.audio_status.as_ref().map(|(k, ok, _)| k == key && *ok).unwrap_or(false);
         confirmed = app.data.settings_for_device(key, spec).audio.wireless_timeout_min;
-        ui.memory_mut(|m| m.data.insert_temp(confirmed_id, confirmed));
+        app.power_confirmed = confirmed;
+        app.power_pending = false;
+        app.power_read_error = if ok {
+            None
+        } else {
+            Some(app.audio_status.as_ref().filter(|(k, _, _)| k == key).map(|(_, _, m)| m.clone()).unwrap_or_else(|| "Read failed.".into()))
+        };
     }
 }
 
@@ -2424,7 +2444,7 @@ fn demo_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceS
                 badge(ui, "STEREO", ACCENT);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                help_dot(ui, "Switching here writes only THX Spatial Audio to the headset (THX V3 render controls with HID 0x9E/0x1E speaker EQ status) and reads every value back. EQ, microphone and volume settings are not changed.");
+                help_dot(ui, "Switching here writes only THX Spatial Audio to the headset (THX V3 spatial control with HID 0x9E/0x1E speaker EQ status) and reads it back. Bass boost, sound normalization, voice clarity, EQ, microphone and volume settings are not changed.");
             });
         });
         if thx_ok && audio_guard_on {
@@ -2448,7 +2468,7 @@ fn demo_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceS
                 demo_clicked = true;
             }
             ui.add_space(4.0);
-            ui.label(note(ui, "The demo video is not part of this build. The switch above writes only THX Spatial Audio to the headset."));
+            ui.label(note(ui, "The demo video is not part of this build. The switch above writes only THX Spatial Audio to the headset; other audio settings are not changed."));
         });
     });
     if changed {

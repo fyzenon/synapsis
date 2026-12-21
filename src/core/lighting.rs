@@ -115,8 +115,11 @@ pub fn render_effect(effect: &EffectSpec, zone: usize, zones: usize, time: f32) 
                 let cycle = 0.5 + 0.5 * (time * TAU / (14.0 / speed)).sin();
                 lerp_rgb(base, lerp_rgb(c1, c2, cycle), 0.15 + 0.85 * phase)
             } else {
-                let color = if p.random_color && hash01(zone as u32 + 7, (time * speed * 0.3) as u32) > 0.6 {
-                    hsv_to_rgb(hash01(zone as u32, 91), 0.75, 1.0)
+                // Random colour: every breath picks a fresh colour per LED and the colour
+                // pickers are not read at all, so the "Random" note in the UI is true.
+                let breath = (time * speed / 7.0) as u32;
+                let color = if p.random_color {
+                    hsv_to_rgb(hash01(zone as u32 * 31 + breath, 91), 0.75, 1.0)
                 } else {
                     c1
                 };

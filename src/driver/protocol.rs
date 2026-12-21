@@ -1392,7 +1392,8 @@ mod k64_tests {
 }
 
 /// 5-byte value command for the Kraken V4 accessory protocol:
-/// `data_size = 5`, command at `frame[10]`, selector `0x01` at `frame[12]`, value at `frame[13]`.
+/// `data_size = 5`, command at `frame[10]`, `frame[11] = 0x00`, selector/token `0x01` at
+/// `frame[12]`, value at `frame[13]`.
 pub fn k64_accessory_value_frame(seq: u8, flag: u8, command: u8, selector: u8, value: u8) -> [u8; 64] {
     let mut f = k64_base(seq, 0x00, 0x00, 0x05, flag);
     f[10] = command;
@@ -1454,8 +1455,8 @@ pub const K64_CMD_SET_MIC_EQ: u8 = 0x96;
 pub const K64_CMD_SET_SIDETONE_ENABLE: u8 = 0x98;
 pub const K64_CMD_SET_SIDETONE_LEVEL: u8 = 0x99;
 /// GET 0x2C reads the wireless power saving (auto power off) timeout in minutes.
-/// SET 0xAC writes it with selector 0x01 and the minutes value (`01 TO 00 00 00`; 0 = off,
-/// 15..=60 minutes). Live-verified 2026-12-21 on wired 0x056B: SET 0xAC 30 -> status 0x02 ->
+/// SET 0xAC writes it with frame bytes `00 ac 00 01 TO ...` (`frame[11]=0x00`, `frame[12]=0x01`,
+/// `frame[13]=TO`; 0 = off, 15..=60 minutes). Live-verified 2026-12-21 on wired 0x056B: SET 0xAC 30 -> status 0x02 ->
 /// GET 0x2C = 0x1E; SET 0xAC 45 -> GET 0x2C = 0x2D; SET 0xAC 0 -> GET 0x2C = 0x00.
 /// The set frame matches the OpenRGB Kraken V4 capture (command 0xAC, data 01 TO 00 00 00).
 pub const K64_CMD_GET_WIRELESS_TIMEOUT: u8 = 0x2C;

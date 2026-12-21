@@ -130,21 +130,28 @@ pub fn read_kraken_thx(pid: u16) -> Result<ThxState, String> {
 /// Write THX Spatial Audio and microphone enhancement settings through the THX V3 native API
 /// and compare every written value with a getter read-back from the same THX device.
 pub fn apply_kraken_thx(pid: u16, audio: &AudioSettings) -> Result<String, String> {
-    imp::apply(pid, audio, true, true)
+    imp::apply(pid, audio, true, true, false)
 }
 
 /// Write only the THX playback (render) controls and read them back. The capture endpoint is
 /// not bound and no microphone setter is called. Used by automatic queue/hotplug restore so
 /// opening the app never changes microphone state.
 pub fn apply_kraken_thx_render_only(pid: u16, audio: &AudioSettings) -> Result<String, String> {
-    imp::apply(pid, audio, true, false)
+    imp::apply(pid, audio, true, false, false)
 }
 
 /// Write only the THX capture (microphone) controls and read them back. No playback setter is
 /// called, so the Mic tab Apply button cannot change THX Spatial Audio, bass boost, sound
 /// normalization or voice clarity.
 pub fn apply_kraken_thx_capture_only(pid: u16, audio: &AudioSettings) -> Result<String, String> {
-    imp::apply(pid, audio, false, true)
+    imp::apply(pid, audio, false, true, false)
+}
+
+/// Write only THX Spatial Audio (SetRenderSpatialProcessing) and read it back. Bass boost,
+/// sound normalization, voice clarity, all capture controls and Windows endpoints are not
+/// touched. Used by the Demo STEREO / THX SPATIAL AUDIO switch.
+pub fn apply_kraken_thx_spatial_only(pid: u16, audio: &AudioSettings) -> Result<String, String> {
+    imp::apply(pid, audio, true, false, true)
 }
 
 /// Release the THX V3 device binding and unload the native library before process exit.
@@ -160,7 +167,7 @@ mod imp {
         Err("THX V3 native API is only available on Windows.".into())
     }
 
-    pub fn apply(_pid: u16, _audio: &AudioSettings, _include_mic: bool) -> Result<String, String> {
+    pub fn apply(_pid: u16, _audio: &AudioSettings, _apply_render: bool, _apply_capture: bool, _spatial_only: bool) -> Result<String, String> {
         Err("THX V3 native API is only available on Windows.".into())
     }
 
@@ -523,7 +530,7 @@ mod imp {
         Ok(state)
     }
 
-    pub fn apply(pid: u16, audio: &AudioSettings, apply_render: bool, apply_capture: bool) -> Result<String, String> {
+    pub fn apply(pid: u16, audio: &AudioSettings, apply_render: bool, apply_capture: bool, spatial_only: bool) -> Result<String, String> {
         let dev = Device::open(pid, apply_capture)?;
         let cid = dev.cid.as_ptr();
         let api = &dev.api;
@@ -539,6 +546,7 @@ mod imp {
             errors.push(format!("THX Spatial Audio read-back {}, expected {}", on_off(got), on_off(spatial)));
         }
 
+        if !spatial_only {
         let bass_enabled = audio.bass_boost;
         let bass_level = i32::from(audio.bass_boost_level.clamp(0, 100));
         if !unsafe { (api.set_bass_level)(cid, bass_level) } {
@@ -588,6 +596,7 @@ mod imp {
         }
         if got_level != clarity_level {
             errors.push(format!("voice clarity level read-back {got_level}, expected {clarity_level}"));
+        }
         }
 
         if !errors.is_empty() {
@@ -694,6 +703,12 @@ mod imp {
 
         if !errors.is_empty() {
             return Err(format!("THX V3 API read-back failed: {}.", errors.join("; ")));
+        }
+        if spatial_only {
+            return Ok(format!(
+                "THX V3 API spatial control applied and read back: THX Spatial Audio {}. Bass boost, sound normalization, voice clarity and all microphone controls were not changed.",
+                on_off(audio.spatial_audio)
+            ));
         }
         match (apply_render, apply_capture) {
             (true, true) => {

@@ -1,0 +1,26 @@
+Round 24 follow-up - POWER tab re-reads GET 0x2C on sidebar return (app-state sync, final build)
+
+=== 1. Open device > POWER: GET 0x2C = 00 (off) ===
+[00:24.157] TX Kraken read wireless power saving timeout (GET 0x2C) [Kraken 64-byte live] report_id=0x02 size=64
+[00:24.164] RX Kraken read wireless power saving timeout (GET 0x2C) -> 51 data byte(s): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 reply=02 02 62 00 00 00 05 00 80 80 2c 01 01 00 00 00 00 00 00 0
+[00:24.165] INFO Kraken wireless power saving timeout read: off (GET 0x2C).
+[00:24.165] INFO Razer Kraken V4 (Wired): Power tab shows the headset value: wireless power saving timeout off (GET 0x2C).
+
+=== 2. Toggle ON: SET 0xAC 0F (15 min), reply status 0x02, GET 0x2C = 0F ===
+[00:26.763] TX Kraken wireless power saving timeout (SET 0xAC) [Kraken 64-byte live] report_id=0x02 size=64
+[00:26.770] RX Kraken wireless power saving timeout (SET 0xAC) -> accepted (status 0x02). reply=02 02 63 00 00 00 05 00 80 80 ac 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 0
+[00:26.771] TX Kraken verify wireless power saving timeout (GET 0x2C) [Kraken 64-byte live] report_id=0x02 size=64
+[00:26.778] RX Kraken verify wireless power saving timeout (GET 0x2C) -> 51 data byte(s): 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 reply=02 02 64 00 00 00 05 00 80 80 2c 01 01 0f 00 00 00 00 00 00 00 00 00 00 00 0
+[00:26.779] INFO Razer Kraken V4 (Wired): Wireless power saving timeout 15 min accepted by SET 0xAC (status 0x02) and verified by GET 0x2C.
+
+=== 3. Leave Devices by sidebar (DASHBOARD) and return (DEVICES): POWER reads GET 0x2C again ===
+[00:31.908] TX Kraken read wireless power saving timeout (GET 0x2C) [Kraken 64-byte live] report_id=0x02 size=64
+[00:31.915] RX Kraken read wireless power saving timeout (GET 0x2C) -> 51 data byte(s): 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 reply=02 02 65 00 00 00 05 00 80 80 2c 01 01 0f 00 00 00 00 00 00 00 00 00
+[00:31.915] INFO Kraken wireless power saving timeout read: 15 min (GET 0x2C).
+[00:31.915] INFO Razer Kraken V4 (Wired): Power tab shows the headset value: wireless power saving timeout 15 min (GET 0x2C).
+
+=== 4. Toggle OFF restore: SET 0xAC 00, status 0x02, GET 0x2C = 00 ===
+[00:46.563] RX Kraken wireless power saving timeout (SET 0xAC) -> accepted (status 0x02). reply=02 02 66 00 00 00 05 00 80 80 ac 01 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 
+[00:46.563] TX Kraken verify wireless power saving timeout (GET 0x2C) [Kraken 64-byte live] report_id=0x02 size=64
+[00:46.575] RX Kraken verify wireless power saving timeout (GET 0x2C) -> 51 data byte(s): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 reply=02 02 67 00 00 00 05 00 80 80 2c 01 01 00 00 00 00 00 00 00 00 00 
+[00:46.575] INFO Razer Kraken V4 (Wired): Wireless power saving timeout off accepted by SET 0xAC (status 0x02) and verified by GET 0x2C.
