@@ -270,7 +270,7 @@ pub fn razer_toggle(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
         ui.painter().rect_filled(rect, CornerRadius::same(9), track);
         let knob_x = if on { rect.right() - 9.0 } else { rect.left() + 9.0 };
         ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 7.0, Color32::from_rgb(245, 245, 245));
-        if resp.clicked() {
+        if resp.clicked() && ui.is_enabled() {
             *value = !on;
             changed = true;
         }
@@ -312,16 +312,27 @@ pub fn razer_tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T
 /// Razer-style horizontal slider: thin green track, round green thumb, value box above the
 /// thumb and min/max labels at the ends. Returns true when the value changed.
 pub fn razer_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32, min_label: &str, max_label: &str, decimals: usize) -> bool {
+    razer_slider_ex(ui, value, min, max, width, min_label, max_label, decimals).0
+}
+
+/// Same slider, also reporting the second value as true on the frame the pointer is released
+/// (drag ended) or a click commits a value. Callers use it to send one write per user change.
+pub fn razer_slider_commit(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32, min_label: &str, max_label: &str, decimals: usize) -> (bool, bool) {
+    razer_slider_ex(ui, value, min, max, width, min_label, max_label, decimals)
+}
+
+fn razer_slider_ex(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32, min_label: &str, max_label: &str, decimals: usize) -> (bool, bool) {
     let width = width.max(80.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 56.0), Sense::hover());
     let id = ui.next_auto_id();
     let resp = ui.interact(rect, id, Sense::click_and_drag());
+    let committed = resp.drag_stopped() || resp.clicked();
     let track_x0 = rect.left() + 8.0;
     let track_x1 = rect.right() - 8.0;
     let track_y = rect.top() + 34.0;
     let span = (max - min).max(0.0001);
     let mut changed = false;
-    if resp.dragged() || resp.clicked() {
+    if ui.is_enabled() && (resp.dragged() || resp.clicked()) {
         if let Some(pos) = resp.interact_pointer_pos() {
             let t = ((pos.x - track_x0) / (track_x1 - track_x0)).clamp(0.0, 1.0);
             let mut nv = min + t * span;
@@ -353,19 +364,24 @@ pub fn razer_slider(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32
     painter.text(brect.center(), Align2::CENTER_CENTER, value_text, FontId::proportional(11.0), ACCENT);
     painter.text(egui::pos2(track_x0, track_y + 9.0), Align2::LEFT_TOP, min_label, FontId::proportional(11.0), MUTED);
     painter.text(egui::pos2(track_x1, track_y + 9.0), Align2::RIGHT_TOP, max_label, FontId::proportional(11.0), MUTED);
-    changed
+    (changed, committed)
 }
 
 /// Integer wrapper for `razer_slider`.
 pub fn razer_slider_i32(ui: &mut Ui, value: &mut i32, min: i32, max: i32, width: f32, min_label: &str, max_label: &str) -> bool {
+    razer_slider_i32_commit(ui, value, min, max, width, min_label, max_label).0
+}
+
+/// Integer wrapper that also reports the pointer release (commit) frame.
+pub fn razer_slider_i32_commit(ui: &mut Ui, value: &mut i32, min: i32, max: i32, width: f32, min_label: &str, max_label: &str) -> (bool, bool) {
     let mut v = *value as f32;
-    let _ = razer_slider(ui, &mut v, min as f32, max as f32, width, min_label, max_label, 0);
+    let (_, committed) = razer_slider_ex(ui, &mut v, min as f32, max as f32, width, min_label, max_label, 0);
     let nv = v.round() as i32;
     if nv != *value {
         *value = nv;
-        true
+        (true, committed)
     } else {
-        false
+        (false, committed)
     }
 }
 

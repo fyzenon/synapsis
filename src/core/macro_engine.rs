@@ -105,8 +105,11 @@ impl RepeatMode {
         }
     }
 
-    pub fn all() -> [RepeatMode; 4] {
-        [Self::PlayOnce, Self::RepeatCount, Self::HoldToRepeat, Self::Toggle]
+    /// Modes that work in this build without a hardware button binding. HoldToRepeat and
+    /// Toggle need a physical trigger to hold or toggle, which this build does not have, so
+    /// they are not offered. Older saved values are moved to RepeatCount by the editor.
+    pub fn all() -> [RepeatMode; 2] {
+        [Self::PlayOnce, Self::RepeatCount]
     }
 }
 

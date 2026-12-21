@@ -218,26 +218,46 @@ pub fn key_down(vk: i32) -> bool {
 
 /// Parse "Ctrl+Alt+C" into (modifiers, virtual key).
 /// Modifiers: Ctrl 0x11, Alt 0x12, Shift 0x10. Key: A-Z or 0-9.
+/// Requires at least one modifier and rejects unknown parts, so an invalid hotkey can never
+/// fire from a bare key press and never looks active when it does nothing.
 pub fn parse_hotkey(text: &str) -> Option<(Vec<i32>, i32)> {
     let mut mods = Vec::new();
     let mut key = None;
     for part in text.split('+') {
         let p = part.trim().to_ascii_lowercase();
         match p.as_str() {
-            "ctrl" | "control" => mods.push(0x11),
-            "alt" => mods.push(0x12),
-            "shift" => mods.push(0x10),
+            "ctrl" | "control" => {
+                if !mods.contains(&0x11) {
+                    mods.push(0x11);
+                }
+            }
+            "alt" => {
+                if !mods.contains(&0x12) {
+                    mods.push(0x12);
+                }
+            }
+            "shift" => {
+                if !mods.contains(&0x10) {
+                    mods.push(0x10);
+                }
+            }
             "" => {}
             _ => {
                 let up = p.to_ascii_uppercase();
                 let bytes = up.as_bytes();
-                if bytes.len() == 1 && bytes[0].is_ascii_uppercase() {
+                if key.is_some() || bytes.len() != 1 {
+                    return None;
+                }
+                if bytes[0].is_ascii_uppercase() || bytes[0].is_ascii_digit() {
                     key = Some(bytes[0] as i32);
-                } else if bytes.len() == 1 && bytes[0].is_ascii_digit() {
-                    key = Some(bytes[0] as i32);
+                } else {
+                    return None;
                 }
             }
         }
+    }
+    if mods.is_empty() {
+        return None;
     }
     key.map(|k| (mods, k))
 }
@@ -1933,6 +1953,11 @@ mod tests {
         assert_eq!(m2, vec![0x11, 0x10]);
         assert_eq!(k2, 'R' as i32);
         assert!(parse_hotkey("Ctrl+Alt+").is_none());
+        // A bare key or junk text must not parse, so it can never fire or look active.
+        assert!(parse_hotkey("C").is_none());
+        assert!(parse_hotkey("Ctrl+Alt+K").is_some());
+        assert!(parse_hotkey("Ctrl+Alt+F5").is_none());
+        assert!(parse_hotkey("Ctrl+Alt+KK").is_none());
     }
 
     #[test]

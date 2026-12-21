@@ -9,33 +9,30 @@ use crate::core::state::{linked_game_templates, normalize_exe, LinkedGame};
 use crate::driver::LogLevel;
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
-    // Razer Linked Games strip: GAMES is the selected green pill; DEVICES is a plain label.
-    // Wrapped left to right so the Views and Order controls never clip at 1280 width.
+    // Razer Linked Games strip: GAMES is the selected green pill label; DEVICES is a plain
+    // grey label; "All games" is a static filter label. This build has only one view, so
+    // none of these are clickable buttons (no dead buttons). Wrapped left to right so the
+    // Views and Order controls never clip at 1280 width.
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-        ui.add(
-            egui::Button::new(RichText::new("GAMES").size(11.5).strong().color(DARK_TEXT))
-                .fill(ACCENT)
-                .stroke(Stroke::NONE)
-                .corner_radius(14)
-                .min_size(egui::vec2(88.0, 28.0)),
-        );
-        ui.add(
-            egui::Button::new(RichText::new("DEVICES").size(11.5).color(Color32::from_rgb(175, 175, 175)))
-                .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::NONE)
-                .corner_radius(14)
-                .min_size(egui::vec2(88.0, 28.0)),
-        );
+        Frame::new()
+            .fill(ACCENT)
+            .corner_radius(14)
+            .inner_margin(Margin::symmetric(18, 6))
+            .show(ui, |ui| {
+                ui.label(RichText::new("GAMES").size(11.5).strong().color(DARK_TEXT));
+            });
+        ui.label(RichText::new("DEVICES").size(11.5).color(Color32::from_rgb(115, 115, 115)));
         ui.add_space(12.0);
         ui.label(RichText::new("Views").size(11.0).color(MUTED));
-        ui.add(
-            egui::Button::new(RichText::new("All games").size(11.5).color(TEXT))
-                .fill(SURFACE_2)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(4)
-                .min_size(egui::vec2(120.0, 28.0)),
-        );
+        Frame::new()
+            .fill(SURFACE_2)
+            .stroke(Stroke::new(1.0_f32, BORDER))
+            .corner_radius(4)
+            .inner_margin(Margin::symmetric(14, 6))
+            .show(ui, |ui| {
+                ui.label(RichText::new("All games").size(11.5).color(TEXT));
+            });
         ui.add_space(8.0);
         ui.label(RichText::new("Order").size(11.0).color(MUTED));
         if secondary_button(ui, "Drag to reorder · Sort A - Z").on_hover_text("Drag a card by its handle (⠿), or sort all games by name").clicked() {

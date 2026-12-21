@@ -8,17 +8,18 @@ use super::{Page, SynapsisApp};
 use crate::core::lighting::{quick_frame, render_effect};
 use crate::core::model::*;
 
-/// Chroma page strip: DASHBOARD selected green pill, other page names plain grey text.
+/// Chroma page strip: DASHBOARD is a selected-pill label (not a button), the other names
+/// are plain grey labels. Nothing here is clickable, so no dead button is shown.
 fn chroma_strip(ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(10.0, 4.0);
-        ui.add(
-            egui::Button::new(RichText::new("DASHBOARD").size(11.5).strong().color(DARK_TEXT))
-                .fill(ACCENT)
-                .stroke(Stroke::NONE)
-                .corner_radius(14)
-                .min_size(egui::vec2(96.0, 28.0)),
-        );
+        Frame::new()
+            .fill(ACCENT)
+            .corner_radius(14)
+            .inner_margin(Margin::symmetric(18, 6))
+            .show(ui, |ui| {
+                ui.label(RichText::new("DASHBOARD").size(11.5).strong().color(DARK_TEXT));
+            });
         ui.label(RichText::new("DEVICES & MODULES").size(11.5).strong().color(Color32::from_rgb(175, 175, 175)));
         ui.label(RichText::new("CHROMA APPS").size(11.5).strong().color(Color32::from_rgb(175, 175, 175)));
     });
@@ -225,7 +226,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     let p = &mut settings.lighting.effect.params;
                     let mut local_changed = false;
 
-                    if !matches!(kind, EffectKind::Off | EffectKind::Spectrum | EffectKind::Ripple | EffectKind::Fire | EffectKind::Wheel | EffectKind::Gradient | EffectKind::Sweep | EffectKind::Morph) {
+                    // PRIMARY COLOUR is shown only for effects that read color1 without their
+                    // own colour controls. Wave ignores colour, and Breathing and Starlight
+                    // render their own colour pickers below, so a picker here would be dead or
+                    // a duplicate.
+                    if matches!(kind, EffectKind::Static | EffectKind::Reactive) {
                         ui.label(label("PRIMARY COLOUR"));
                         ui.horizontal(|ui| {
                             if ui.color_edit_button_srgb(&mut p.color1).changed() {
@@ -255,11 +260,6 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                     if ui.color_edit_button_srgb(&mut p.color2).changed() {
                                         local_changed = true;
                                     }
-                                    if matches!(kind, EffectKind::Gradient | EffectKind::Sweep | EffectKind::Morph) {
-                                        if ui.checkbox(&mut p.two_colors, "Reverse / dual tone").changed() {
-                                            local_changed = true;
-                                        }
-                                    }
                                 }
                             });
                         }
@@ -282,15 +282,23 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             }
                         }
                         EffectKind::Reactive => {
-                            ui.label(label("REACTIVE COLOUR"));
-                            ui.horizontal(|ui| {
-                                if ui.color_edit_button_srgb(&mut p.color2).changed() {
-                                    local_changed = true;
-                                }
-                                if ui.checkbox(&mut p.two_colors, "Use primary colour").changed() {
-                                    local_changed = true;
-                                }
-                            });
+                            // Renderer: two_colors = true fades from primary (color1) to the
+                            // reactive colour (color2); false flashes the primary colour on a
+                            // dark rest colour. The reactive colour picker is only live when
+                            // the fade mode is on, so it is shown only then.
+                            if ui.checkbox(&mut p.two_colors, "Fade from primary colour to a reactive colour").changed() {
+                                local_changed = true;
+                            }
+                            if p.two_colors {
+                                ui.label(label("REACTIVE COLOUR"));
+                                ui.horizontal(|ui| {
+                                    if ui.color_edit_button_srgb(&mut p.color2).changed() {
+                                        local_changed = true;
+                                    }
+                                });
+                            } else {
+                                ui.label(note(ui, "Reactive flashes use the primary colour above."));
+                            }
                             ui.label(label("FADE LENGTH"));
                             let mut mode = p.reactive_mode;
                             if choice_chips(ui, &mut mode, &[
@@ -361,7 +369,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     } else if k64 {
                         "Kraken V4: Push sends frame #0 as a direct 9-LED RGB frame (0x0F/0x03), then the static effect (0xC0, mode 0x01) and brightness (0xC1) on collection 0xFF14. The first push on a new session also sends connect (0x02) and Force Chroma (0xE8). The app then streams a fresh direct frame every 40 ms (25 fps) on the held session, each logged with its timestamp, until the effect or a setting changes, you leave the page, or the app closes."
                     } else if kind.is_software_rendered() {
-                        "This effect is rendered in the app. Push sends custom-frame reports (75 LEDs on per-key keyboards, single-row frames on other layouts). Software effects default to full 100% brightness in the frame path."
+                        "This effect is rendered in the app. On keyboards and mice, Push sends only the Static base colour; per-key software frames are not sent. Headsets and mousepads use their device frame path."
                     } else {
                         "Hardware-native effect. Per-key keyboards, headsets and mousepads receive extended-matrix effect commands; mice and other devices receive standard-matrix commands."
                     };

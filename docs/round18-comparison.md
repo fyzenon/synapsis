@@ -25,7 +25,7 @@ Only one Razer device is present on this PC: Razer Kraken V4 (wired 0x056B; dong
 | Mic: microphone volume + mute, sidetone, mic EQ, voice clarity, high-pass, preview, ambient noise sensitivity, volume normalization; custom mic EQ | Built except custom mic EQ: the Kraken V4 rejects write 0x17 / read 0x05 (probe in Round 15). Razer's own app exposes only the three mic EQ presets on this model too. |
 | Lighting: Quick Effects / Advanced Effects pills, "Chroma Studio" label + "Chroma Effect 1" named effect dropdown, "App in use: Wallpaper Engine (Chroma Apps)" row | Quick effects list built in Round 18 (12 one-click chips). No named Studio scene dropdown on the device page, no "App in use" row (that status lives on Chroma Connect). |
 | Lighting: Switch Off Lighting card (display off / idle minutes slider 1..15) | Shown disabled in profile only; no switch-off command in the protocol. Razer's app sends a firmware lighting-off setting. |
-| Power: Wireless Power Saving 15..60 min slider | Shown; the command (0xAC) is dongle-link only and the dongle is unlinked on this PC, so it was never sent. |
+| Power: Wireless Power Saving 15..60 min slider | Shown on the device POWER tab; GET 0x2C reads the headset and SET 0xAC writes it on both wired 0x056B and dongle 0x056C. Proven live on wired in Round 24 (15 and 29 min accepted and read back, kept after restart); live dongle write still needs a linked headset. |
 | Demo: video cover | Static demo page; no video. |
 
 ### Chroma
@@ -57,7 +57,7 @@ Only one Razer device is present on this PC: Razer Kraken V4 (wired 0x056B; dong
 | Read-only scan, self-check / watch-check command line checks | Project diagnostics. |
 
 ## What is left before Synapsis can replace Razer Synapse on this PC
-1. Hardware commands that the Kraken V4 firmware does not answer: custom mic EQ (0x17/0x05), lighting switch-off / idle dim, DND, and wireless timeout 0xAC (needs the dongle linked).
+1. Hardware commands that the Kraken V4 firmware does not answer or that remain without a confirmed map: custom mic EQ (0x17/0x05), lighting switch-off / idle dim, and DND. Wireless timeout is no longer open on the wired headset (GET 0x2C / SET 0xAC proven live in Round 24); only a live dongle write needs a linked headset.
 2. Chroma Connect bridge (needs the Chroma SDK and third-party apps) and Chroma Apps priority page.
 3. Chroma Visualizer and Sensa HD pages (need audio-loop visualizer and a Sensa device).
 4. Studio drawing tools and playback start/end.

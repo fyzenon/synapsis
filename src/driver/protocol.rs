@@ -1453,8 +1453,23 @@ pub const K64_CMD_EDIT_EQ: u8 = 0x95;
 pub const K64_CMD_SET_MIC_EQ: u8 = 0x96;
 pub const K64_CMD_SET_SIDETONE_ENABLE: u8 = 0x98;
 pub const K64_CMD_SET_SIDETONE_LEVEL: u8 = 0x99;
-pub const K64_CMD_GET_WIRELESS_TIMEOUT: u8 = 0xAC;
+/// GET 0x2C reads the wireless power saving (auto power off) timeout in minutes.
+/// SET 0xAC writes it with selector 0x01 and the minutes value (`01 TO 00 00 00`; 0 = off,
+/// 15..=60 minutes). Live-verified 2026-12-21 on wired 0x056B: SET 0xAC 30 -> status 0x02 ->
+/// GET 0x2C = 0x1E; SET 0xAC 45 -> GET 0x2C = 0x2D; SET 0xAC 0 -> GET 0x2C = 0x00.
+/// The set frame matches the OpenRGB Kraken V4 capture (command 0xAC, data 01 TO 00 00 00).
+pub const K64_CMD_GET_WIRELESS_TIMEOUT: u8 = 0x2C;
 pub const K64_CMD_SET_WIRELESS_TIMEOUT: u8 = 0xAC;
+
+/// Decode the GET 0x2C reply: one byte, minutes. Valid values are 0 (off) or 15..=60.
+pub fn k64_decode_timeout_minutes(data: &[u8]) -> Option<u8> {
+    let m = *data.first()?;
+    if m == 0 || (15..=60).contains(&m) {
+        Some(m)
+    } else {
+        None
+    }
+}
 
 /// Firmware speaker EQ status frame: SET `0x9E`, selector `0x01`, value `0` off / `1` on.
 /// The matching GET `0x1E` returns the current status byte. Synapse calls this
@@ -1544,7 +1559,20 @@ mod k64_audio_tests {
         assert_eq!((K64_CMD_GET_SIDETONE_LEVEL, K64_CMD_SET_SIDETONE_LEVEL), (0x19, 0x99));
         assert_eq!((K64_CMD_GET_MIC_MUTE, K64_CMD_SET_MIC_MUTE), (0x55, 0xE9));
         assert_eq!((K64_CMD_GET_GAME_CHAT, K64_CMD_SET_GAME_CHAT), (0xE5, 0xE4));
-        assert_eq!(K64_CMD_GET_WIRELESS_TIMEOUT, K64_CMD_SET_WIRELESS_TIMEOUT);
+        // Wireless power saving timeout: GET 0x2C reads minutes; SET 0xAC writes 01 TO 00 00 00.
+        assert_eq!((K64_CMD_GET_WIRELESS_TIMEOUT, K64_CMD_SET_WIRELESS_TIMEOUT), (0x2C, 0xAC));
+        assert_eq!(k64_decode_timeout_minutes(&[0x1E]), Some(30));
+        assert_eq!(k64_decode_timeout_minutes(&[0x2D]), Some(45));
+        assert_eq!(k64_decode_timeout_minutes(&[0x00]), Some(0));
+        assert_eq!(k64_decode_timeout_minutes(&[0x0A]), None);
+        assert_eq!(k64_decode_timeout_minutes(&[]), None);
+        let t = k64_accessory_value_frame(2, 0x00, K64_CMD_SET_WIRELESS_TIMEOUT, 0x01, 30);
+        assert_eq!((t[6], t[9], t[10], t[11], t[12], t[13]), (0x05, 0x00, 0xAC, 0x00, 0x01, 0x1E));
+        assert_eq!(&t[14..17], &[0, 0, 0]);
+        assert_eq!(t[62], k64_checksum(&t));
+        let tw = k64_accessory_value_frame(3, 0x80, K64_CMD_SET_WIRELESS_TIMEOUT, 0x01, 45);
+        assert_eq!((tw[9], tw[10], tw[12], tw[13]), (0x80, 0xAC, 0x01, 0x2D));
+        assert_eq!(tw[62], k64_checksum(&tw));
         // Live wired reply for GET 0x15: signed band values.
         let read = k64_decode_eq_bands(&[0x01, 0x02, 0x01, 0xFE, 0x00, 0x02, 0x03, 0x01, 0x01, 0xFF]).expect("10-byte bands");
         assert_eq!(read, [1.0, 2.0, 1.0, -2.0, 0.0, 2.0, 3.0, 1.0, 1.0, -1.0]);

@@ -177,7 +177,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             }
                             let _ = i;
                         }
-                        ui.color_edit_button_srgb(&mut p.color);
+                        if ui.color_edit_button_srgb(&mut p.color).changed() {
+                            p_changed = true;
+                        }
                     });
                     ui.add_space(10.0);
                     divider(ui);

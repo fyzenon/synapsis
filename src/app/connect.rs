@@ -307,8 +307,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             kv_row(ui, "Partner app id", "MSI Mystic Light · 4E3B9618-DB98-4E59-B65E-E842C047F7C7");
             kv_row(ui, "Partner effect", if app.bridge_active { "Active: partner app wins, Synapsis relays its colours" } else { "None: Synapsis lighting is in control" });
             kv_row(ui, "Colour events received", &format!("{} (status events: {})", app.bridge_events, app.bridge_status_events));
-            kv_row(ui, "HID frames sent", &format!("{} -> {}", app.bridge_frames, if !app.bridge_target.is_empty() { "Razer Kraken V4 (Wired)" } else if app.bridge_active { "no wired Kraken V4" } else { "waiting for a partner effect" }));
-            kv_row(ui, "Target", if app.bridge_target.is_empty() { "Wired Kraken V4 (0x056B) when connected" } else { "Wired Kraken V4 (0x056B)" });
+            // The bridge only sends live frames to a wired 0x056B headset. Say so only when one is
+            // really connected; a remembered target key must not claim a wired target is present.
+            let wired_present = wired_target(app).is_some();
+            kv_row(ui, "HID frames sent", &format!("{} -> {}", app.bridge_frames, if wired_present { "Razer Kraken V4 (Wired)" } else if app.bridge_active { "no wired Kraken V4" } else { "waiting for a partner effect" }));
+            kv_row(ui, "Target", if wired_present { "Wired Kraken V4 (0x056B)" } else { "No wired Kraken V4 (0x056B) connected" });
             let fresh_age = app.bridge_last_event_at.map(|t| t.elapsed().as_secs_f32());
             kv_row(ui, "Last colour event", &match fresh_age {
                 Some(a) => format!("{a:.1} s ago"),

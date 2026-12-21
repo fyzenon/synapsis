@@ -153,6 +153,10 @@ fn start_visualizer(app: &mut SynapsisApp) {
         app.viz_error = Some(format!("{} is not a Kraken V4 model; the visualizer streams only to the wired Kraken V4.", dev.spec.name));
         return;
     }
+    if dev.spec.pid == 0x056C {
+        app.viz_error = Some("The wireless dongle does not take live streamed frames. Connect the USB cable (wired 0x056B) to use the visualizer.".into());
+        return;
+    }
     let lb = match crate::loopback::Loopback::start_seconds(2) {
         Some(lb) => lb,
         None => {
@@ -196,10 +200,18 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         .cloned();
     let viz_reason = if let Some(t) = &selected {
         app.lighting_push_disable_reason(&t.key, &t.spec, &crate::core::model::EffectSpec::preset(crate::core::model::EffectKind::Static), true)
+            .or_else(|| {
+                if !crate::driver::k64_pid_supported_pub(t.spec.pid) {
+                    Some(format!("{} is not a Kraken V4 model; the visualizer streams only to the wired Kraken V4 (USB 0x056B).", t.spec.name))
+                } else if t.spec.pid == 0x056C {
+                    Some("Only the wired Kraken V4 (USB 0x056B) takes live frames. Connect the USB cable to use the visualizer.".into())
+                } else {
+                    None
+                }
+            })
     } else {
         Some("No Razer lighting device is detected.".into())
     };
-    let wired_only = selected.as_ref().map(|t| !crate::driver::k64_pid_supported_pub(t.spec.pid) || t.spec.pid == 0x056C).unwrap_or(false);
 
     page_header(
         ui,
@@ -215,21 +227,23 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         card_heading_row(ui, "CHROMA VISUALIZER", "WASAPI loopback audio is split into 9 bands and pushed as real LED frames to the wired Kraken V4.");
         ui.add_space(4.0);
         let mut on = app.viz_on;
-        if razer_toggle(ui, &mut on, "Chroma Visualizer on") {
+        let can_toggle = viz_reason.is_none() || app.viz_on;
+        let toggle = ui.add_enabled_ui(can_toggle, |ui| razer_toggle(ui, &mut on, "Chroma Visualizer on"));
+        if toggle.inner {
             if on {
                 start_visualizer(app);
             } else {
                 app.stop_visualizer("switched off");
             }
         }
-        ui.add_space(2.0);
-        ui.label(note(ui, "The visualizer follows the default Windows playback endpoint (music, a video or a game). It streams at 25 fps to the wired Kraken V4 (USB 0x056B); the wireless dongle does not take live frames."));
         if let Some(reason) = &viz_reason {
+            if !can_toggle {
+                toggle.response.on_disabled_hover_text(reason);
+            }
             ui.label(RichText::new(format!("Visualizer is off: {reason}")).size(11.5).color(AMBER));
         }
-        if wired_only && viz_reason.is_none() {
-            ui.label(RichText::new("Only the wired Kraken V4 takes live frames. Connect the USB cable to use the visualizer.").size(11.5).color(AMBER));
-        }
+        ui.add_space(2.0);
+        ui.label(note(ui, "The visualizer follows the default Windows playback endpoint (music, a video or a game). It streams at 25 fps to the wired Kraken V4 (USB 0x056B); the wireless dongle does not take live frames."));
         ui.add_space(6.0);
         let names: Vec<(String, String)> = targets.iter().map(|d| (d.key.clone(), app.data.device_display_name(&d.key, &d.spec))).collect();
         ui.horizontal(|ui| {

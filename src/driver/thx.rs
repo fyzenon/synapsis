@@ -130,14 +130,21 @@ pub fn read_kraken_thx(pid: u16) -> Result<ThxState, String> {
 /// Write THX Spatial Audio and microphone enhancement settings through the THX V3 native API
 /// and compare every written value with a getter read-back from the same THX device.
 pub fn apply_kraken_thx(pid: u16, audio: &AudioSettings) -> Result<String, String> {
-    imp::apply(pid, audio, true)
+    imp::apply(pid, audio, true, true)
 }
 
 /// Write only the THX playback (render) controls and read them back. The capture endpoint is
 /// not bound and no microphone setter is called. Used by automatic queue/hotplug restore so
 /// opening the app never changes microphone state.
 pub fn apply_kraken_thx_render_only(pid: u16, audio: &AudioSettings) -> Result<String, String> {
-    imp::apply(pid, audio, false)
+    imp::apply(pid, audio, true, false)
+}
+
+/// Write only the THX capture (microphone) controls and read them back. No playback setter is
+/// called, so the Mic tab Apply button cannot change THX Spatial Audio, bass boost, sound
+/// normalization or voice clarity.
+pub fn apply_kraken_thx_capture_only(pid: u16, audio: &AudioSettings) -> Result<String, String> {
+    imp::apply(pid, audio, false, true)
 }
 
 /// Release the THX V3 device binding and unload the native library before process exit.
@@ -516,12 +523,13 @@ mod imp {
         Ok(state)
     }
 
-    pub fn apply(pid: u16, audio: &AudioSettings, include_mic: bool) -> Result<String, String> {
-        let dev = Device::open(pid, include_mic)?;
+    pub fn apply(pid: u16, audio: &AudioSettings, apply_render: bool, apply_capture: bool) -> Result<String, String> {
+        let dev = Device::open(pid, apply_capture)?;
         let cid = dev.cid.as_ptr();
         let api = &dev.api;
         let mut errors: Vec<String> = Vec::new();
 
+        if apply_render {
         let spatial = audio.spatial_audio;
         if !unsafe { (api.set_spatial)(cid, i32::from(spatial)) } {
             errors.push("SetRenderSpatialProcessing returned false".into());
@@ -582,7 +590,11 @@ mod imp {
             errors.push(format!("voice clarity level read-back {got_level}, expected {clarity_level}"));
         }
 
-        if include_mic {
+        if !errors.is_empty() {
+            return Err(format!("THX V3 API read-back failed: {}.", errors.join("; ")));
+        }
+        }
+        if apply_capture {
             let mic_clarity_enabled = audio.mic_voice_clarity;
             let mic_clarity_level = i32::from(audio.mic_voice_clarity_level.clamp(0, 100));
             if !unsafe { (api.set_mic_clarity_level)(cid, mic_clarity_level) } {
@@ -683,11 +695,25 @@ mod imp {
         if !errors.is_empty() {
             return Err(format!("THX V3 API read-back failed: {}.", errors.join("; ")));
         }
-        if include_mic {
-            let state = dev.state(true);
-            Ok(format!("THX V3 API applied and read back: {}.", state.summary()))
-        } else {
-            Ok(format!("THX V3 API playback controls applied and read back: {}.", dev.render_summary()))
+        match (apply_render, apply_capture) {
+            (true, true) => {
+                let state = dev.state(true);
+                Ok(format!("THX V3 API applied and read back: {}.", state.summary()))
+            }
+            (true, false) => Ok(format!("THX V3 API playback controls applied and read back: {}.", dev.render_summary())),
+            (false, true) => {
+                let state = dev.state(true);
+                Ok(format!(
+                    "THX V3 API microphone controls applied and read back: mic vocal clarity {} at {}/100; high-pass {} at {:.0} Hz; mic preview {}; noise cancellation {} at THX {}/60; mic normalization {} at {}/100; voice gate {} at {:.0} dB. Playback controls were not changed.",
+                    on_off(state.mic_voice_clarity_enabled), state.mic_voice_clarity_level,
+                    on_off(state.mic_highpass_enabled), state.mic_highpass_hz,
+                    on_off(state.mic_preview_enabled),
+                    on_off(state.noise_reduction_enabled), state.noise_reduction_level,
+                    on_off(state.normalization_enabled), state.normalization_level,
+                    on_off(state.voice_gate_enabled), state.voice_gate_db,
+                ))
+            }
+            (false, false) => Ok("No THX V3 controls were changed.".into()),
         }
     }
 }

@@ -1,0 +1,81 @@
+Round 24 proof - Kraken V4 wireless power saving timeout (GET 0x2C read, SET 0xAC write)
+Device: Razer Kraken V4 (Wired) 0x056B, flag 0x00 frames, report id 0x02, 64 bytes, checksum in byte 62.
+Live app (dist/synapsis.exe, temp data dir), wired headset only. Sentences below are exact log lines (trimmed).
+
+1. Probe (read-only) at startup, run 1: wired GET 0x2C = 00 (off)
+   Device probe: Razer Kraken V4 (Wired) 0x056B ... wireless timeout (0x2C) = 00 00 00 00 00 00 00 00 00 00 00 00 ...
+
+2. Open POWER tab: GET 0x2C (read only)
+   [00:42.082] TX Kraken read wireless power saving timeout (GET 0x2C) ... seq=0x62 data_size=0x04 checksum=0x48
+     frame=02 00 62 00 00 00 04 00 00 00 2c 00 00 00 00 00 ... 00 48 00
+   [00:42.091] RX Kraken read wireless power saving timeout (GET 0x2C) -> 51 data byte(s): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+     reply=02 02 62 00 00 00 05 00 80 80 2c 01 01 00 00 00 ...
+   [00:42.092] INFO Kraken wireless power saving timeout read: off (GET 0x2C).
+   [00:42.092] INFO Razer Kraken V4 (Wired): Power tab shows the headset value: wireless power saving timeout off (GET 0x2C).
+
+3. Click the toggle ON (UI sends 15 min): SET 0xAC selector 00 value 0F, reply status 0x02, GET 0x2C = 0F
+   [00:54.062] TX Kraken wireless power saving timeout (SET 0xAC) ... seq=0x63 data_size=0x05 checksum=0xc6
+     frame=02 00 63 00 00 00 05 00 00 00 ac 00 01 0f 00 00 ... 00 c6 00
+   [00:54.069] RX Kraken wireless power saving timeout (SET 0xAC) -> accepted (status 0x02).
+     reply=02 02 63 00 00 00 05 00 80 80 ac 01 01 00 00 00 ...
+   [00:54.070] TX Kraken verify wireless power saving timeout (GET 0x2C) ... seq=0x64 data_size=0x04 checksum=0x4e
+     frame=02 00 64 00 00 00 04 00 00 00 2c 00 00 00 00 00 ... 00 4e 00
+   [00:54.079] RX Kraken verify wireless power saving timeout (GET 0x2C) -> 51 data byte(s): 0f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+     reply=02 02 64 00 00 00 05 00 80 80 2c 01 01 0f 00 00 ...
+   [00:54.080] INFO Razer Kraken V4 (Wired): Wireless power saving timeout 15 min accepted by SET 0xAC (status 0x02) and verified by GET 0x2C.
+
+4. Drag the slider to 29: SET 0xAC selector 00 value 1D, reply status 0x02, GET 0x2C = 1D
+   [01:08.997] TX Kraken wireless power saving timeout (SET 0xAC) ... seq=0x65 data_size=0x05 checksum=0xd2
+     frame=02 00 65 00 00 00 05 00 00 00 ac 00 01 1d 00 00 ... 00 d2 00
+   [01:09.004] RX Kraken wireless power saving timeout (SET 0xAC) -> accepted (status 0x02).
+     reply=02 02 65 00 00 00 05 00 80 80 ac 01 01 00 00 00 ...
+   [01:09.005] TX Kraken verify wireless power saving timeout (GET 0x2C) ... seq=0x66 data_size=0x04 checksum=0x4c
+     frame=02 00 66 00 00 00 04 00 00 00 2c 00 00 00 00 00 ... 00 4c 00
+   [01:09.012] RX Kraken verify wireless power saving timeout (GET 0x2C) -> 51 data byte(s): 1d 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+     reply=02 02 66 00 00 00 05 00 80 80 2c 01 01 1d 00 00 ...
+   [01:09.012] INFO Razer Kraken V4 (Wired): Wireless power saving timeout 29 min accepted by SET 0xAC (status 0x02) and verified by GET 0x2C.
+   state.json after this change: "wireless_timeout_min": 29
+
+5. SOUND tab "Apply to headset" while timeout = 29: EQ + game/chat + THX/0x9E only, NO SET 0xAC
+   [02:02.055] TX Kraken EQ preset Game ... seq=0x67 data_size=0x05 checksum=0xf5
+     frame=02 00 67 00 00 00 05 00 00 00 93 00 01 07 ... -> accepted (status 0x02)
+   [02:02.069] TX Kraken game/chat balance ... seq=0x68 data_size=0x05 checksum=0x80
+     frame=02 00 68 00 00 00 05 00 00 00 e4 00 01 0a ... -> accepted (status 0x02)
+   [02:03.387] INFO Razer Kraken V4 (Wired): THX V3 API playback controls applied and read back: THX V3 render controls ... THX Spatial Audio on; bass boost off at 55/100; ...
+   [02:03.421] INFO Razer Kraken V4 (Wired): Firmware speaker EQ status off verified by GET 0x1E.
+   SET 0xAC TX frames in the run-1 log: 2 (15 min at 00:54.062 and 29 min at 01:08.997) before Apply; 0 after Apply.
+   state.json after Apply: "wireless_timeout_min": 29 (not overwritten).
+
+6. POWER tab "Read from headset": GETs only, no value written
+   [00:51.089]..[00:51.159] TX Kraken read EQ preset, read EQ bands, read mic EQ preset, read headset mic mute,
+     read sidetone enable, read sidetone level, read game/chat balance, read wireless timeout (GET 0x2C),
+     read firmware speaker EQ status. No SET frame is logged in this interval.
+   [00:51.167] INFO Kraken audio read (GET only): EQ Game, ... mic EQ Mic boost, headset mic mute off, sidetone off at 8/15 ...
+   [00:52.282] INFO Razer Kraken V4 (Wired): Headset read (GET only, no value written): EQ Game, ... wireless power saving timeout 29 min ...
+
+7. Reopen app (run 2) with the same data folder: device kept 29 min; UI reads and shows 29
+   Run 2 probe: wireless timeout (0x2C) = 1d 00 00 00 00 00 00 00 00 00 00 00 00 ...
+   [00:20.324] TX Kraken read wireless power saving timeout (GET 0x2C) ... frame=02 00 62 00 00 00 04 00 00 00 2c 00 00 00 00 00 ...
+   [00:20.331] RX Kraken read wireless power saving timeout (GET 0x2C) ... reply=02 02 62 00 00 00 05 00 80 80 2c 01 01 1d ...
+   [00:20.332] INFO Kraken wireless power saving timeout read: 29 min (GET 0x2C).
+   [00:20.332] INFO Razer Kraken V4 (Wired): Power tab shows the headset value: wireless power saving timeout 29 min (GET 0x2C).
+   (Screenshot: screenshots/round24-reopen-power-29min.png)
+
+8. Restore toggle OFF: SET 0xAC selector 00 value 00, reply status 0x02, GET 0x2C = 00 (device left as found)
+   [00:53.684] TX Kraken wireless power saving timeout (SET 0xAC) seq=0x6c data_size=0x05 checksum=0xc6
+     frame=02 00 6c 00 00 00 05 00 00 00 ac 00 01 00 00 00 ... 00 c6 00
+   [00:53.692] RX Kraken wireless power saving timeout (SET 0xAC) -> accepted (status 0x02).
+   [00:53.692] TX Kraken verify wireless power saving timeout (GET 0x2C) ... -> reply=02 02 6d 00 00 00 05 00 80 80 2c 01 01 00 ...
+   [00:53.699] INFO Razer Kraken V4 (Wired): Wireless power saving timeout off accepted by SET 0xAC (status 0x02) and verified by GET 0x2C.
+   state.json after restore: "wireless_timeout_min": 0
+
+9. MIC tab "Apply to headset": microphone writes only, no playback/threshold/timeout writes
+   [01:17.576] TX Kraken mic EQ preset frame=02 00 6e 00 00 00 05 00 00 00 96 00 01 01 ...
+   [01:17.587] TX Kraken sidetone level frame=02 00 6f 00 00 00 05 00 00 00 99 00 01 08 ...
+   [01:17.599] TX Kraken sidetone enable frame=02 00 70 00 00 00 05 00 00 00 98 00 01 00 ...
+   [01:17.607] TX Kraken headset mic mute frame=02 00 71 00 00 00 05 00 00 00 e9 00 01 00 ...
+   [01:17.615]..[01:17.701] GET read-backs only: read EQ preset 0x13, read EQ bands 0x15, read mic EQ 0x16, read mic mute 0x55,
+     read sidetone enable 0x18, read sidetone level 0x19, read game/chat 0xE5, read wireless timeout 0x2C, read speaker EQ status 0x1E.
+   [01:17.743] INFO Razer Kraken V4 (Wired): THX V3 API microphone controls applied and read back: ... Playback controls were not changed.
+   No TX Kraken EQ preset / custom EQ / game/chat balance / speaker EQ status (0x9E) / wireless power saving timeout (SET 0xAC) write in this interval.
+   Toast: "Microphone audio sent (4 reports, 64-byte Kraken frame): ... playback EQ, game/chat balance and the wireless power saving timeout were not written."

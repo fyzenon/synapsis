@@ -87,7 +87,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         }
         ui.label(RichText::new("DEVICE").size(10.0).strong().color(MUTED));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if primary_button_with(ui, "Save · push studio frame", !push_blocked, &push_reason_text).clicked() {
+            if primary_button_with(ui, "Push studio frame", !push_blocked, &push_reason_text).clicked() {
                 push_clicked = true;
             }
         });
@@ -120,6 +120,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
                 if tool != old_tool {
                     app.studio_tool = tool;
+                    // A half-finished Line/Rect start must not carry over to the next tool.
+                    app.studio_shape_start = None;
                 }
                 ui.label(RichText::new("|").size(13.0).color(BORDER));
                 ui.label(label("BRUSH"));
@@ -624,17 +626,61 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             layer.effect = EffectSpec::preset(kind);
                             ch = true;
                         }
-                        if !layer.effect.kind.is_software_rendered() {
+                        // Colour pickers follow what the renderer reads for each effect: no
+                        // picker for effects that ignore colour, one for effects that read only
+                        // colour 1, two for Ripple/Fire/Gradient/Sweep/Morph, and an optional
+                        // second colour for Breathing/Reactive/Starlight when Two colours is on.
+                        let fx_kind = layer.effect.kind;
+                        let uses_colour1 = matches!(
+                            fx_kind,
+                            EffectKind::Static
+                                | EffectKind::Breathing
+                                | EffectKind::Reactive
+                                | EffectKind::Starlight
+                                | EffectKind::Ripple
+                                | EffectKind::Fire
+                                | EffectKind::Gradient
+                                | EffectKind::Sweep
+                                | EffectKind::Morph
+                        );
+                        let uses_two = matches!(
+                            fx_kind,
+                            EffectKind::Ripple | EffectKind::Fire | EffectKind::Gradient | EffectKind::Sweep | EffectKind::Morph
+                        );
+                        let optional_two = matches!(
+                            fx_kind,
+                            EffectKind::Breathing | EffectKind::Reactive | EffectKind::Starlight
+                        );
+                        if uses_colour1 {
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
+                                ui.label(label("COLOUR 1"));
                                 if ui.color_edit_button_srgb(&mut layer.effect.params.color1).changed() {
                                     ch = true;
                                 }
-                                if ui.color_edit_button_srgb(&mut layer.effect.params.color2).changed() {
+                                if uses_two {
+                                    ui.label(label("COLOUR 2"));
+                                    if ui.color_edit_button_srgb(&mut layer.effect.params.color2).changed() {
+                                        ch = true;
+                                    }
+                                }
+                            });
+                        }
+                        if optional_two {
+                            ui.horizontal(|ui| {
+                                if ui.checkbox(&mut layer.effect.params.two_colors, "Two colours").changed() {
                                     ch = true;
                                 }
-                                ui.label(RichText::new("colour 1 / colour 2").size(11.0).color(MUTED));
+                                if layer.effect.params.two_colors {
+                                    ui.label(label("COLOUR 2"));
+                                    if ui.color_edit_button_srgb(&mut layer.effect.params.color2).changed() {
+                                        ch = true;
+                                    }
+                                }
                             });
+                        }
+                        if !uses_colour1 {
+                            ui.label(note(ui, &format!("{} uses fixed colours or brightness only; it has no colour picker.", fx_kind.label())));
                         }
                         ui.add_space(2.0);
                         ui.label(label("BLEND MODE"));

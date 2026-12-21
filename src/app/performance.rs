@@ -8,35 +8,23 @@ use super::widgets::*;
 use super::{DeviceDetailTab, Page, SynapsisApp};
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
-    // Cortex second-bar style strip: GAME BOOSTER is selected, the other labels are page chrome
-    // for tools this clean-room build does not implement (no dead buttons).
+    // Cortex second-bar style strip: plain labels (not buttons). Only Game Booster exists in
+    // this build; System Clean, Speed Up, Defrag and My Rig are not implemented, so they are
+    // shown as plain disabled text and cannot be clicked like dead buttons.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-        for (label_text, selected) in [
-            ("GAME BOOSTER", true),
-            ("SYSTEM CLEAN", false),
-            ("SPEED UP", false),
-            ("DEFRAG", false),
-            ("MY RIG", false),
-        ] {
-            if selected {
-                ui.add(
-                    egui::Button::new(RichText::new(label_text).size(11.5).strong().color(DARK_TEXT))
-                        .fill(ACCENT)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(14)
-                        .min_size(egui::vec2(0.0, 28.0)),
-                );
-            } else {
-                ui.add(
-                    egui::Button::new(RichText::new(label_text).size(11.5).color(Color32::from_rgb(175, 175, 175)))
-                        .fill(Color32::TRANSPARENT)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(14)
-                        .min_size(egui::vec2(0.0, 28.0)),
-                );
-            }
-        }
+        egui::Frame::new()
+            .fill(ACCENT)
+            .corner_radius(14)
+            .inner_margin(egui::Margin::symmetric(14, 6))
+            .show(ui, |ui| {
+                ui.label(RichText::new("GAME BOOSTER").size(11.5).strong().color(DARK_TEXT));
+            });
+        ui.label(RichText::new("SYSTEM CLEAN").size(11.5).color(Color32::from_rgb(115, 115, 115)));
+        ui.label(RichText::new("SPEED UP").size(11.5).color(Color32::from_rgb(115, 115, 115)));
+        ui.label(RichText::new("DEFRAG").size(11.5).color(Color32::from_rgb(115, 115, 115)));
+        ui.label(RichText::new("MY RIG").size(11.5).color(Color32::from_rgb(115, 115, 115)));
+        ui.label(note(ui, "Only Game Booster is in this build; the grey names are not tools."));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if secondary_button(ui, "Open Devices").clicked() {
                 app.navigate(Page::Devices);
@@ -46,9 +34,15 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.add_space(8.0);
 
     let game = app.engine.game_running().map(|s| s.to_string());
-    let devices: Vec<(String, String, u16, u32, String)> = app
-        .devices
+    let listed = app.listed_devices();
+    let heading_count = listed.iter().filter(|d| crate::driver::k64_pid_supported(d.spec.pid)).count();
+    let kraken_audio_present = heading_count > 0;
+    // Only devices with real DPI or polling controls are performance devices. Kraken V4
+    // headsets have no performance tab, so they are not listed as "ready for performance
+    // tuning" and no button sends the user to a tab that is hidden for them.
+    let devices: Vec<(String, String, u16, u32, String)> = listed
         .iter()
+        .filter(|d| !crate::driver::k64_pid_supported(d.spec.pid))
         .map(|d| {
             let s = app.data.settings_for_device_ref(&d.key, &d.spec);
             let dpi = s.performance.dpi_stages.get(s.performance.active_dpi_stage).copied().unwrap_or(1600);
@@ -70,12 +64,14 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         .inner_margin(Margin::same(22))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let status_line = if devices.is_empty() {
+            let status_line = if devices.is_empty() && listed.is_empty() {
                 "No Razer device detected yet".to_string()
+            } else if devices.is_empty() {
+                "No device with DPI or polling controls detected".to_string()
             } else if devices.len() == 1 {
-                "1 device ready for performance tuning".to_string()
+                "1 device with DPI or polling controls".to_string()
             } else {
-                format!("{} devices ready for performance tuning", devices.len())
+                format!("{} devices with DPI or polling controls", devices.len())
             };
             ui.label(RichText::new(status_line).size(21.0).strong().color(TEXT));
             ui.add_space(2.0);
@@ -84,7 +80,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ));
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
-                badge(ui, "LIVE", ACCENT);
+                let live_now = app.engine.safety.mode() == crate::driver::EngineMode::LiveArmed;
+                if live_now {
+                    badge(ui, "LIVE", ACCENT);
+                } else {
+                    badge(ui, "SIMULATION", AMBER);
+                }
                 badge(ui, if app.engine.synapse_running() { "SYNAPSE RUNNING" } else { "SYNAPSE CLOSED" }, MUTED);
                 badge(ui, &match &game { Some(g) => format!("GAME: {g}"), None => "NO GAME DETECTED".into() }, if game.is_some() { AMBER } else { ACCENT });
             });
@@ -98,7 +99,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             card_heading_row(ui, "DEVICE PERFORMANCE SETTINGS", "Each detected Razer device keeps its DPI stages and polling rate in the active profile. Open a device to edit and push those settings.");
             ui.add_space(6.0);
             if devices.is_empty() {
-                ui.label(body("No Razer device detected. Connect a device and press Rescan HID on Devices."));
+                ui.label(body(if kraken_audio_present {
+                    "Only Kraken V4 audio headset(s) are present. Kraken V4 has no DPI or polling controls; audio controls are on the Audio tab under Devices."
+                } else {
+                    "No device with DPI or polling controls detected. Connect a keyboard or mouse and press Rescan HID on Devices."
+                }));
+            } else if kraken_audio_present {
+                ui.label(note(ui, &format!("{} Kraken V4 audio headset(s) are not listed here: they have no DPI or polling controls.", heading_count)));
             }
             let mut open_key: Option<String> = None;
             for (key, name, pid, dpi, line) in &devices {
@@ -141,7 +148,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ));
             ui.add_space(8.0);
             kv_row(ui, "Process watch", match &game { Some(g) => g.as_str(), None => "No linked game or fullscreen app detected" });
-            kv_row(ui, "Windows audio endpoints", if app.data.settings.audio_guard { "Blocked by Audio Guard" } else { "Available on Kraken V4 Audio tab" });
+            kv_row(ui, "Windows audio endpoints", if app.data.settings.audio_guard { "Blocked by Audio Guard" } else if kraken_audio_present { "Available on Kraken V4 Audio tab" } else { "No Kraken V4 audio headset detected" });
             ui.add_space(10.0);
             if secondary_button(ui, "Open Driver Lab").clicked() {
                 app.navigate(Page::DriverLab);

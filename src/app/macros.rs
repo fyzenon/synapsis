@@ -113,8 +113,26 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let mut delete_macro = false;
     let mut live_clicked = false;
     let mut stop_live = false;
-    let mut preview_toggle = false;
+    let mut preview_restart = false;
+    let mut preview_stop = false;
     let mut record_toggle = false;
+    let mut name_editing = false;
+    if matches!(m.repeat, RepeatMode::HoldToRepeat | RepeatMode::Toggle) {
+        // Hold/Toggle need a hardware trigger this build does not have. Move an older saved
+        // value to Repeat N times so the dropdown only shows modes that really work.
+        m.repeat = RepeatMode::RepeatCount;
+        changed = true;
+    }
+    let invalid_step: Option<(usize, String)> = m.events.iter().enumerate().find_map(|(i, ev)| match &ev.kind {
+        MacroEventKind::KeyTap(k) | MacroEventKind::KeyDown(k) | MacroEventKind::KeyUp(k) => {
+            if crate::core::macro_engine::parse_keystroke(k).is_none() {
+                Some((i, k.clone()))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    });
 
     ui.horizontal_top(|ui| {
         // --- Macro library -----------------------------------------------------
@@ -168,9 +186,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     });
                     ui.add_space(4.0);
                     ui.label(label("NAME"));
-                    if ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(f32::INFINITY)).changed() {
+                    let name_resp = ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(f32::INFINITY));
+                    if name_resp.changed() {
                         changed = true;
                     }
+                    // An empty name is kept only while the name field has focus; it is replaced
+                    // with "Unnamed Macro" when focus leaves, not on every keystroke.
+                    name_editing = name_resp.has_focus();
                     ui.label(label("DESCRIPTION"));
                     if ui.add(egui::TextEdit::singleline(&mut m.description).hint_text("What does this macro do?").desired_width(f32::INFINITY)).changed() {
                         changed = true;
@@ -190,7 +212,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                 changed = true;
                             }
                         }
-                        ui.color_edit_button_srgb(&mut m.color);
+                        if ui.color_edit_button_srgb(&mut m.color).changed() {
+                            changed = true;
+                        }
                     });
                     ui.add_space(2.0);
                     ui.horizontal_wrapped(|ui| {
@@ -267,6 +291,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     let game_running = app.engine.game_running().map(|s| s.to_string());
                     let live_block_reason: Option<String> = if m.events.is_empty() {
                         Some("Add at least one event to play live.".into())
+                    } else if let Some((i, k)) = &invalid_step {
+                        Some(format!("Step {} has an invalid key '{}'. Use A, Enter, ArrowUp, F4 or a chord like Ctrl+C.", i + 1, k.trim()))
                     } else if let Some(game) = &game_running {
                         Some(format!("Play live is blocked while {game} runs. Nothing is sent."))
                     } else {
@@ -274,10 +300,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     };
                     ui.horizontal_wrapped(|ui| {
                         if primary_button_with(ui, if app.macro_play_started.is_some() { "Restart preview" } else { "Preview playback" }, !m.events.is_empty(), "Add at least one event to preview playback.").clicked() {
-                            preview_toggle = true;
+                            preview_restart = true;
                         }
                         if app.macro_play_started.is_some() && secondary_button(ui, "Stop preview").clicked() {
-                            preview_toggle = true;
+                            preview_stop = true;
                         }
                         let live_resp = secondary_button_with(ui, "Play live", live_block_reason.is_none(), live_block_reason.as_deref().unwrap_or(""));
                         let live_resp = if live_block_reason.is_none() {
@@ -305,6 +331,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     if m.events.is_empty() {
                         ui.add_space(4.0);
                         ui.label(RichText::new("Preview playback and Play live are disabled: add at least one event first.").size(11.5).strong().color(AMBER));
+                    }
+                    if let Some((i, k)) = &invalid_step {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(format!("Step {} has an invalid key '{}'. It would stop live playback, so Play live is disabled. Use a key name such as A, Enter, ArrowUp, F4 or a chord such as Ctrl+C.", i + 1, k.trim())).size(11.5).strong().color(AMBER));
                     }
                     if let Some(game) = &game_running {
                         ui.add_space(4.0);
@@ -476,21 +506,28 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.label(RichText::new("delay").size(11.0).color(MUTED));
                         ui.add(DragValue::new(&mut app.macro_new_delay).range(0..=600_000).speed(5).suffix(" ms"));
                         if secondary_button(ui, "+ Add step").clicked() {
-                            let kind = match nk {
-                                0 => MacroEventKind::KeyTap(app.macro_new_key.clone()),
-                                1 => MacroEventKind::KeyDown(app.macro_new_key.clone()),
-                                2 => MacroEventKind::KeyUp(app.macro_new_key.clone()),
-                                3 => MacroEventKind::MouseClick(MacroButton::all()[app.macro_new_button.min(4)]),
-                                4 => MacroEventKind::MouseDown(MacroButton::all()[app.macro_new_button.min(4)]),
-                                5 => MacroEventKind::MouseUp(MacroButton::all()[app.macro_new_button.min(4)]),
-                                6 => MacroEventKind::MouseMove(app.macro_new_x, app.macro_new_y),
-                                7 => MacroEventKind::Scroll(app.macro_new_x),
-                                8 => MacroEventKind::Delay,
-                                _ => MacroEventKind::Text(app.macro_new_text.clone()),
-                            };
-                            m.events.push(MacroEvent::new(app.macro_new_delay, kind));
-                            changed = true;
-                            app.info(format!("Added step: {}", KIND_LABELS[nk]));
+                            if matches!(nk, 0 | 1 | 2) && crate::core::macro_engine::parse_keystroke(&app.macro_new_key).is_none() {
+                                app.err(format!(
+                                    "Step not added: '{}' is not a valid key or chord. Use a key name such as A, Enter, ArrowUp, F4 or a chord such as Ctrl+C.",
+                                    app.macro_new_key.trim()
+                                ));
+                            } else {
+                                let kind = match nk {
+                                    0 => MacroEventKind::KeyTap(app.macro_new_key.clone()),
+                                    1 => MacroEventKind::KeyDown(app.macro_new_key.clone()),
+                                    2 => MacroEventKind::KeyUp(app.macro_new_key.clone()),
+                                    3 => MacroEventKind::MouseClick(MacroButton::all()[app.macro_new_button.min(4)]),
+                                    4 => MacroEventKind::MouseDown(MacroButton::all()[app.macro_new_button.min(4)]),
+                                    5 => MacroEventKind::MouseUp(MacroButton::all()[app.macro_new_button.min(4)]),
+                                    6 => MacroEventKind::MouseMove(app.macro_new_x, app.macro_new_y),
+                                    7 => MacroEventKind::Scroll(app.macro_new_x),
+                                    8 => MacroEventKind::Delay,
+                                    _ => MacroEventKind::Text(app.macro_new_text.clone()),
+                                };
+                                m.events.push(MacroEvent::new(app.macro_new_delay, kind));
+                                changed = true;
+                                app.info(format!("Added step: {}", KIND_LABELS[nk]));
+                            }
                         }
                     });
                 });
@@ -499,7 +536,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     // Commit editor changes before side effects that read stored macros.
     if changed {
-        if m.name.trim().is_empty() {
+        if !name_editing && m.name.trim().is_empty() {
             m.name = "Unnamed Macro".into();
         }
         if let Some(slot) = app.data.macros.iter_mut().find(|x| x.id == sel_id) {
@@ -508,12 +545,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         app.dirty();
     }
 
-    if preview_toggle {
-        if app.macro_play_started.is_some() {
-            app.macro_play_started = None;
-        } else {
-            app.macro_play_started = Some(std::time::Instant::now());
-        }
+    // Restart preview restarts the animation; Stop preview stops it. They are separate actions.
+    if preview_stop {
+        app.macro_play_started = None;
+    }
+    if preview_restart {
+        app.macro_play_started = Some(std::time::Instant::now());
     }
     if record_toggle {
         app.macro_recording = !app.macro_recording;

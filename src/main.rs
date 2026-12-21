@@ -862,8 +862,21 @@ fn self_check() -> bool {
         && K64_CMD_GET_GAME_CHAT == 0xE5
         && K64_CMD_GET_EQ_PRESET == 0x13
         && K64_CMD_GET_MIC_MUTE == 0x55
-        && K64_CMD_GET_WIRELESS_TIMEOUT == 0xAC;
-    check(&mut results, audio_extra, "Kraken V4 confirmed audio controls: game/chat 0xE5/0xE4, mic mute 0x55/0xE9, GET 0xAC timeout, EQ band decode");
+        && K64_CMD_GET_WIRELESS_TIMEOUT == 0x2C
+        && K64_CMD_SET_WIRELESS_TIMEOUT == 0xAC
+        && k64_decode_timeout_minutes(&[0x1E]) == Some(30)
+        && k64_decode_timeout_minutes(&[0x2D]) == Some(45)
+        && k64_decode_timeout_minutes(&[0x00]) == Some(0)
+        && k64_decode_timeout_minutes(&[0x0A]) == None;
+    let timeout_frame = k64_accessory_value_frame(2, 0x00, K64_CMD_SET_WIRELESS_TIMEOUT, 0x01, 30);
+    let timeout_frame_dongle = k64_accessory_value_frame(3, 0x80, K64_CMD_SET_WIRELESS_TIMEOUT, 0x01, 0);
+    let timeout_frames_ok = &timeout_frame[10..17] == [0xAC, 0x00, 0x01, 30, 0, 0, 0]
+        && timeout_frame[9] == 0x00
+        && timeout_frame[62] == k64_checksum(&timeout_frame)
+        && &timeout_frame_dongle[10..17] == [0xAC, 0x00, 0x01, 0, 0, 0, 0]
+        && timeout_frame_dongle[9] == 0x80
+        && timeout_frame_dongle[62] == k64_checksum(&timeout_frame_dongle);
+    check(&mut results, audio_extra && timeout_frames_ok, "Kraken V4 confirmed audio controls: game/chat 0xE5/0xE4, mic mute 0x55/0xE9, wireless timeout GET 0x2C / SET 0xAC (01 TO 00 00 00) frames, EQ band decode");
     let fw_eq_off = k64_speaker_eq_status_frame(1, 0x00, false);
     let fw_eq_on = k64_speaker_eq_status_frame(2, 0x80, true);
     let thx_ok = fw_eq_off[6] == 0x05
@@ -1016,18 +1029,32 @@ fn self_check() -> bool {
                         && rb.sidetone_enabled == Some(false)
                         && rb.sidetone_level == Some(8)
                         && rb.game_chat == Some(10)
-                        && rb.wireless_timeout.is_none()
+                        && rb.wireless_timeout == Some(0)
                         && rb.speaker_eq_status == Some(true)
                         && rb.summary().contains("game/chat 10/20")
+                        && rb.summary().contains("wireless timeout off")
                         && rb.summary().contains("firmware speaker EQ status on (HID 0x1E)")
                 })
                 .unwrap_or(false)
         })
         .unwrap_or(false);
+    let timeout_cmd_ok = kraken_spec
+        .as_ref()
+        .map(|s| {
+            let set = engine.set_kraken64_wireless_timeout(s, 30, None, &data);
+            let off = engine.set_kraken64_wireless_timeout(s, 0, None, &data);
+            set.as_deref().map(|m| m.contains("SET 0xAC") && m.contains("30 min")).unwrap_or(false)
+                && off.as_deref().map(|m| m.contains("off")).unwrap_or(false)
+                && !engine
+                    .apply_kraken64_audio(s, &AudioSettings::default(), None, &data)
+                    .map(|m| m.contains("wireless timeout"))
+                    .unwrap_or(true)
+        })
+        .unwrap_or(false);
     let mut guard_data = data.clone();
     guard_data.settings.audio_guard = true;
     let endpoint_gate = engine.audio_endpoint_block(&guard_data).is_some();
-    check(&mut results, audio_ok && audio_read_ok && endpoint_gate, "Kraken V4 audio commands simulate without hardware; GET read returns device values; Audio Guard blocks Windows endpoint access");
+    check(&mut results, audio_ok && audio_read_ok && timeout_cmd_ok && endpoint_gate, "Kraken V4 audio commands simulate without hardware; GET read returns device values (including GET 0x2C timeout); timeout SET 0xAC is its own write path; Audio Guard blocks Windows endpoint access");
     let check_macro = synapsis::core::macro_engine::MacroDef::new("self-check-macro", "Self-check macro");
     let macro_block = engine.play_macro_live(&check_macro, &data).is_err();
     check(&mut results, macro_block, "live macro playback is refused when live mode is off");

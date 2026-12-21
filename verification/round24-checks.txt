@@ -1,0 +1,33 @@
+Round 24 checks - final build dist/synapsis.exe (sha256 bd23076e892415fef465b0366b6f67334912c3f1582a2dacdae5036e96808100, 12596736 bytes)
+
+=== cargo test --release ===
+test result: ok. 132 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== dist/synapsis.exe --self-check ===
+  [PASS] live mode works with Razer Synapse running; optional pause-in-games and Audio Guard switches block only when ON
+34 passed, 0 failed
+
+=== dist/synapsis.exe --watch-check ===
+Synapsis 0.1.0 - hotplug watch check (synthetic WM_DEVICECHANGE events delivered to the HID device-watch window)
+  [PASS] HID device-watch window is armed for device-interface notifications
+  [PASS] synthetic arrival event (DBT_DEVICEARRIVAL) was received by the watcher window
+  [PASS] synthetic removal event (DBT_DEVICEREMOVECOMPLETE) was received by the watcher window
+3 passed, 0 failed
+
+=== dist/synapsis.exe --probe-devices (summary) ===
+probe exit=0
+=== Device: Razer Kraken V4 (Wired) 0x056B ===
+  [ANSWER] wireless timeout (cmd 0x2C): 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 0
+  Tabs from probe: [Lighting, Audio, Mic, Info]
+=== Device: Razer Kraken V4 0x056C ===
+  Tabs from probe: [Info]
+
+=== dist/synapsis.exe --handle-loop-check ===
+Synapsis 0.1.0 - live device handle loop check (300 opens/closes with a real push)
+Device: Razer Kraken V4 (Wired) 0x056B (\\?\hid#vid_1532&pid_056b&mi_05&col04#9&3ff7c0e&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030})
+Iterations: 300; pushes passed: 300; push failures: 0
+Process handles before: 158; after: 158; delta: 0
+PASS: no push failure and no handle leak.
+handle exit=0

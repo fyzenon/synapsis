@@ -46,23 +46,18 @@ fn card_gap(ui: &mut egui::Ui) {
 }
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
-    // Razer Settings strip: SYN PASE is the selected green pill; GENERAL is plain label chrome.
+    // Razer Settings strip: plain labels (not buttons) because this build has one Settings tab.
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-        ui.add(
-            egui::Button::new(RichText::new("SYNAPSE").size(11.5).strong().color(DARK_TEXT))
-                .fill(ACCENT)
-                .stroke(Stroke::NONE)
-                .corner_radius(14)
-                .min_size(egui::vec2(96.0, 28.0)),
-        );
-        ui.add(
-            egui::Button::new(RichText::new("GENERAL").size(11.5).color(Color32::from_rgb(175, 175, 175)))
-                .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::NONE)
-                .corner_radius(14)
-                .min_size(egui::vec2(96.0, 28.0)),
-        );
+        egui::Frame::new()
+            .fill(ACCENT)
+            .corner_radius(14)
+            .inner_margin(egui::Margin::symmetric(18, 6))
+            .show(ui, |ui| {
+                ui.label(RichText::new("SYNAPSE").size(11.5).strong().color(DARK_TEXT));
+            });
+        ui.add_space(8.0);
+        ui.label(RichText::new("GENERAL").size(11.5).color(Color32::from_rgb(175, 175, 175)));
     });
     ui.add_space(10.0);
 

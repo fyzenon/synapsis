@@ -843,10 +843,14 @@ fn dispatch(inputs: &[INPUT]) -> Result<(), String> {
 fn vk_for_name(name: &str) -> Option<u16> {
     let upper = name.trim().to_ascii_uppercase();
     let vk = match upper.as_str() {
-        "CTRL" | "CONTROL" | "LCTRL" | "LEFT CTRL" => 0x11,
-        "SHIFT" | "LSHIFT" | "LEFT SHIFT" => 0x10,
-        "ALT" | "LALT" | "LEFT ALT" => 0x12,
-        "WIN" | "META" | "LWIN" | "LEFT META" | "LEFT WIN" => 0x5B,
+        "CTRL" | "CONTROL" | "LCTRL" | "LEFT CTRL" | "LEFTCTRL" => 0x11,
+        "SHIFT" | "LSHIFT" | "LEFT SHIFT" | "LEFTSHIFT" => 0x10,
+        "ALT" | "LALT" | "LEFT ALT" | "LEFTALT" => 0x12,
+        "WIN" | "META" | "LWIN" | "LEFT META" | "LEFT WIN" | "LEFTMETA" => 0x5B,
+        "RIGHTSHIFT" | "RIGHT SHIFT" | "RSHIFT" => 0xA1,
+        "RIGHTCTRL" | "RIGHT CTRL" | "RCTRL" => 0xA3,
+        "RIGHTALT" | "RIGHT ALT" | "RALT" | "ALTGR" => 0xA5,
+        "RIGHTMETA" | "RIGHT META" | "RIGHT WIN" | "RWIN" => 0x5C,
         "ENTER" | "RETURN" => 0x0D,
         "ESC" | "ESCAPE" => 0x1B,
         "SPACE" | "SPACEBAR" => 0x20,
@@ -858,10 +862,10 @@ fn vk_for_name(name: &str) -> Option<u16> {
         "END" => 0x23,
         "PAGEUP" | "PAGE UP" | "PGUP" => 0x21,
         "PAGEDOWN" | "PAGE DOWN" | "PGDN" => 0x22,
-        "UP" | "ARROW UP" => 0x26,
-        "DOWN" | "ARROW DOWN" => 0x28,
-        "LEFT" | "ARROW LEFT" => 0x25,
-        "RIGHT" | "ARROW RIGHT" => 0x27,
+        "UP" | "ARROW UP" | "ARROWUP" => 0x26,
+        "DOWN" | "ARROW DOWN" | "ARROWDOWN" => 0x28,
+        "LEFT" | "ARROW LEFT" | "ARROWLEFT" => 0x25,
+        "RIGHT" | "ARROW RIGHT" | "ARROWRIGHT" => 0x27,
         "CAPSLOCK" | "CAPS LOCK" => 0x14,
         "PRINTSCREEN" | "PRTSC" => 0x2C,
         "NUMLOCK" => 0x90,
@@ -888,8 +892,8 @@ fn vk_for_name(name: &str) -> Option<u16> {
 fn is_modifier(name: &str) -> bool {
     matches!(
         name.trim().to_ascii_uppercase().as_str(),
-        "CTRL" | "CONTROL" | "LCTRL" | "LEFT CTRL" | "SHIFT" | "LSHIFT" | "LEFT SHIFT" | "ALT" | "LALT"
-            | "LEFT ALT" | "WIN" | "META" | "LWIN" | "LEFT META" | "LEFT WIN"
+        "CTRL" | "CONTROL" | "LCTRL" | "LEFT CTRL" | "LEFTCTRL" | "SHIFT" | "LSHIFT" | "LEFT SHIFT" | "LEFTSHIFT"
+            | "ALT" | "LALT" | "LEFT ALT" | "LEFTALT" | "WIN" | "META" | "LWIN" | "LEFT META" | "LEFT WIN" | "LEFTMETA"
     )
 }
 

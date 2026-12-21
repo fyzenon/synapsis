@@ -325,6 +325,8 @@ pub struct DriverEngine {
     pub pid_of_games: Vec<String>,
     macro_cancel: Arc<AtomicBool>,
     macro_running: Arc<AtomicBool>,
+    /// First error from the live macro worker thread, shown once by the app and then cleared.
+    macro_error: Arc<std::sync::Mutex<Option<String>>>,
     started: Instant,
     seq: u64,
     kraken_seq: u8,
@@ -410,6 +412,7 @@ impl DriverEngine {
             pid_of_games: Vec::new(),
             macro_cancel: Arc::new(AtomicBool::new(false)),
             macro_running: Arc::new(AtomicBool::new(false)),
+            macro_error: Arc::new(std::sync::Mutex::new(None)),
             started: Instant::now(),
             seq: 0,
             kraken_seq: 0,
@@ -1005,6 +1008,7 @@ impl DriverEngine {
                 Some(K64_CMD_GET_MIC_MUTE) => vec![0],
                 Some(K64_CMD_GET_GAME_CHAT) => vec![10],
                 Some(K64_CMD_GET_WIRELESS_TIMEOUT) => vec![0],
+                Some(K64_CMD_SET_WIRELESS_TIMEOUT) => vec![0],
                 Some(K64_CMD_GET_SPEAKER_EQ_STATUS) => vec![1],
                 Some(K64_CMD_GET_LINK) => vec![0],
                 Some(K64_CMD_GET_CHROMA) => vec![1],
@@ -1261,10 +1265,17 @@ impl DriverEngine {
         if let Some(v) = get!("Kraken read game/chat balance", K64_CMD_GET_GAME_CHAT) {
             rb.game_chat = v.first().map(|b| (*b).min(20));
         }
-        if flag == K64_WIRELESS_FLAG {
-            if let Some(v) = get!("Kraken read wireless timeout", K64_CMD_GET_WIRELESS_TIMEOUT) {
-                rb.wireless_timeout = v.first().copied();
-            }
+        // GET 0x2C returns the wireless power saving timeout in minutes; it answers on the
+        // wired 0x056B link and through the 0x056C dongle alike. Read-only.
+        match self.k64_query("Kraken read wireless timeout (GET 0x2C)", K64_CMD_GET_WIRELESS_TIMEOUT, interface, spec, data) {
+            Ok(v) => match k64_decode_timeout_minutes(&v) {
+                Some(m) => rb.wireless_timeout = Some(m),
+                None => rb.errors.push(format!(
+                    "0x2C: timeout value {} is outside 0 or 15..60 minutes",
+                    v.first().map(|b| b.to_string()).unwrap_or_else(|| "none".into())
+                )),
+            },
+            Err(e) => rb.errors.push(format!("0x2C: {e}")),
         }
         if let Some(v) = get!("Kraken read firmware speaker EQ status", K64_CMD_GET_SPEAKER_EQ_STATUS) {
             rb.speaker_eq_status = v.first().map(|b| *b != 0);
@@ -1279,8 +1290,9 @@ impl DriverEngine {
     }
 
     /// Send real Kraken V4 audio settings: EQ preset or custom 10-band EQ, game/chat balance,
-    /// microphone EQ preset, headset mic mute, sidetone enable and level, and the wireless sleep
-    /// timeout on wireless models. Live sends are checked with GET read-back.
+    /// microphone EQ preset, headset mic mute, sidetone enable and level. The wireless power
+    /// saving timeout is not written here: it has its own write path (`set_kraken64_wireless_timeout`)
+    /// so applying another setting never overwrites it. Live sends are checked with GET read-back.
     pub fn apply_kraken64_audio(
         &mut self,
         spec: &DeviceSpec,
@@ -1288,12 +1300,13 @@ impl DriverEngine {
         interface: Option<&HidInterface>,
         data: &AppData,
     ) -> Result<String, String> {
-        self.apply_kraken64_audio_inner(spec, audio, interface, data, true)
+        self.apply_kraken64_audio_inner(spec, audio, interface, data, true, true)
     }
 
-    /// Playback-only variant: writes EQ, game/chat balance and wireless timeout, then reads
-    /// back. Microphone EQ, sidetone and headset mic mute are never written. Used on startup,
-    /// link change and hotplug restore so automatic actions do not change microphone state.
+    /// Playback-only variant: writes EQ and game/chat balance, then reads back. Microphone EQ,
+    /// sidetone, headset mic mute and the wireless power saving timeout are never written. Used
+    /// on startup, link change and hotplug restore so automatic actions do not change
+    /// microphone state or the power saving timeout.
     pub fn apply_kraken64_audio_no_mic(
         &mut self,
         spec: &DeviceSpec,
@@ -1301,7 +1314,21 @@ impl DriverEngine {
         interface: Option<&HidInterface>,
         data: &AppData,
     ) -> Result<String, String> {
-        self.apply_kraken64_audio_inner(spec, audio, interface, data, false)
+        self.apply_kraken64_audio_inner(spec, audio, interface, data, true, false)
+    }
+
+    /// Microphone-only variant: writes the microphone EQ preset, sidetone enable/level and
+    /// headset mic mute, then reads back. Playback EQ, game/chat balance and the wireless
+    /// power saving timeout are never written, so the Mic tab Apply button cannot change
+    /// playback settings.
+    pub fn apply_kraken64_audio_mic_only(
+        &mut self,
+        spec: &DeviceSpec,
+        audio: &AudioSettings,
+        interface: Option<&HidInterface>,
+        data: &AppData,
+    ) -> Result<String, String> {
+        self.apply_kraken64_audio_inner(spec, audio, interface, data, false, true)
     }
 
     fn apply_kraken64_audio_inner(
@@ -1310,6 +1337,7 @@ impl DriverEngine {
         audio: &AudioSettings,
         interface: Option<&HidInterface>,
         data: &AppData,
+        write_playback: bool,
         write_mic: bool,
     ) -> Result<String, String> {
         if !k64_pid_supported(spec.pid) {
@@ -1328,35 +1356,37 @@ impl DriverEngine {
             }
         }
         let mut reports = 0usize;
-        let eq_label;
-        match audio.eq_preset {
-            EqPreset::Custom => {
-                // 0x95 edits the ACTIVE preset (live-proven 2026-12-19): select Custom (0x93 0xFF)
-                // first, then write the 10-band curve (0x95), so the read-back returns this curve.
-                self.k64_set_value("Kraken EQ preset Custom", K64_CMD_SET_EQ_PRESET, K64_EQ_CUSTOM, interface, spec, data)?;
-                let bands: [i8; 10] = std::array::from_fn(|i| {
-                    audio.eq_bands.get(i).copied().unwrap_or(0.0).round().clamp(-12.0, 12.0) as i8
-                });
-                let seq = self.k64_next_seq();
-                let frame = k64_eq_frame(seq, flag, &bands);
-                self.k64_send_set_frame("Kraken custom EQ", frame, K64_CMD_EDIT_EQ, interface, spec, data)?;
-                reports += 2;
-                eq_label = "Custom (10 bands)";
-            }
-            EqPreset::Game => {
-                self.k64_set_value("Kraken EQ preset Game", K64_CMD_SET_EQ_PRESET, K64_EQ_GAME, interface, spec, data)?;
-                reports += 1;
-                eq_label = "Game";
-            }
-            EqPreset::Music => {
-                self.k64_set_value("Kraken EQ preset Music", K64_CMD_SET_EQ_PRESET, K64_EQ_MUSIC, interface, spec, data)?;
-                reports += 1;
-                eq_label = "Music";
-            }
-            EqPreset::Movie => {
-                self.k64_set_value("Kraken EQ preset Movie", K64_CMD_SET_EQ_PRESET, K64_EQ_MOVIE, interface, spec, data)?;
-                reports += 1;
-                eq_label = "Movie";
+        let mut eq_label: Option<&str> = None;
+        if write_playback {
+            match audio.eq_preset {
+                EqPreset::Custom => {
+                    // 0x95 edits the ACTIVE preset (live-proven 2026-12-19): select Custom (0x93 0xFF)
+                    // first, then write the 10-band curve (0x95), so the read-back returns this curve.
+                    self.k64_set_value("Kraken EQ preset Custom", K64_CMD_SET_EQ_PRESET, K64_EQ_CUSTOM, interface, spec, data)?;
+                    let bands: [i8; 10] = std::array::from_fn(|i| {
+                        audio.eq_bands.get(i).copied().unwrap_or(0.0).round().clamp(-12.0, 12.0) as i8
+                    });
+                    let seq = self.k64_next_seq();
+                    let frame = k64_eq_frame(seq, flag, &bands);
+                    self.k64_send_set_frame("Kraken custom EQ", frame, K64_CMD_EDIT_EQ, interface, spec, data)?;
+                    reports += 2;
+                    eq_label = Some("Custom (10 bands)");
+                }
+                EqPreset::Game => {
+                    self.k64_set_value("Kraken EQ preset Game", K64_CMD_SET_EQ_PRESET, K64_EQ_GAME, interface, spec, data)?;
+                    reports += 1;
+                    eq_label = Some("Game");
+                }
+                EqPreset::Music => {
+                    self.k64_set_value("Kraken EQ preset Music", K64_CMD_SET_EQ_PRESET, K64_EQ_MUSIC, interface, spec, data)?;
+                    reports += 1;
+                    eq_label = Some("Music");
+                }
+                EqPreset::Movie => {
+                    self.k64_set_value("Kraken EQ preset Movie", K64_CMD_SET_EQ_PRESET, K64_EQ_MOVIE, interface, spec, data)?;
+                    reports += 1;
+                    eq_label = Some("Movie");
+                }
             }
         }
         let mut mic_label: Option<&str> = None;
@@ -1378,53 +1408,66 @@ impl DriverEngine {
             self.k64_set_value("Kraken sidetone enable", K64_CMD_SET_SIDETONE_ENABLE, u8::from(audio.mic_sidetone), interface, spec, data)?;
             reports += 2;
         }
-        let balance = audio.game_chat_hw.min(20);
-        self.k64_set_value("Kraken game/chat balance", K64_CMD_SET_GAME_CHAT, balance, interface, spec, data)?;
-        reports += 1;
+        if write_playback {
+            let balance = audio.game_chat_hw.min(20);
+            self.k64_set_value("Kraken game/chat balance", K64_CMD_SET_GAME_CHAT, balance, interface, spec, data)?;
+            reports += 1;
+        }
         if write_mic {
             self.k64_set_value("Kraken headset mic mute", K64_CMD_SET_MIC_MUTE, u8::from(audio.mic_muted_hw), interface, spec, data)?;
             reports += 1;
         }
-        let mut timeout_note = String::new();
-        let timeout = if audio.wireless_timeout_min == 0 { 0 } else { audio.wireless_timeout_min.clamp(15, 60) };
-        if flag == 0x80 {
-            self.k64_set_value("Kraken wireless timeout", K64_CMD_SET_WIRELESS_TIMEOUT, timeout, interface, spec, data)?;
-            reports += 1;
-            timeout_note = if timeout == 0 { ", wireless timeout off".into() } else { format!(", wireless timeout {timeout} min") };
-        }
-        let mut summary = if write_mic {
+        let mut summary = if write_playback && write_mic {
             format!(
-                "Audio sent ({reports} reports, 64-byte Kraken frame): EQ {eq_label}, game/chat {balance}/20, mic EQ {}, headset mic mute {}, sidetone {} at {}/15{timeout_note}.",
+                "Audio sent ({reports} reports, 64-byte Kraken frame): EQ {}, game/chat {}/20, mic EQ {}, headset mic mute {}, sidetone {} at {}/15.",
+                eq_label.unwrap_or(""),
+                audio.game_chat_hw.min(20),
                 mic_label.unwrap_or(""),
                 if audio.mic_muted_hw { "on" } else { "off" },
                 if audio.mic_sidetone { "on" } else { "off" },
                 sidetone_level.unwrap_or(0)
             )
+        } else if write_playback {
+            format!(
+                "Playback audio sent ({reports} reports, 64-byte Kraken frame): EQ {}, game/chat {}/20; microphone settings and the wireless power saving timeout were not written.",
+                eq_label.unwrap_or(""),
+                audio.game_chat_hw.min(20)
+            )
         } else {
             format!(
-                "Playback audio sent ({reports} reports, 64-byte Kraken frame): EQ {eq_label}, game/chat {balance}/20{timeout_note}; microphone settings were not written."
+                "Microphone audio sent ({reports} reports, 64-byte Kraken frame): mic EQ {}, headset mic mute {}, sidetone {} at {}/15; playback EQ, game/chat balance and the wireless power saving timeout were not written.",
+                mic_label.unwrap_or(""),
+                if audio.mic_muted_hw { "on" } else { "off" },
+                if audio.mic_sidetone { "on" } else { "off" },
+                sidetone_level.unwrap_or(0)
             )
         };
         if self.safety.mode() == EngineMode::LiveArmed {
             // Compare every written value with a GET read-back from the same headset.
             let rb = self.read_kraken64_audio(spec, interface, data)?;
             let mut mismatch: Vec<String> = Vec::new();
-            let expected_preset = match audio.eq_preset {
-                EqPreset::Game => Some(K64_EQ_GAME),
-                EqPreset::Music => Some(K64_EQ_MUSIC),
-                EqPreset::Movie => Some(K64_EQ_MOVIE),
-                EqPreset::Custom => Some(K64_EQ_CUSTOM),
-            };
-            if let Some(exp) = expected_preset {
-                if rb.eq_preset != Some(exp) {
-                    mismatch.push(format!("EQ preset read {:?}, expected 0x{exp:02X}", rb.eq_preset));
+            if write_playback {
+                let expected_preset = match audio.eq_preset {
+                    EqPreset::Game => Some(K64_EQ_GAME),
+                    EqPreset::Music => Some(K64_EQ_MUSIC),
+                    EqPreset::Movie => Some(K64_EQ_MOVIE),
+                    EqPreset::Custom => Some(K64_EQ_CUSTOM),
+                };
+                if let Some(exp) = expected_preset {
+                    if rb.eq_preset != Some(exp) {
+                        mismatch.push(format!("EQ preset read {:?}, expected 0x{exp:02X}", rb.eq_preset));
+                    }
                 }
-            }
-            if audio.eq_preset == EqPreset::Custom {
-                let expected_bands: [f32; 10] = std::array::from_fn(|i| audio.eq_bands.get(i).copied().unwrap_or(0.0).round().clamp(-12.0, 12.0));
-                match rb.eq_bands {
-                    Some(b) if b.iter().zip(expected_bands.iter()).all(|(x, y)| (x - y).abs() < 0.01) => {}
-                    other => mismatch.push(format!("EQ bands read {other:?} do not match the sent curve")),
+                if audio.eq_preset == EqPreset::Custom {
+                    let expected_bands: [f32; 10] = std::array::from_fn(|i| audio.eq_bands.get(i).copied().unwrap_or(0.0).round().clamp(-12.0, 12.0));
+                    match rb.eq_bands {
+                        Some(b) if b.iter().zip(expected_bands.iter()).all(|(x, y)| (x - y).abs() < 0.01) => {}
+                        other => mismatch.push(format!("EQ bands read {other:?} do not match the sent curve")),
+                    }
+                }
+                let balance = audio.game_chat_hw.min(20);
+                if rb.game_chat != Some(balance) {
+                    mismatch.push(format!("game/chat balance read {:?}, expected {balance}", rb.game_chat));
                 }
             }
             if write_mic {
@@ -1443,18 +1486,122 @@ impl DriverEngine {
                     mismatch.push(format!("sidetone level read {:?}, expected {level}", rb.sidetone_level));
                 }
             }
-            if rb.game_chat != Some(balance) {
-                mismatch.push(format!("game/chat balance read {:?}, expected {balance}", rb.game_chat));
-            }
-            if flag == 0x80 && rb.wireless_timeout != Some(timeout) {
-                mismatch.push(format!("wireless timeout read {:?}, expected {timeout}", rb.wireless_timeout));
-            }
             if !mismatch.is_empty() {
                 return Err(format!("Audio read-back mismatch after send: {}.", mismatch.join("; ")));
             }
             summary.push_str(&format!(" Read-back from headset: {}.", rb.summary()));
         }
         Ok(summary)
+    }
+
+    /// Read the wireless power saving (auto power off) timeout with GET 0x2C (read-only).
+    /// Returns minutes: 0 = off, 15..=60. Answers on the wired 0x056B link and through the
+    /// 0x056C dongle. On the dongle the link check runs first and maps a missing headset to
+    /// the named no-linked-headset error.
+    pub fn read_kraken64_wireless_timeout(
+        &mut self,
+        spec: &DeviceSpec,
+        interface: Option<&HidInterface>,
+        data: &AppData,
+    ) -> Result<u8, String> {
+        if !k64_pid_supported(spec.pid) {
+            return Err("This model has no Kraken 64-byte audio protocol.".into());
+        }
+        let flag = k64_wireless_flag(spec.pid);
+        if flag == K64_WIRELESS_FLAG {
+            if let Err(err) = self.k64_query("Kraken link check (wireless timeout read)", 0x02, interface, spec, data) {
+                if let Some(reason) = k64_audio_link_error(&err) {
+                    self.log(LogLevel::Warn, format!("Kraken wireless timeout read: {reason}"));
+                    return Err(reason.to_string());
+                }
+                return Err(err);
+            }
+        }
+        let v = self.k64_query(
+            "Kraken read wireless power saving timeout (GET 0x2C)",
+            K64_CMD_GET_WIRELESS_TIMEOUT,
+            interface,
+            spec,
+            data,
+        )?;
+        match k64_decode_timeout_minutes(&v) {
+            Some(m) => {
+                let text = if m == 0 { "off".to_string() } else { format!("{m} min") };
+                self.log(LogLevel::Info, format!("Kraken wireless power saving timeout read: {text} (GET 0x2C)."));
+                Ok(m)
+            }
+            None => Err(format!(
+                "GET 0x2C returned {}; expected 0 (off) or 15..60 minutes.",
+                v.first().map(|b| format!("0x{b:02X}")).unwrap_or_else(|| "no byte".into())
+            )),
+        }
+    }
+
+    /// Write the wireless power saving (auto power off) timeout (minutes: 0 = off, 15..=60):
+    /// SET 0xAC selector 0x00 payload `01 TO 00 00 00`, require the status 0x02 acceptance reply,
+    /// then confirm the new value with a GET 0x2C read-back. Works on the wired 0x056B link and
+    /// through the 0x056C dongle. Other apply paths never write this value.
+    pub fn set_kraken64_wireless_timeout(
+        &mut self,
+        spec: &DeviceSpec,
+        minutes: u8,
+        interface: Option<&HidInterface>,
+        data: &AppData,
+    ) -> Result<String, String> {
+        if !k64_pid_supported(spec.pid) {
+            return Err("This model has no Kraken 64-byte audio protocol.".into());
+        }
+        let minutes = if minutes == 0 { 0 } else { minutes.clamp(15, 60) };
+        let flag = k64_wireless_flag(spec.pid);
+        if flag == K64_WIRELESS_FLAG {
+            if let Err(err) = self.k64_query("Kraken link check (wireless timeout write)", 0x02, interface, spec, data) {
+                if let Some(reason) = k64_audio_link_error(&err) {
+                    self.log(LogLevel::Warn, format!("Kraken wireless timeout: {reason}"));
+                    return Err(reason.to_string());
+                }
+                return Err(err);
+            }
+        }
+        let seq = self.k64_next_seq();
+        let frame = k64_accessory_value_frame(seq, flag, K64_CMD_SET_WIRELESS_TIMEOUT, 0x01, minutes);
+        self.k64_send_set_frame(
+            "Kraken wireless power saving timeout (SET 0xAC)",
+            frame,
+            K64_CMD_SET_WIRELESS_TIMEOUT,
+            interface,
+            spec,
+            data,
+        )?;
+        let text = if minutes == 0 { "off".to_string() } else { format!("{minutes} min") };
+        if self.safety.mode() == EngineMode::Simulated {
+            return Ok(format!(
+                "Wireless power saving timeout {text} accepted by SET 0xAC (simulated, no read-back sent)."
+            ));
+        }
+        let read_back = self.k64_query(
+            "Kraken verify wireless power saving timeout (GET 0x2C)",
+            K64_CMD_GET_WIRELESS_TIMEOUT,
+            interface,
+            spec,
+            data,
+        )?;
+        let got = k64_decode_timeout_minutes(&read_back);
+        if got != Some(minutes) {
+            let got_text = match got {
+                Some(0) => "off".to_string(),
+                Some(m) => format!("{m} min"),
+                None => read_back
+                    .first()
+                    .map(|b| format!("0x{b:02X}"))
+                    .unwrap_or_else(|| "no byte".into()),
+            };
+            return Err(format!(
+                "Wireless power saving timeout read-back mismatch: SET 0xAC sent {text}, GET 0x2C returned {got_text}."
+            ));
+        }
+        Ok(format!(
+            "Wireless power saving timeout {text} accepted by SET 0xAC (status 0x02) and verified by GET 0x2C."
+        ))
     }
 
     /// SET HID 0x9E firmware speaker EQ status and check it with GET 0x1E. Synapse calls this
@@ -2592,6 +2739,11 @@ impl DriverEngine {
         self.macro_running.load(Ordering::SeqCst)
     }
 
+    /// Take the live macro worker error (if one happened) so the app can show it once.
+    pub fn take_macro_error(&self) -> Option<String> {
+        self.macro_error.lock().ok().and_then(|mut g| g.take())
+    }
+
     /// Start live macro playback on a worker thread. Always refused while a game, linked game,
     /// known Call of Duty process or fullscreen foreground app runs (whatever the "Pause writes
     /// in games" switch says), and refused unless live writes are armed. The worker re-checks
@@ -2613,18 +2765,40 @@ impl DriverEngine {
             return Err(reason.label());
         }
         let def = macro_def.clone();
+        // Reject invalid key steps up front so the user gets a clear error and nothing is sent,
+        // instead of the worker stopping silently halfway through.
+        for (i, ev) in def.events.iter().enumerate() {
+            if let Err(e) = validate_live_macro_event(&ev.kind) {
+                let reason = format!(
+                    "Live macro '{}' was not started: step {} has an invalid key {e}. Use a key name such as A, Enter, ArrowUp, F4, or a chord such as Ctrl+C. Nothing was sent.",
+                    def.name,
+                    i + 1
+                );
+                self.log(LogLevel::Warn, reason.clone());
+                return Err(reason);
+            }
+        }
+        // Repeat mode is honored: Play once runs one pass, Repeat N times runs repeat_count
+        // passes. Legacy Hold/Toggle values run one pass (the editor moves them to RepeatCount).
+        let repeats = match def.repeat {
+            crate::core::macro_engine::RepeatMode::RepeatCount => def.repeat_count.max(1),
+            _ => 1,
+        };
         let guard_data = data.clone();
         self.macro_cancel.store(false, Ordering::SeqCst);
         self.macro_running.store(true, Ordering::SeqCst);
+        if let Ok(mut g) = self.macro_error.lock() {
+            *g = None;
+        }
         let cancel = self.macro_cancel.clone();
         let running = self.macro_running.clone();
+        let macro_error = self.macro_error.clone();
         self.log(
             LogLevel::Ok,
             format!(
-                "Live macro '{}' started ({} events x {} repeats). It stops if a game starts, or when you press Stop live macro.",
+                "Live macro '{}' started ({} events x {repeats} repeat(s)). It stops if a game starts, or when you press Stop live macro.",
                 def.name,
                 def.events.len(),
-                def.repeat_count
             ),
         );
         std::thread::Builder::new()
@@ -2639,8 +2813,9 @@ impl DriverEngine {
             let stopped = |cancel: &Arc<AtomicBool>, guard_data: &AppData, latch: &mut Vec<String>| -> bool {
                 cancel.load(Ordering::SeqCst) || !live_macro_guard_ok(guard_data, latch)
             };
-            'playback: for _ in 0..def.repeat_count.max(1) {
-                for event in &def.events {
+            let mut worker_error: Option<String> = None;
+            'playback: for _ in 0..repeats {
+                for (ev_idx, event) in def.events.iter().enumerate() {
                     let mut remaining = event.delay_ms as u64;
                     while remaining > 0 {
                         if stopped(&cancel, &guard_data, &mut fullscreen_latch) {
@@ -2653,33 +2828,50 @@ impl DriverEngine {
                     if stopped(&cancel, &guard_data, &mut fullscreen_latch) {
                         break 'playback;
                     }
+                    let fail = |e: String, worker_error: &mut Option<String>, ev_idx: usize| {
+                        *worker_error = Some(format!("Live macro '{}' stopped at step {}: {e}.", def.name, ev_idx + 1));
+                    };
                     match &event.kind {
                         MacroEventKind::KeyDown(key) => match run_live_event(&event.kind) {
                             Ok(()) => held_keys.push(key.clone()),
-                            Err(_) => break 'playback,
+                            Err(e) => {
+                                fail(e, &mut worker_error, ev_idx);
+                                break 'playback;
+                            }
                         },
                         MacroEventKind::KeyUp(key) => {
-                            if run_live_event(&event.kind).is_err() {
+                            if let Err(e) = run_live_event(&event.kind) {
+                                fail(e, &mut worker_error, ev_idx);
                                 break 'playback;
                             }
                             held_keys.retain(|k| k != key);
                         }
                         MacroEventKind::MouseDown(button) => match run_live_event(&event.kind) {
                             Ok(()) => held_buttons.push(button.label().to_string()),
-                            Err(_) => break 'playback,
+                            Err(e) => {
+                                fail(e, &mut worker_error, ev_idx);
+                                break 'playback;
+                            }
                         },
                         MacroEventKind::MouseUp(button) => {
-                            if run_live_event(&event.kind).is_err() {
+                            if let Err(e) = run_live_event(&event.kind) {
+                                fail(e, &mut worker_error, ev_idx);
                                 break 'playback;
                             }
                             held_buttons.retain(|b| b != button.label());
                         }
                         _ => {
-                            if run_live_event(&event.kind).is_err() {
+                            if let Err(e) = run_live_event(&event.kind) {
+                                fail(e, &mut worker_error, ev_idx);
                                 break 'playback;
                             }
                         }
                     }
+                }
+            }
+            if let Some(e) = worker_error {
+                if let Ok(mut g) = macro_error.lock() {
+                    *g = Some(e);
                 }
             }
             for button in held_buttons.iter().rev() {
@@ -3082,7 +3274,8 @@ pub fn probe_k64_device(iface: &HidInterface, spec: &DeviceSpec, seq_base: u8) -
     if ask(&mut probe, "EQ bands", K64_CMD_GET_EQ_BANDS).is_some() { probe.audio_answered += 1; }
     if ask(&mut probe, "speaker EQ status", K64_CMD_GET_SPEAKER_EQ_STATUS).is_some() { probe.audio_answered += 1; }
     if ask(&mut probe, "game/chat balance", K64_CMD_GET_GAME_CHAT).is_some() { probe.audio_answered += 1; }
-    if flag == K64_WIRELESS_FLAG && ask(&mut probe, "wireless timeout", K64_CMD_GET_WIRELESS_TIMEOUT).is_some() {
+                // GET 0x2C is a read command and answers on both links; ask it on wired too.
+    if ask(&mut probe, "wireless timeout", K64_CMD_GET_WIRELESS_TIMEOUT).is_some() {
         probe.audio_answered += 1;
     }
     // Microphone-addressable commands.
@@ -3221,6 +3414,20 @@ pub fn custom_frame_reports(tx: u8, spec: &DeviceSpec, colors: &[[u8; 3]]) -> Re
         return custom_frame_single_row(tx, 0, colors);
     }
     custom_frame_row_extended(tx, 0, 0, colors)
+}
+
+/// Check a macro step before live playback starts. Key names and chords must parse to a real
+/// key; this is the same parser the UI uses, so an invalid step fails with a clear error.
+fn validate_live_macro_event(kind: &MacroEventKind) -> Result<(), String> {
+    match kind {
+        MacroEventKind::KeyTap(k) | MacroEventKind::KeyDown(k) | MacroEventKind::KeyUp(k) => {
+            if crate::core::macro_engine::parse_keystroke(k).is_none() {
+                return Err(format!("'{}'", k.trim()));
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn run_live_event(kind: &MacroEventKind) -> Result<(), String> {
@@ -4130,10 +4337,29 @@ mod k64_audio_engine_tests {
             .apply_kraken64_audio_no_mic(&spec, &AudioSettings::default(), None, &data)
             .expect("playback-only apply sends in simulation");
         assert!(msg.contains("Playback audio sent"), "{msg}");
-        assert!(msg.contains("microphone settings were not written"), "{msg}");
+        assert!(msg.contains("microphone settings and the wireless power saving timeout were not written"), "{msg}");
         assert!(!msg.contains("mic EQ"), "{msg}");
         assert!(!msg.contains("headset mic mute"), "{msg}");
         assert!(!msg.contains("sidetone"), "{msg}");
+    }
+
+    #[test]
+    fn kraken_audio_mic_only_simulated_sends_mic_only() {
+        let mut engine = DriverEngine::new();
+        engine.safety.disarm();
+        let spec = crate::core::catalog::spec_for_pid(0x056B).expect("kraken wired");
+        let data = AppData::default();
+        let msg = engine
+            .apply_kraken64_audio_mic_only(&spec, &AudioSettings::default(), None, &data)
+            .expect("mic-only apply sends in simulation");
+        assert!(msg.contains("Microphone audio sent"), "{msg}");
+        assert!(msg.contains("playback EQ, game/chat balance and the wireless power saving timeout were not written"), "{msg}");
+        assert!(engine.logs.iter().any(|l| l.text.contains("Kraken mic EQ preset")));
+        assert!(engine.logs.iter().any(|l| l.text.contains("Kraken sidetone enable")));
+        assert!(engine.logs.iter().any(|l| l.text.contains("Kraken headset mic mute")));
+        assert!(!engine.logs.iter().any(|l| l.text.contains("Kraken EQ preset")));
+        assert!(!engine.logs.iter().any(|l| l.text.contains("Kraken game/chat balance")));
+        assert!(!engine.logs.iter().any(|l| l.text.contains("Kraken custom EQ")));
     }
 
     #[test]
@@ -4150,7 +4376,7 @@ mod k64_audio_engine_tests {
         assert_eq!(rb.sidetone_enabled, Some(false));
         assert_eq!(rb.sidetone_level, Some(8));
         assert_eq!(rb.game_chat, Some(10));
-        assert_eq!(rb.wireless_timeout, None);
+        assert_eq!(rb.wireless_timeout, Some(0));
         assert_eq!(rb.speaker_eq_status, Some(true));
         assert!(rb.errors.is_empty(), "{:?}", rb.errors);
         let text = rb.summary();
@@ -4158,6 +4384,7 @@ mod k64_audio_engine_tests {
         assert!(text.contains("game/chat 10/20"), "{text}");
         assert!(text.contains("headset mic mute off"), "{text}");
         assert!(text.contains("sidetone off at 8/15"), "{text}");
+        assert!(text.contains("wireless timeout off"), "{text}");
         assert!(text.contains("firmware speaker EQ status on (HID 0x1E)"), "{text}");
     }
 
@@ -4269,29 +4496,51 @@ mod k64_audio_engine_tests {
     }
 
     #[test]
-    fn wireless_dongle_spec_sends_timeout_command() {
+    fn wireless_timeout_is_written_only_by_its_own_method_on_both_links() {
         let data = AppData::default();
-        let mut engine = DriverEngine::new();
-        engine.safety.disarm();
-        let spec = crate::core::catalog::spec_for_pid(0x056C).expect("kraken dongle");
+        let dongle = crate::core::catalog::spec_for_pid(0x056C).expect("kraken dongle");
+        let wired = crate::core::catalog::spec_for_pid(0x056B).expect("kraken wired");
         let mut audio = AudioSettings::default();
         audio.wireless_timeout_min = 30;
-        let msg = engine.apply_kraken64_audio(&spec, &audio, None, &data).unwrap();
-        assert!(msg.contains("wireless timeout 30 min"), "{msg}");
-        let expected = k64_accessory_value_frame(0, k64_wireless_flag(0x056C), K64_CMD_SET_WIRELESS_TIMEOUT, 0x01, 30);
-        let expected_bytes = crate::driver::protocol::hex_compact(&expected[8..26]);
-        let timeout_log = engine
-            .logs
-            .iter()
-            .find(|l| l.text.contains("Kraken wireless timeout"))
-            .expect("wireless timeout log entry");
-        assert!(timeout_log.text.contains(&expected_bytes), "{}", timeout_log.text);
-        assert!(timeout_log.text.contains("00 80 ac 00 01 1e"), "{}", timeout_log.text);
-        // The wired model does not send the dongle-only timeout command (flag 0x00, not 0x80).
-        let wired = crate::core::catalog::spec_for_pid(0x056B).expect("kraken wired");
-        let wired_msg = engine.apply_kraken64_audio(&wired, &audio, None, &data).unwrap();
-        assert!(!wired_msg.contains("wireless timeout"), "{wired_msg}");
-        assert_eq!(engine.logs.iter().filter(|l| l.text.contains("Kraken wireless timeout [Kraken 64-byte")).count(), 1);
+        // Generic audio apply (SQ, mic, profiles, auto-restore) never writes the timeout on
+        // either link, so applying another setting cannot overwrite it.
+        for spec in [&dongle, &wired] {
+            let mut engine = DriverEngine::new();
+            engine.safety.disarm();
+            let msg = engine.apply_kraken64_audio(spec, &audio, None, &data).unwrap();
+            assert!(!msg.contains("wireless timeout"), "{msg}");
+            assert!(
+                !engine.logs.iter().any(|l| l.text.contains("SET 0xAC") || l.text.contains("Kraken wireless timeout")),
+                "generic apply must not send SET 0xAC: {:?}",
+                engine.logs.iter().filter(|l| l.text.contains("AC")).map(|l| &l.text).collect::<Vec<_>>()
+            );
+            // GET 0x2C still runs as part of the audio read-back.
+            let rb = engine.read_kraken64_audio(spec, None, &data).unwrap();
+            assert_eq!(rb.wireless_timeout, Some(0));
+        }
+        // The dedicated write path sends SET 0xAC on wired (flag 0x00) and dongle (flag 0x80).
+        for (spec, flag) in [(&wired, 0x00u8), (&dongle, 0x80u8)] {
+            let mut engine = DriverEngine::new();
+            engine.safety.disarm();
+            let msg = engine.set_kraken64_wireless_timeout(spec, 30, None, &data).unwrap();
+            assert!(msg.contains("30 min"), "{msg}");
+            let expected = k64_accessory_value_frame(0, flag, K64_CMD_SET_WIRELESS_TIMEOUT, 0x01, 30);
+            let hex = crate::driver::protocol::hex_compact(&expected[8..26]);
+            let tx = engine
+                .logs
+                .iter()
+                .find(|l| l.level == LogLevel::Tx && l.text.contains("SET 0xAC"))
+                .expect("SET 0xAC transmit log");
+            assert!(tx.text.contains(&hex), "{} missing {hex}", tx.text);
+            assert!(tx.text.contains(if flag == 0x80 { "00 80 ac 00 01 1e" } else { "00 00 ac 00 01 1e" }), "{}", tx.text);
+            let off = engine.set_kraken64_wireless_timeout(spec, 0, None, &data).unwrap();
+            assert!(off.contains("off"), "{off}");
+            let _ = engine.read_kraken64_wireless_timeout(spec, None, &data).unwrap();
+            assert_eq!(engine.read_kraken64_wireless_timeout(spec, None, &data).unwrap(), 0);
+        }
+        assert!(DriverEngine::new()
+            .set_kraken64_wireless_timeout(&crate::core::catalog::spec_for_pid(0x028D).unwrap(), 30, None, &data)
+            .is_err());
     }
 
     #[test]
@@ -4305,18 +4554,21 @@ mod k64_audio_engine_tests {
         assert!(K64_NO_LINKED_HEADSET.contains("Nothing was changed"), "{K64_NO_LINKED_HEADSET}");
         assert!(k64_audio_link_error("WriteFile failed (error 5).").is_none());
         assert!(k64_audio_link_error("Wrong HID collection selected.").is_none());
-        // Simulated wireless audio still passes the link check and sends the timeout command.
+        // Simulated wireless audio still passes the link check; the timeout is read with GET 0x2C.
         let data = AppData::default();
         let mut engine = DriverEngine::new();
         engine.safety.disarm();
         let spec = crate::core::catalog::spec_for_pid(0x056C).expect("kraken dongle");
         let msg = engine.apply_kraken64_audio(&spec, &AudioSettings::default(), None, &data).unwrap();
-        assert!(msg.contains("wireless timeout"), "{msg}");
+        assert!(!msg.contains("wireless timeout"), "{msg}");
         assert!(engine.logs.iter().any(|l| l.text.contains("Kraken link check")));
         // Simulated wireless read reports the timeout value and answers from the dongle.
         let rb = engine.read_kraken64_audio(&spec, None, &data).unwrap();
         assert_eq!(rb.wireless_timeout, Some(0));
         assert!(rb.summary().contains("wireless timeout off"));
+        let tmsg = engine.set_kraken64_wireless_timeout(&spec, 30, None, &data).unwrap();
+        assert!(tmsg.contains("30 min"), "{tmsg}");
+        assert!(engine.logs.iter().any(|l| l.text.contains("Kraken link check (wireless timeout write)")));
     }
 
     #[test]

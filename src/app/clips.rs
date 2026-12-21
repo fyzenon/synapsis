@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, TextureHandle, TextureOptions};
+use eframe::egui::{self, Color32, RichText, TextureHandle, TextureOptions};
 
 use crate::clipper::{self, ClipInfo};
 use crate::core::state::ClipSettings;
@@ -131,8 +131,27 @@ fn rename_clip(old: &Path, new_name: &str) -> Result<PathBuf, String> {
     if new_path == old {
         return Ok(new_path);
     }
-    if new_path.exists() {
+    // On Windows a case-only rename (Clip_1.mp4 -> clip_1.mp4) points at the same file, so
+    // allow it and go through a temporary name to change the case on disk.
+    let same_file = new_path.exists()
+        && match (std::fs::canonicalize(old), std::fs::canonicalize(&new_path)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        };
+    if new_path.exists() && !same_file {
         return Err(format!("A clip named {n} already exists."));
+    }
+    if same_file {
+        let tmp = parent.join(format!(
+            ".{}.rename.tmp",
+            old.file_stem().and_then(|s| s.to_str()).unwrap_or("clip")
+        ));
+        std::fs::rename(old, &tmp).map_err(|e| format!("Rename failed: {e}"))?;
+        if let Err(e) = std::fs::rename(&tmp, &new_path) {
+            let _ = std::fs::rename(&tmp, old);
+            return Err(format!("Rename failed: {e}"));
+        }
+        return Ok(new_path);
     }
     std::fs::rename(old, &new_path).map_err(|e| format!("Rename failed: {e}"))?;
     Ok(new_path)
@@ -501,7 +520,22 @@ fn settings_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings, d
                 changed = true;
             }
         });
-        ui.label(note(ui, "Format: Ctrl+Alt+C. The hotkeys work while the app runs in the background. Letters A-Z with Ctrl, Alt and/or Shift."));
+        let clip_hk_ok = crate::clipper::parse_hotkey(&c.hotkey_clip).is_some();
+        let rec_hk_ok = crate::clipper::parse_hotkey(&c.hotkey_record).is_some();
+        if !clip_hk_ok || !rec_hk_ok {
+            let mut bad: Vec<String> = Vec::new();
+            if !clip_hk_ok {
+                bad.push(format!("Save clip '{}'", c.hotkey_clip));
+            }
+            if !rec_hk_ok {
+                bad.push(format!("Start/stop recording '{}'", c.hotkey_record));
+            }
+            ui.label(RichText::new(format!(
+                "Not a valid hotkey: {}. Use Ctrl, Alt and/or Shift plus one letter A-Z or digit 0-9 (for example Ctrl+Alt+C). An invalid hotkey never fires.",
+                bad.join(" and ")
+            )).size(11.5).color(AMBER));
+        }
+        ui.label(note(ui, "Format: Ctrl+Alt+C. The hotkeys work while the app runs in the background. At least one of Ctrl, Alt or Shift plus one letter A-Z or digit 0-9. Both hotkeys must parse or they do nothing."));
         ui.add_space(6.0);
 
         ui.label(label("SAVE FOLDER"));

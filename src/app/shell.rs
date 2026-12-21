@@ -23,15 +23,12 @@ fn key_down(_vk: i32) -> bool {
 }
 
 fn combo_held(sc: &crate::core::state::GlobalShortcut) -> bool {
-    if !key_down(0x11) || sc.ctrl {
-        if sc.ctrl && !key_down(0x11) {
-            return false;
-        }
-    }
-    if sc.alt != key_down(0x12) {
+    // Each modifier must match exactly: a plain-key shortcut must not fire while Ctrl, Alt or
+    // Shift is held, and a Ctrl shortcut must not fire without Ctrl.
+    if sc.ctrl != key_down(0x11) || sc.alt != key_down(0x12) || sc.shift != key_down(0x10) {
         return false;
     }
-    if sc.shift != key_down(0x10) {
+    if !sc.ctrl && !sc.alt && !sc.shift {
         return false;
     }
     let ch = sc.key.trim().chars().next().map(|c| c.to_ascii_uppercase()).unwrap_or('A');
@@ -124,7 +121,12 @@ pub fn gamer_room(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
                 ui.add_space(4.0);
                 if primary_button(ui, "Push lighting to all detected devices").clicked() {
-                    let keys: Vec<String> = devices.iter().map(|d| d.key.clone()).collect();
+                    let mut keys: Vec<String> = Vec::new();
+                    for d in &devices {
+                        if !keys.contains(&d.key) {
+                            keys.push(d.key.clone());
+                        }
+                    }
                     let mut ok_n = 0usize;
                     let mut lines: Vec<String> = Vec::new();
                     for k in &keys {

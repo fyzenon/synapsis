@@ -1423,8 +1423,13 @@ impl SynapsisApp {
         self.live_write_disable_reason(key, spec)
     }
 
+    /// Lighting-capable devices, one entry per device key. The wired 0x056B entry and the
+    /// 0x056C dongle entry share one key, so the merged headset is listed once.
     pub fn lighting_devices(&self) -> Vec<RuntimeDevice> {
-        self.devices.iter().filter(|d| d.spec.capabilities.lighting).cloned().collect()
+        self.listed_devices()
+            .into_iter()
+            .filter(|d| d.spec.capabilities.lighting)
+            .collect()
     }
 
     pub fn rebuild_devices(&mut self) {
@@ -1752,7 +1757,7 @@ impl SynapsisApp {
             MicEqMode::MicBoost => "Mic boost", MicEqMode::Broadcast => "Broadcast", MicEqMode::Conference => "Conference",
         };
         format!(
-            "Lighting {} at {}%; Audio EQ {} (bands [{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0}] dB), game/chat {}/20, mic EQ {}, headset mic mute {}, sidetone {} at {}/15, THX spatial {}, bass {} {}, normalization {} {}, voice clarity {} {}, mic voice clarity {} {}, high-pass {} {} Hz, mic preview {}, noise cancellation {} THX {}, mic normalization {} {}, mic sensitivity {}/5 {}, wireless timeout {} min; Windows volume {}%/{}% mute {}/{}",
+            "Lighting {} at {}%; Audio EQ {} (bands [{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0},{:.0}] dB), game/chat {}/20, mic EQ {}, headset mic mute {}, sidetone {} at {}/15, THX spatial {}, bass {} {}, normalization {} {}, voice clarity {} {}, mic voice clarity {} {}, high-pass {} {} Hz, mic preview {}, noise cancellation {} THX {}, mic normalization {} {}, mic sensitivity {}/5 {}; Windows volume {}%/{}% mute {}/{} (wireless power saving timeout is not part of this queue)",
             l.effect.kind.label(), l.brightness,
             eq, a.eq_bands[0], a.eq_bands[1], a.eq_bands[2], a.eq_bands[3], a.eq_bands[4], a.eq_bands[5], a.eq_bands[6], a.eq_bands[7], a.eq_bands[8], a.eq_bands[9],
             a.game_chat_hw, mic_eq, if a.mic_muted_hw { "on" } else { "off" }, if a.mic_sidetone { "on" } else { "off" }, a.mic_sidetone_level,
@@ -1763,7 +1768,7 @@ impl SynapsisApp {
             if a.mic_highpass_filter { "on" } else { "off" }, a.mic_highpass_hz, if a.mic_preview { "on" } else { "off" },
             if a.mic_ambient_noise_reduction { "on" } else { "off" }, crate::driver::thx::noise_reduction_ui_to_thx(a.mic_anr_level),
             if a.mic_volume_normalization { "on" } else { "off" }, a.mic_volume_normalization_level,
-            a.mic_sensitivity, if a.mic_sensitivity_enabled { "on" } else { "off" }, a.wireless_timeout_min,
+            a.mic_sensitivity, if a.mic_sensitivity_enabled { "on" } else { "off" },
             a.master_volume, a.mic_volume, if a.master_muted { "on" } else { "off" }, if a.mic_muted { "on" } else { "off" }
         )
     }
@@ -2044,20 +2049,21 @@ impl SynapsisApp {
         }
     }
 
-    /// Apply real Kraken V4 audio settings: HID commands for EQ, microphone EQ, sidetone and
-    /// wireless timeout; THX V3 native API for THX Spatial Audio and microphone noise
-    /// cancellation, sensitivity and volume normalization; HID 0x9E/0x1E firmware speaker EQ
-    /// status kept inverse to THX (as Razer Synapse does); plus Windows endpoint volume/mute
-    /// when no game runs and Audio Guard is off. Full apply (playback + microphone), used by
-    /// the Mic tab.
+    /// Apply real Kraken V4 audio settings: HID commands for EQ, microphone EQ and sidetone;
+    /// THX V3 native API for THX Spatial Audio and microphone noise cancellation, sensitivity
+    /// and volume normalization; HID 0x9E/0x1E firmware speaker EQ status kept inverse to THX
+    /// (as Razer Synapse does). The wireless power saving timeout is never written here; it has
+    /// its own write path (`push_wireless_timeout_key`). Full apply (playback + microphone),
+    /// used by profile load and Driver Lab audio apply; the Mic tab uses `push_audio_key_mic_result`
+    /// so its Apply button changes microphone controls only.
     pub fn push_audio_key_result(&mut self, key: &str) -> Result<String, String> {
         self.push_audio_key_result_scoped(key, true)
     }
 
-    /// Playback-only apply used by the Sound, Enhancement, Power and Demo pages: playback HID
-    /// commands, THX V3 render controls and the Windows playback endpoint only. Microphone HID
-    /// commands, THX capture controls and the Windows capture endpoint are never touched, so a
-    /// playback change cannot unmute the mic or trigger the headset/Windows "mic on" chime.
+    /// Playback-only apply used by the Sound and Enhancement pages: playback HID commands and
+    /// THX V3 render controls only. Microphone HID commands, THX capture controls, the wireless
+    /// power saving timeout and both Windows endpoints are never touched, so a playback change
+    /// cannot unmute the mic or trigger the headset/Windows "mic on" chime.
     pub fn push_audio_key_render_result(&mut self, key: &str) -> Result<String, String> {
         self.push_audio_key_result_scoped(key, false)
     }
@@ -2083,7 +2089,7 @@ impl SynapsisApp {
             self.engine.apply_kraken64_audio_no_mic(&dev.spec, &audio, iface.as_ref(), &self.data)?
         };
         let mut parts = vec![hid_msg];
-        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), include_mic, &mut parts) {
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, include_mic, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
         // Windows playback and microphone volume/mute are never written here: Apply writes only
@@ -2093,13 +2099,17 @@ impl SynapsisApp {
         Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
     }
 
-    /// THX V3 render/capture controls plus HID 0x9E/0x1E firmware speaker EQ status sync for
-    /// Kraken V4 base models. Used by Devices Apply, profile load and Driver Lab audio apply.
+    /// THX V3 render and/or capture controls plus HID 0x9E/0x1E firmware speaker EQ status sync
+    /// for Kraken V4 base models. Used by playback Apply, microphone-only Apply, the Demo THX
+    /// switch, automatic restore, profile load and Driver Lab audio apply. With
+    /// `include_render = false` no render setter runs and the HID speaker EQ status is not sent;
+    /// with `include_mic = false` no capture setter runs.
     fn apply_kraken_thx_and_speaker_eq(
         &mut self,
         spec: &crate::core::DeviceSpec,
         audio: &crate::core::model::AudioSettings,
         iface: Option<&crate::driver::HidInterface>,
+        include_render: bool,
         include_mic: bool,
         parts: &mut Vec<String>,
     ) -> Result<(), String> {
@@ -2108,12 +2118,17 @@ impl SynapsisApp {
         }
         let simulated = self.engine.safety.mode() == driver::EngineMode::Simulated;
         if simulated {
-            parts.push(if include_mic {
-                "THX V3 native API controls simulated without hardware access.".into()
-            } else {
-                "THX V3 playback controls simulated without hardware access; microphone controls were not changed.".into()
+            parts.push(match (include_render, include_mic) {
+                (true, true) => "THX V3 native API controls simulated without hardware access.".into(),
+                (true, false) => "THX V3 playback controls simulated without hardware access; microphone controls were not changed.".into(),
+                _ => "THX V3 microphone controls simulated without hardware access; playback controls were not changed.".into(),
             });
-        } else {
+            if !include_render {
+                parts.push("Firmware speaker EQ status (HID 0x9E/0x1E) was not changed.".into());
+            }
+            return Ok(());
+        }
+        if include_render {
             // The THX DLL rejects SetRenderSpatialProcessing(true) while the headset firmware
             // speaker EQ status (HID 0x1E) is on. Clear and verify it first, as Razer Synapse does.
             if audio.spatial_audio {
@@ -2121,21 +2136,26 @@ impl SynapsisApp {
                     return Err(format!("Firmware speaker EQ status pre-clear (HID 0x9E/0x1E) failed: {err}"));
                 }
             }
-            let applied = if include_mic {
-                crate::driver::thx::apply_kraken_thx(spec.pid, audio)
-            } else {
-                crate::driver::thx::apply_kraken_thx_render_only(spec.pid, audio)
-            };
-            match applied {
-                Ok(msg) => {
-                    self.engine.log(LogLevel::Info, format!("{}: {msg}", spec.name));
-                    parts.push(msg);
-                }
-                Err(err) => {
-                    self.engine.log(LogLevel::Warn, format!("{}: THX V3 native API write failed: {err}", spec.name));
-                    return Err(format!("THX V3 native API failed: {err}"));
-                }
+        }
+        let applied = match (include_render, include_mic) {
+            (true, true) => crate::driver::thx::apply_kraken_thx(spec.pid, audio),
+            (true, false) => crate::driver::thx::apply_kraken_thx_render_only(spec.pid, audio),
+            (false, true) => crate::driver::thx::apply_kraken_thx_capture_only(spec.pid, audio),
+            (false, false) => return Ok(()),
+        };
+        match applied {
+            Ok(msg) => {
+                self.engine.log(LogLevel::Info, format!("{}: {msg}", spec.name));
+                parts.push(msg);
             }
+            Err(err) => {
+                self.engine.log(LogLevel::Warn, format!("{}: THX V3 native API write failed: {err}", spec.name));
+                return Err(format!("THX V3 native API failed: {err}"));
+            }
+        }
+        if !include_render {
+            parts.push("Firmware speaker EQ status (HID 0x9E/0x1E) was not changed.".into());
+            return Ok(());
         }
         match self.engine.set_kraken64_speaker_eq_status(spec, !audio.spatial_audio, iface, &self.data) {
             Ok(msg) => {
@@ -2169,7 +2189,7 @@ impl SynapsisApp {
             .engine
             .apply_kraken64_audio_no_mic(&dev.spec, &audio, iface.as_ref(), &self.data)?;
         let mut parts = vec![hid_msg];
-        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), false, &mut parts) {
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, false, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
         Ok(format!("{}: {} Microphone settings and Windows endpoints were not changed.", dev.spec.name, parts.join(" ")))
@@ -2198,7 +2218,7 @@ impl SynapsisApp {
             .engine
             .apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?;
         let mut parts = vec![hid_msg];
-        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, &mut parts) {
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, true, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
         Ok(format!(
@@ -2230,7 +2250,7 @@ impl SynapsisApp {
             .engine
             .apply_kraken64_audio(&dev.spec, &audio, iface.as_ref(), &self.data)?;
         let mut parts = vec![hid_msg];
-        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, &mut parts) {
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, true, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
         parts.push("Windows playback volume, mute and microphone level were not changed: only Apply writes Windows levels.".into());
@@ -2290,8 +2310,9 @@ impl SynapsisApp {
         self.push_audio_key_scoped(key, true);
     }
 
-    /// Playback-only apply, used by the Sound, Enhancement, Power and Demo pages. Never
-    /// touches microphone HID commands, THX capture controls or the Windows capture endpoint.
+    /// Playback-only apply, used by the Sound and Enhancement pages. Never touches microphone
+    /// HID commands, THX capture controls, the wireless power saving timeout or the Windows
+    /// capture endpoint.
     pub fn push_audio_key_render(&mut self, key: &str) {
         self.push_audio_key_scoped(key, false);
     }
@@ -2330,8 +2351,207 @@ impl SynapsisApp {
         }
     }
 
+    /// Microphone-only apply used by the Mic tab Apply button: HID mic EQ, sidetone and headset
+    /// mic mute plus THX V3 capture controls only. Playback EQ, game/chat balance, THX render
+    /// controls, HID 0x9E speaker EQ status, the wireless power saving timeout and both Windows
+    /// endpoints are never touched.
+    pub fn push_audio_key_mic_result(&mut self, key: &str) -> Result<String, String> {
+        let Some(dev) = self.device(key).cloned() else {
+            return Err("Device no longer exists.".into());
+        };
+        if !crate::driver::k64_pid_supported(dev.spec.pid) {
+            return Err("This model has no audio control protocol in this build.".into());
+        }
+        let audio = self.data.settings_for_device(key, &dev.spec).clone().audio;
+        let iface = self.interface_for(key);
+        if self.data.settings.audio_guard {
+            return Err(format!(
+                "{}: Audio Guard is ON. Apply stopped: no HID audio commands were sent, THX V3 controls were not changed, and Windows volume/mute were not changed. Turn Audio Guard off in Settings to apply.",
+                dev.spec.name
+            ));
+        }
+        let hid_msg = self.engine.apply_kraken64_audio_mic_only(&dev.spec, &audio, iface.as_ref(), &self.data)?;
+        let mut parts = vec![hid_msg];
+        if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), false, true, &mut parts) {
+            return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
+        }
+        parts.push("Playback EQ, game/chat balance, THX render controls, HID 0x9E speaker EQ status, the wireless power saving timeout and Windows playback audio were not changed.".into());
+        parts.push("Windows microphone volume/mute were not changed (only the microphone volume and mute controls write the capture endpoint).".into());
+        Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
+    }
+
+    /// Microphone-only apply with the same status and toast handling as the other Apply buttons.
+    pub fn push_audio_key_mic(&mut self, key: &str) {
+        let endpoint_paused = self
+            .device(key)
+            .map(|d| crate::driver::audio_endpoints::endpoint_pid_supported(d.spec.pid))
+            .unwrap_or(false)
+            && self.engine.audio_endpoint_block(&self.data).is_some();
+        let result = self.push_audio_key_mic_result(key);
+        match result {
+            Ok(msg) => {
+                self.audio_status = Some((key.to_string(), true, msg.clone()));
+                if endpoint_paused {
+                    self.toast(ToastKind::Info, msg);
+                } else {
+                    self.toast(ToastKind::Success, msg);
+                }
+            }
+            Err(err) => {
+                let dongle_spec = self.device(key).map(|d| d.spec.clone());
+                if let Some(spec) = dongle_spec.as_ref() {
+                    if Self::is_dongle_no_link_error(spec, &err) {
+                        self.note_dongle_pending(key, spec, "Audio/Mic/THX");
+                        let waiting = self.dongle_waiting_settings(key, spec);
+                        let msg = format!("0x056C has no linked headset. Audio/Mic/THX settings are waiting for a headset in the active profile: {waiting}. The queue sends them when the headset links.");
+                        self.audio_status = Some((key.to_string(), false, msg.clone()));
+                        self.err(msg);
+                        return;
+                    }
+                }
+                self.audio_status = Some((key.to_string(), false, err.clone()));
+                self.err(err);
+            }
+        }
+    }
+
+    /// Write only THX Spatial Audio (THX V3 render controls) plus the linked HID 0x9E/0x1E
+    /// firmware speaker EQ status pre-clear and sync, then read back. EQ, game/chat balance,
+    /// microphone settings, the wireless power saving timeout and Windows volume/mute are not
+    /// touched. Used by the Demo STEREO / THX SPATIAL AUDIO switch.
+    pub fn push_thx_render_key(&mut self, key: &str) {
+        let result = (|| -> Result<String, String> {
+            let Some(dev) = self.device(key).cloned() else {
+                return Err("Device no longer exists.".into());
+            };
+            if !crate::driver::k64_pid_supported(dev.spec.pid) {
+                return Err("This model has no Kraken audio control protocol in this build.".into());
+            }
+            if self.data.settings.audio_guard {
+                return Err(format!(
+                    "{}: Audio Guard is ON. The THX Spatial Audio switch was not applied. Turn Audio Guard off in Settings.",
+                    dev.spec.name
+                ));
+            }
+            let audio = self.data.settings_for_device(key, &dev.spec).clone().audio;
+            let iface = self.interface_for(key);
+            let mut parts: Vec<String> = Vec::new();
+            self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, false, &mut parts)?;
+            parts.push("EQ, game/chat balance, microphone settings, the wireless power saving timeout and Windows volume/mute were not changed.".into());
+            Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
+        })();
+        match result {
+            Ok(msg) => {
+                self.engine.log(LogLevel::Info, msg.clone());
+                self.audio_status = Some((key.to_string(), true, msg.clone()));
+                self.ok(msg);
+            }
+            Err(err) => {
+                self.audio_status = Some((key.to_string(), false, err.clone()));
+                self.err(err);
+            }
+        }
+    }
+
+    /// Read the wireless power saving timeout with GET 0x2C (read-only) and copy the value the
+    /// headset reports into this device's saved settings. Called when the Power tab opens or is
+    /// opened again. No SET command and no other value is touched. If the read fails (Audio
+    /// Guard on, game pause, no linked headset) the saved value stays shown and the reason is
+    /// logged; no error toast is raised just for opening the tab.
+    pub fn sync_wireless_timeout_key(&mut self, key: &str) {
+        let Some(dev) = self.device(key).cloned() else { return };
+        if !k64_pid_supported(dev.spec.pid) {
+            return;
+        }
+        if self.data.settings.audio_guard {
+            self.engine.log(LogLevel::Info, format!("{}: wireless power saving timeout read skipped: Audio Guard is ON.", dev.spec.name));
+            return;
+        }
+        let iface = self.interface_for(key);
+        match self.engine.read_kraken64_wireless_timeout(&dev.spec, iface.as_ref(), &self.data) {
+            Ok(m) => {
+                let slot = self.data.settings_for_device(key, &dev.spec);
+                if slot.audio.wireless_timeout_min != m {
+                    slot.audio.wireless_timeout_min = m;
+                    self.dirty();
+                }
+                let text = if m == 0 { "off".to_string() } else { format!("{m} min") };
+                self.engine.log(LogLevel::Info, format!("{}: Power tab shows the headset value: wireless power saving timeout {text} (GET 0x2C).", dev.spec.name));
+            }
+            Err(err) => self.engine.log(
+                LogLevel::Info,
+                format!("{}: wireless power saving timeout was not read ({err}); the saved value stays shown.", dev.spec.name),
+            ),
+        }
+    }
+
+    /// Send the wireless power saving timeout with SET 0xAC (status 0x02 accepted) and verify it
+    /// with a GET 0x2C read-back on the wired 0x056B link and through the 0x056C dongle. On
+    /// success the saved value is the verified value. On failure the saved value is reset to
+    /// the value read from the headset with GET 0x2C, or to `previous` if that read also fails,
+    /// so the slider never keeps a value the device did not take. Returns the value now saved.
+    pub fn push_wireless_timeout_key(&mut self, key: &str, previous: u8) -> u8 {
+        let Some(dev) = self.device(key).cloned() else { return previous };
+        if !k64_pid_supported(dev.spec.pid) {
+            self.err("This model has no Kraken 64-byte audio protocol.");
+            return previous;
+        }
+        let minutes = self.data.settings_for_device(key, &dev.spec).audio.wireless_timeout_min;
+        let result = (|| -> Result<(String, u8), String> {
+            if self.data.settings.audio_guard {
+                return Err(format!(
+                    "{}: Audio Guard is ON. The wireless power saving timeout was not sent. Turn Audio Guard off in Settings to change it.",
+                    dev.spec.name
+                ));
+            }
+            let iface = self.interface_for(key);
+            let msg = self
+                .engine
+                .set_kraken64_wireless_timeout(&dev.spec, minutes, iface.as_ref(), &self.data)?;
+            let verified = if minutes == 0 { 0 } else { minutes.clamp(15, 60) };
+            Ok((msg, verified))
+        })();
+        match result {
+            Ok((msg, verified)) => {
+                let slot = self.data.settings_for_device(key, &dev.spec);
+                slot.audio.wireless_timeout_min = verified;
+                self.dirty();
+                let full = format!("{}: {msg}", dev.spec.name);
+                self.engine.log(LogLevel::Info, full.clone());
+                self.audio_status = Some((key.to_string(), true, full.clone()));
+                self.ok(full);
+                verified
+            }
+            Err(err) => {
+                let mut msg = err;
+                // Read back the real value so the control shows what the headset has. If the
+                // read is also blocked or fails, fall back to the last confirmed value.
+                let reset = if self.data.settings.audio_guard {
+                    previous
+                } else {
+                    let iface = self.interface_for(key);
+                    match self.engine.read_kraken64_wireless_timeout(&dev.spec, iface.as_ref(), &self.data) {
+                        Ok(real) => real,
+                        Err(_) => previous,
+                    }
+                };
+                let slot = self.data.settings_for_device(key, &dev.spec);
+                slot.audio.wireless_timeout_min = reset;
+                self.dirty();
+                let label = if reset == 0 { "off".to_string() } else { format!("{reset} min") };
+                msg.push_str(&format!(" The control was reset to {label}."));
+                let full = format!("{}: {msg}", dev.spec.name);
+                self.engine.log(LogLevel::Warn, full.clone());
+                self.audio_status = Some((key.to_string(), false, full.clone()));
+                self.err(full);
+                reset
+            }
+        }
+    }
+
     /// Read headset audio and microphone values with GET queries only and copy the answered
     /// values into this device's settings. No SET command and no Windows endpoint is touched.
+    /// The wireless power saving timeout is refreshed from GET 0x2C with the other values.
     pub fn read_audio_hid_key(&mut self, key: &str) {
         let result = (|| -> Result<String, String> {
             let Some(dev) = self.device(key).cloned() else {
@@ -2703,8 +2923,10 @@ impl SynapsisApp {
         self.rebuild_devices();
 
         let mut lines: Vec<ApplyLine> = Vec::new();
+        // One entry per device key: the wired 0x056B and dongle 0x056C entries share a key,
+        // so a profile load pushes and reports the merged headset once, not twice.
         let present: Vec<(String, DeviceSpec)> = self
-            .devices
+            .listed_devices()
             .iter()
             .map(|d| (d.key.clone(), d.spec.clone()))
             .collect();
@@ -2924,7 +3146,8 @@ impl SynapsisApp {
     /// has a confirmed lighting command. Each device is pushed separately, and the result is
     /// recorded per device; a failure on one device does not stop the others.
     pub fn chroma_sync_apply(&mut self, effect: &EffectSpec, enabled: bool, brightness: u8) -> ApplyReport {
-        let devices: Vec<RuntimeDevice> = self.devices.clone();
+        // One entry per device key so a merged wired+dongle headset is pushed once.
+        let devices: Vec<RuntimeDevice> = self.listed_devices();
         let mut lines: Vec<ApplyLine> = Vec::new();
         for dev in &devices {
             let confirmed = k64_pid_supported(dev.spec.pid)
@@ -3061,8 +3284,25 @@ impl SynapsisApp {
                 if modifiers.mac_cmd || modifiers.command {
                     parts.push("Win");
                 }
-                let name = key.name();
-                parts.push(name);
+                // egui reports punctuation keys by name (OpenBracket, Colon, ...). Map them to
+                // the character that platform::send_key_chord can inject, instead of saving a
+                // name that live playback cannot send.
+                let mapped = match key.name() {
+                    "OpenBracket" | "OpenCurlyBracket" => "[",
+                    "CloseBracket" | "CloseCurlyBracket" => "]",
+                    "Backslash" | "Pipe" => "\\",
+                    "Slash" | "Questionmark" => "/",
+                    "Colon" | "Semicolon" => ";",
+                    "Plus" | "Equals" => "=",
+                    "Minus" => "-",
+                    "Comma" => ",",
+                    "Period" => ".",
+                    "Quote" => "'",
+                    "Backtick" | "Backquote" => "`",
+                    "Exclamationmark" => "1",
+                    other => other,
+                };
+                parts.push(mapped);
                 captured.push(parts.join("+"));
             }
         }
@@ -3218,8 +3458,11 @@ impl SynapsisApp {
                 );
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
-                    for glyph in ["< ", ">"] {
-                        ui.add(Button::new(RichText::new(glyph).size(13.0).color(Color32::from_rgb(135, 135, 135))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(24.0, 28.0)));
+                    // Back/forward history is not part of this build: plain grey labels, not
+                    // clickable dead buttons.
+                    for glyph in ["<", ">"] {
+                        ui.label(RichText::new(glyph).size(13.0).color(Color32::from_rgb(85, 85, 85)))
+                            .on_hover_text("Back and forward history is not part of this build.");
                     }
                     let rr = ui.add(Button::new(RichText::new("⟳").size(15.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0)));
                     if rr.on_hover_text("Refresh device scan").clicked() {
@@ -3235,7 +3478,10 @@ impl SynapsisApp {
                         if gear.on_hover_text("Settings").clicked() {
                             go = Some(Page::Settings);
                         }
-                        ui.add(Button::new(RichText::new("▦").size(14.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0))).on_hover_text("Apps: Synapsis, Chroma, Performance");
+                        let apps = ui.add(Button::new(RichText::new("▦").size(14.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0)));
+                        if apps.on_hover_text("Open Devices & Modules").clicked() {
+                            go = Some(Page::Modules);
+                        }
                     });
                 });
             });
@@ -3893,6 +4139,9 @@ impl eframe::App for SynapsisApp {
         }
         self.poll_dongle_link_probe();
         shell::tick_shortcuts(self, ctx, now);
+        if let Some(err) = self.engine.take_macro_error() {
+            self.err(err);
+        }
         // Round 21: bridge and visualizer ticks are guarded; a panic stops that feature only.
         if let Err(msg) = crate::crash::guard("Chroma Connect bridge", || {
             crate::crash::maybe_panic("bridge");
