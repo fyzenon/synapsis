@@ -1,0 +1,38 @@
+== cargo test --release --offline ==
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests synapsis
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT=0
+== self-check ==
+  [PASS] live macro playback is always refused while a game is running, even with Pause writes in games OFF, and sends nothing
+  [PASS] unlinked foreground fullscreen app is detected as a running game and blocks audio endpoints; shell fullscreen windows are ignored
+  [PASS] live mode works with Razer Synapse running; optional pause-in-games and Audio Guard switches block only when ON
+34 passed, 0 failed
+EXIT=0
+== watch-check ==
+  [PASS] HID device-watch window is armed for device-interface notifications
+  [PASS] synthetic arrival event (DBT_DEVICEARRIVAL) was received by the watcher window
+  [PASS] synthetic removal event (DBT_DEVICEREMOVECOMPLETE) was received by the watcher window
+3 passed, 0 failed
+EXIT=0
+== probe-devices ==
+Protocol: Kraken 64-byte HID (GET only)
+  [NO ANSWER] link state (cmd 0x20): No reply from the headset. Check that it is powered on and linked.
+  Lighting/chroma answered: false (chroma None, brightness None)
+  Audio answers: 0 | Mic answers: 0
+  THX container: {DCF223DC-E412-5016-9F6D-F977CF00C37F}
+  Stop: GET 0x20 got no linked-headset state (data[0]=0x00 or no reply); headset-addressed probes were not sent.
+  Tabs from probe: [Info]
+
+EXIT=0
+== handle-loop-check ==
+Device: Razer Kraken V4 (Wired) 0x056B (\\?\hid#vid_1532&pid_056b&mi_05&col04#9&3ff7c0e&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030})
+Iterations: 300; pushes passed: 300; push failures: 0
+Process handles before: 158; after: 158; delta: 0
+PASS: no push failure and no handle leak.
+EXIT=0

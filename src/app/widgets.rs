@@ -14,10 +14,16 @@ use crate::core::model::{DeviceSpec, LayoutKind, Rgb};
 // ---------------------------------------------------------------------------
 
 pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
+    let enabled = ui.is_enabled();
     ui.add(
-        Button::new(RichText::new(text).size(15.0).strong().color(DARK_TEXT))
-            .fill(ACCENT)
-            .stroke(Stroke::NONE)
+        Button::new(
+            RichText::new(text)
+                .size(15.0)
+                .strong()
+                .color(if enabled { DARK_TEXT } else { TEXT }),
+        )
+            .fill(if enabled { ACCENT } else { SURFACE_2 })
+            .stroke(if enabled { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
             .corner_radius(4)
             .min_size(Vec2::new(0.0, 34.0)),
     )
@@ -38,9 +44,14 @@ pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
 pub fn primary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &str) -> Response {
     let resp = ui.add_enabled(
         enabled,
-        Button::new(RichText::new(text).size(12.5).strong().color(DARK_TEXT))
-            .fill(ACCENT)
-            .stroke(Stroke::NONE)
+        Button::new(
+            RichText::new(text)
+                .size(12.5)
+                .strong()
+                .color(if enabled { DARK_TEXT } else { TEXT }),
+        )
+            .fill(if enabled { ACCENT } else { SURFACE_2 })
+            .stroke(if enabled { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
             .corner_radius(4)
             .min_size(Vec2::new(0.0, 32.0)),
     );
@@ -323,9 +334,9 @@ pub fn razer_slider_commit(ui: &mut Ui, value: &mut f32, min: f32, max: f32, wid
 
 fn razer_slider_ex(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32, min_label: &str, max_label: &str, decimals: usize) -> (bool, bool) {
     let width = width.max(80.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 56.0), Sense::hover());
-    let id = ui.next_auto_id();
-    let resp = ui.interact(rect, id, Sense::click_and_drag());
+    // One widget with click-and-drag sense. Do not allocate a hover widget and then
+    // interact again with a second id: that path made sliders dead after a toggle.
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 56.0), Sense::click_and_drag());
     let committed = resp.drag_stopped() || resp.clicked();
     let track_x0 = rect.left() + 8.0;
     let track_x1 = rect.right() - 8.0;
