@@ -188,6 +188,25 @@ mod imp {
         1
     }
 
+    /// Cached handle of this process's main window. The window is created once per process, so
+    /// the first lookup by title is kept and later cloak calls use the handle directly.
+    static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+    fn main_window_hwnd() -> HWND {
+        let cached = MAIN_HWND.load(std::sync::atomic::Ordering::Relaxed);
+        if cached != 0 {
+            return cached as HWND;
+        }
+        let mut found: isize = 0;
+        unsafe {
+            EnumWindows(Some(enum_main_window), &mut found as *mut isize as LPARAM);
+        }
+        if found != 0 {
+            MAIN_HWND.store(found, std::sync::atomic::Ordering::Relaxed);
+        }
+        found as HWND
+    }
+
     /// Hide or show the main window with the Desktop Window Manager cloak.
     /// A cloaked window keeps its normal style, taskbar flag, size and place, but DWM does not
     /// draw it: it is invisible and does not take clicks. This is the tray-hide state: the window
@@ -195,21 +214,20 @@ mod imp {
     /// corner and a minimized window frame can never be left behind. Cloaking a WS_VISIBLE window
     /// also excludes it from the taskbar and Alt+Tab. Call from the UI thread that owns the window.
     pub fn set_main_window_cloaked(cloaked: bool) -> bool {
-        let mut found: isize = 0;
-        unsafe {
-            EnumWindows(Some(enum_main_window), &mut found as *mut isize as LPARAM);
-            if found == 0 {
-                return false;
-            }
-            let value: u32 = if cloaked { 1 } else { 0 };
-            let hr = DwmSetWindowAttribute(
-                found as HWND,
+        let hwnd = main_window_hwnd();
+        if hwnd.is_null() {
+            return false;
+        }
+        let value: u32 = if cloaked { 1 } else { 0 };
+        let hr = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
                 DWMWA_CLOAK as u32,
                 &value as *const u32 as *const _,
                 4,
-            );
-            hr >= 0
-        }
+            )
+        };
+        hr >= 0
     }
 
     unsafe fn show_menu(hwnd: HWND) {

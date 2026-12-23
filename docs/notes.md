@@ -315,3 +315,9 @@
 - Tray hide/show: `tray::set_main_window_cloaked` (DWMWA_CLOAK = 13, in process, UI thread) replaces Visible(false)/Minimized/SW_HIDE. Cloaked WS_VISIBLE window idles at 0 CPU; SW_HIDE spun one core at 100%. Open: uncloak, Minimized(false), Visible(true), OuterPosition only when a saved or measured place exists, Maximized(true) when saved, Focus.
 - Ghost window cause: old hide set WS_EX_TOOLWINDOW + ITaskbarList::DeleteTab + SW_MINIMIZE; minimized window at (-32000,-32000) 160x28 is the mini title bar seen at the bottom-left corner above the taskbar.
 - RedDragon per-key page: RD_OTHER_* chips and notes removed; canvas draws the 104 keys of `rd_key_layout()`; `RD_UNUSED_LEDS` is test-only.
+
+## Round 31 notes (2026-12-23, v0.9.1)
+
+- Audit fixes: single-instance acquire loops on the mutex (Launch::Primary / Launch::Existing { asked }); if the running app exits while a second launch waits (tray Exit, update restart), the second launch takes the mutex and starts. Log line says "asked it to open its window" only when the tray window took the request.
+- capture_window_geometry returns early while minimized so a maximized window keeps maximised=true through minimize -> X -> tray Open.
+- tray::main_window_hwnd caches the main HWND once (AtomicIsize) for set_main_window_cloaked; comments in main.rs native_options and the hide branch match the cloak behaviour.

@@ -286,18 +286,34 @@ fn main() -> ExitCode {
         std::env::remove_var("SYNAPSIS_START_HIDDEN");
     }
     // One GUI instance per Windows session: a second launch raises the first window and exits
-    // without creating a second window or a second HID session. CLI flags returned above.
-    if !single_instance::acquire() {
-        let line = format!(
-            "Second launch (pid {}) detected the running Synapsis instance and asked it to open its window; no second window, tray icon or HID session was opened.\n",
-            std::process::id()
-        );
-        use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("synapsis.log")) {
-            let _ = f.write_all(line.as_bytes());
+    // without creating a second window or a second HID session. If the first instance exits
+    // while the second launch waits, that launch takes over and starts normally. CLI flags
+    // returned above.
+    match single_instance::acquire() {
+        single_instance::Launch::Primary => {}
+        single_instance::Launch::Existing { asked } => {
+            let line = if asked {
+                format!(
+                    "Second launch (pid {}) detected the running Synapsis instance and asked it to open its window; no second window, tray icon or HID session was opened.\n",
+                    std::process::id()
+                )
+            } else {
+                format!(
+                    "Second launch (pid {}) detected the running Synapsis instance but it did not take the open request; no second window, tray icon or HID session was opened.\n",
+                    std::process::id()
+                )
+            };
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("synapsis.log")) {
+                let _ = f.write_all(line.as_bytes());
+            }
+            if asked {
+                eprintln!("Synapsis is already running. Its window was opened; no second instance was started.");
+            } else {
+                eprintln!("Synapsis is already running and did not take the open request; no second instance was started.");
+            }
+            return ExitCode::SUCCESS;
         }
-        eprintln!("Synapsis is already running. Its window was opened; no second instance was started.");
-        return ExitCode::SUCCESS;
     }
     match run_gui(data_dir) {
         Ok(()) => ExitCode::SUCCESS,
@@ -409,11 +425,11 @@ fn desktop_bounds() -> (f32, f32, f32, f32) {
 
 fn native_options(renderer: eframe::Renderer, window: Option<WindowState>) -> eframe::NativeOptions {
     // The window gets its saved size and on-screen position in every launch. eframe creates the
-    // window hidden and shows it after the first painted frame. A --startup hidden launch sends
-    // ViewportCommand::Visible(false) in its first update, which eframe applies after that
-    // first-frame show, so the window is never on screen. The window is never created off
-    // screen and never minimized to hide: an off-screen or minimized window can be moved by
-    // Windows to the screen corner, and a minimized window without a taskbar button leaves a
+    // window hidden and shows it after the first painted frame. A --startup hidden launch cloaks
+    // the window with the Desktop Window Manager (DWMWA_CLOAK) in its first update, in the same
+    // event loop pass as that first-frame show, so it is never drawn on screen. The window is
+    // never created off screen and never minimized to hide: an off-screen window can be moved
+    // by Windows to the screen corner, and a minimized window without a taskbar button leaves a
     // small title-bar frame at the bottom-left corner above the taskbar.
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])

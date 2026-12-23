@@ -4611,14 +4611,20 @@ impl SynapsisApp {
             let v = i.viewport();
             (v.outer_rect, v.inner_rect, v.maximized, v.minimized)
         });
+        // While minimized there is no usable window or maximised flag (a maximized window
+        // reports minimized and no maximized state), so nothing is saved in that state: the
+        // saved size, place and maximised flag stay as they were before the minimize.
+        if minimized == Some(true) {
+            return;
+        }
         // Remember maximised state separately; it is restored on reopen.
         let is_max = maximized == Some(true);
         if self.window_state.maximized != is_max {
             self.window_state.maximized = is_max;
             self.window_dirty = true;
         }
-        // Ignore minimized or maximized geometry so the restored size stays the normal window.
-        if minimized == Some(true) || maximized == Some(true) {
+        // Ignore maximized geometry so the restored size stays the normal window.
+        if maximized == Some(true) {
             return;
         }
         let (Some(outer), Some(inner)) = (outer, inner) else { return };
@@ -5772,9 +5778,10 @@ impl eframe::App for SynapsisApp {
         // Close button / Alt+F4: hide to tray instead of exiting. Only the tray menu's
         // Exit Synapsis (or an OS shutdown) sets allow_exit and closes the process for real.
         // The window is cloaked with DWM: it keeps its normal style, size and place, stays
-        // paintable for the renderer (no 100% CPU spin like a hidden window) and is never
-        // minimized. Minimizing a window with no taskbar button left a small title-bar frame
-        // at the bottom-left corner above the taskbar, so this path never minimizes.
+        // paintable so the renderer idles (a hidden window spins in its redraw loop), and is
+        // never minimized. If the cloak call fails, the plain hide command is the fallback.
+        // Minimizing a window with no taskbar button left a small title-bar frame at the
+        // bottom-left corner above the taskbar, so this path never minimizes.
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !crate::tray::set_main_window_cloaked(true) {
