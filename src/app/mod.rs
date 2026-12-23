@@ -836,6 +836,11 @@ pub struct SynapsisApp {
     /// Last Studio data signature that was auto-sent and when it was sent.
     studio_auto_sig: Option<String>,
     studio_auto_last: Option<Instant>,
+    /// Built-in updater status shown in Settings > Updates.
+    pub update_status: String,
+    pub update_busy: bool,
+    update_rx: Option<Receiver<crate::updater::UpdateMsg>>,
+    startup_update_started: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1151,6 +1156,10 @@ impl SynapsisApp {
             onboard_status: None,
             studio_auto_sig: None,
             studio_auto_last: None,
+            update_status: "Not checked yet. Synapsis checks GitHub releases quietly at startup.".into(),
+            update_busy: false,
+            update_rx: None,
+            startup_update_started: false,
             window_state,
             window_dirty: false,
             window_last_save: Instant::now(),
@@ -1767,6 +1776,55 @@ impl SynapsisApp {
             self.auto_snapshots.insert(d.key.clone(), s);
         }
         self.start_dongle_link_probe();
+    }
+
+    /// Start a GitHub release update check in the background. Quiet startup checks show
+    /// errors only in Settings and the log; manual checks also show an error toast.
+    pub fn start_update_check(&mut self, manual: bool) {
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.update_status = "Checking GitHub releases for fyzenon/synapsis...".into();
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        self.engine.log(LogLevel::Info, "Update check started.");
+        std::thread::spawn(move || {
+            let result = crate::updater::perform_update();
+            let restart = result.as_ref().map(|(_, r)| *r).unwrap_or(false);
+            let _ = tx.send(crate::updater::UpdateMsg { manual, result, restart });
+        });
+    }
+
+    fn poll_update_check(&mut self, ctx: &egui::Context) {
+        let mut done: Vec<crate::updater::UpdateMsg> = Vec::new();
+        if let Some(rx) = &self.update_rx {
+            while let Ok(msg) = rx.try_recv() {
+                done.push(msg);
+            }
+        }
+        for msg in done {
+            self.update_busy = false;
+            self.update_rx = None;
+            match msg.result {
+                Ok((text, _restart)) => {
+                    self.update_status = text.clone();
+                    self.engine.log(LogLevel::Info, format!("Updater: {text}"));
+                    if msg.restart {
+                        self.engine.log(LogLevel::Info, "Updater: closing Synapsis so the helper can replace the exe and restart it.");
+                        self.allow_exit = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+                Err(err) => {
+                    self.update_status = format!("Update check failed: {err}");
+                    self.engine.log(LogLevel::Warn, format!("Updater: {err}"));
+                    if msg.manual {
+                        self.err(format!("Update check failed: {err}"));
+                    }
+                }
+            }
+        }
     }
 
     /// Forget the auto-apply differences for one device after a programmatic apply or read, so
@@ -4566,6 +4624,12 @@ impl eframe::App for SynapsisApp {
                 ),
             );
         }
+        // Quiet startup update check: once per run, before the first frame is drawn.
+        if !self.startup_update_started {
+            self.startup_update_started = true;
+            self.start_update_check(false);
+        }
+        self.poll_update_check(ctx);
         // Tray icon events.
         let tray_events: Vec<crate::tray::TrayEvent> = self.tray_rx.as_ref().map(|rx| {
             let mut out = Vec::new();
@@ -4581,6 +4645,10 @@ impl eframe::App for SynapsisApp {
                         LogLevel::Info,
                         format!("Tray: Open Synapsis selected (left/double click or menu); window restored to page '{}' ({}x{} at ({}, {}), maximised={}).", self.page.key(), self.window_state.width as i32, self.window_state.height as i32, self.window_state.x as i32, self.window_state.y as i32, self.window_state.maximized),
                     );
+                }
+                crate::tray::TrayEvent::CheckUpdates => {
+                    self.engine.log(LogLevel::Info, "Tray: Check For Updates selected.");
+                    self.start_update_check(true);
                 }
                 crate::tray::TrayEvent::Exit => {
                     self.engine.log(LogLevel::Info, "Tray: Exit Synapsis selected; closing window and exiting the process (no tray icon or process left).");

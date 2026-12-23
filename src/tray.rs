@@ -11,6 +11,7 @@ use std::sync::mpsc::Receiver;
 pub enum TrayEvent {
     Open,
     Exit,
+    CheckUpdates,
 }
 
 #[cfg(windows)]
@@ -50,6 +51,7 @@ mod imp {
     const TRAY_CALLBACK: u32 = WM_APP + 1;
     const CMD_OPEN: usize = 1;
     const CMD_EXIT: usize = 2;
+    const CMD_CHECK: usize = 3;
     const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     const RUN_VALUE: &str = "Synapsis";
 
@@ -194,8 +196,10 @@ mod imp {
             return;
         }
         let open = wide("Open Synapsis");
+        let check = wide("Check For Updates");
         let exit = wide("Exit Synapsis");
         AppendMenuW(menu, MF_STRING, CMD_OPEN, open.as_ptr());
+        AppendMenuW(menu, MF_STRING, CMD_CHECK, check.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
         AppendMenuW(menu, MF_STRING, CMD_EXIT, exit.as_ptr());
         let mut pt = POINT { x: 0, y: 0 };
@@ -216,6 +220,9 @@ mod imp {
             CMD_OPEN => {
                 show_main_window();
                 send_event(TrayEvent::Open);
+            }
+            CMD_CHECK => {
+                send_event(TrayEvent::CheckUpdates);
             }
             CMD_EXIT => {
                 send_event(TrayEvent::Exit);

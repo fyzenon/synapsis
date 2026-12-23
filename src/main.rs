@@ -29,6 +29,8 @@ USAGE:
 OPTIONS:
     --help               Show this help and exit
     --version            Print the version and exit
+    --update-check       Check GitHub for a newer fyzenon/synapsis release and
+                         print the result. Downloads and installs nothing.
     --self-check         Run headless checks in a temporary data folder.
                          No hardware handles and no audio endpoints are opened.
     --scan               Read-only HID enumeration (SetupAPI) and process
@@ -134,6 +136,18 @@ fn main() -> ExitCode {
             }
             "--hidden" => {
                 start_hidden = true;
+            }
+            "--update-check" => {
+                return match synapsis::updater::cli_check() {
+                    Ok(msg) => {
+                        println!("{msg}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("Update check failed: {err}");
+                        ExitCode::from(1)
+                    }
+                };
             }
             "--self-check" => {
                 return if self_check() { ExitCode::SUCCESS } else { ExitCode::from(1) };

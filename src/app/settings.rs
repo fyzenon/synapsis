@@ -491,5 +491,24 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }
             card_note(ui, "The button opens the Windows Settings page; it reads what Windows Dynamic Lighting sees and does not change Synapsis lighting.");
         });
+        card_gap(ui);
+        // --- UPDATES -------------------------------------------------------------
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "UPDATES", "Synapsis checks the latest release of github.com/fyzenon/synapsis quietly at startup and can check again on demand. A new synapsis.exe is used only when it comes from the fyzenon/synapsis release download URL and its SHA-256 matches the synapsis.exe.sha256 asset from the same release; the file must also be a Windows executable (MZ). Unsigned files from any other source are refused.");
+            ui.add_space(6.0);
+            kv_row(ui, "Installed version", &format!("v{APP_VERSION}"));
+            kv_row(ui, "Latest release check", &app.update_status);
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if app.update_busy {
+                    ui.add_enabled(false, egui::Button::new(RichText::new("Checking...").size(13.0)).corner_radius(7));
+                } else if secondary_button(ui, "Check For Updates").on_hover_text("Check GitHub for a newer release of fyzenon/synapsis. If a newer version exists, Synapsis downloads synapsis.exe, verifies its SHA-256 against the release checksum, replaces the running app and restarts.").clicked() {
+                    app.start_update_check(true);
+                }
+                ui.label(note(ui, "The tray icon right-click menu also has Check For Updates."));
+            });
+            card_note(ui, "When an update is downloaded and verified, Synapsis closes, a small helper waits for the process to exit, copies the new exe over the installed copy, starts it and deletes itself. If the check or verification fails, the installed app is left unchanged and the error is shown here.");
+        });
     }
 }

@@ -1,0 +1,454 @@
+//! Built-in updater for the public GitHub repository fyzenon/synapsis.
+//!
+//! Security rules:
+//! - Release metadata comes only from https://api.github.com/repos/fyzenon/synapsis/releases/latest
+//! - Download URLs must be https://github.com/fyzenon/synapsis/releases/download/...
+//! - The release must include synapsis.exe and synapsis.exe.sha256 from the same release.
+//! - The downloaded exe must start with MZ and its SHA-256 must match the release checksum.
+//! - The exe is unsigned; the checksum asset is the integrity check, and no other source is used.
+
+use crate::core::state::APP_VERSION;
+
+pub const REPO_OWNER: &str = "fyzenon";
+pub const REPO_NAME: &str = "synapsis";
+pub const RELEASE_API_URL: &str = "https://api.github.com/repos/fyzenon/synapsis/releases/latest";
+pub const ASSET_EXE: &str = "synapsis.exe";
+pub const ASSET_SHA: &str = "synapsis.exe.sha256";
+
+#[derive(Clone, Debug)]
+pub struct UpdateMsg {
+    pub manual: bool,
+    pub result: Result<(String, bool), String>,
+    /// True when an update was downloaded, verified and the restart helper was started.
+    pub restart: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReleaseInfo {
+    pub tag: String,
+    pub exe_url: String,
+    pub sha_url: String,
+    pub exe_size: u64,
+    pub notes: String,
+}
+
+// ---------------------------------------------------------------------------
+// Version helpers
+// ---------------------------------------------------------------------------
+
+pub fn parse_version(text: &str) -> Option<Vec<u64>> {
+    let t = text.trim().trim_start_matches(['v', 'V']);
+    let core = t.split(['-', '+']).next().unwrap_or(t);
+    if core.is_empty() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for part in core.split('.') {
+        out.push(part.parse::<u64>().ok()?);
+    }
+    Some(out)
+}
+
+pub fn is_newer(remote: &str, current: &str) -> bool {
+    let (Some(a), Some(b)) = (parse_version(remote), parse_version(current)) else {
+        return false;
+    };
+    let n = a.len().max(b.len());
+    for i in 0..n {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// SHA-256 (FIPS 180-4)
+// ---------------------------------------------------------------------------
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let mut msg = data.to_vec();
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
+/// Parse the first 64 hex digits from a checksum file line ("<hex>  synapsis.exe" or just "<hex>").
+pub fn parse_sha_file(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let hex: String = lower
+        .split(|c: char| !c.is_ascii_hexdigit())
+        .find(|part| part.len() == 64)
+        .unwrap_or("")
+        .to_string();
+    if hex.len() == 64 {
+        Some(hex)
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Release URL validation
+// ---------------------------------------------------------------------------
+
+pub fn validate_asset_url(url: &str) -> Result<(), String> {
+    let prefix = format!("https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/download/");
+    if !url.starts_with(&prefix) {
+        return Err(format!("Refused update: URL is not a {REPO_OWNER}/{REPO_NAME} release download ({url})."));
+    }
+    let rest = &url[prefix.len()..];
+    if rest.is_empty() || rest.contains("..") || rest.contains('\\') || rest.contains('@') {
+        return Err("Refused update: release asset path is not valid.".into());
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// WinHTTP GET
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+fn http_get(url: &str) -> Result<Vec<u8>, String> {
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Networking::WinHttp::*;
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| format!("Refused non-HTTPS URL: {url}"))?;
+    let (host, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    if host.is_empty() || host.contains('@') {
+        return Err("URL host is not valid.".into());
+    }
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let agent = wide("Synapsis-Updater");
+    let host_w = wide(host);
+    let path_w = wide(path);
+    let headers_w = wide("User-Agent: Synapsis-Updater\r\nAccept: application/vnd.github+json\r\nAccept: application/octet-stream\r\n");
+    unsafe {
+        let session = WinHttpOpen(
+            agent.as_ptr(),
+            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            null_mut(),
+            null_mut(),
+            0,
+        );
+        if session.is_null() {
+            return Err("WinHttpOpen failed.".into());
+        }
+        let connect = WinHttpConnect(session, host_w.as_ptr(), 443, 0);
+        if connect.is_null() {
+            WinHttpCloseHandle(session);
+            return Err("WinHttpConnect failed.".into());
+        }
+        let req = WinHttpOpenRequest(
+            connect,
+            wide("GET").as_ptr(),
+            path_w.as_ptr(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            WINHTTP_FLAG_SECURE,
+        );
+        if req.is_null() {
+            WinHttpCloseHandle(connect);
+            WinHttpCloseHandle(session);
+            return Err("WinHttpOpenRequest failed.".into());
+        }
+        // GitHub asset downloads redirect to a signed storage URL. Follow redirects only
+        // after the caller checked the initial release URL.
+        let policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+        WinHttpSetOption(
+            req,
+            WINHTTP_OPTION_REDIRECT_POLICY,
+            &policy as *const u32 as *const core::ffi::c_void,
+            4,
+        );
+        let sent = WinHttpSendRequest(req, headers_w.as_ptr(), u32::MAX, null_mut(), 0, 0, 0);
+        if sent == 0 {
+            WinHttpCloseHandle(req);
+            WinHttpCloseHandle(connect);
+            WinHttpCloseHandle(session);
+            return Err(format!("Network request failed for {host}."));
+        }
+        if WinHttpReceiveResponse(req, null_mut()) == 0 {
+            WinHttpCloseHandle(req);
+            WinHttpCloseHandle(connect);
+            WinHttpCloseHandle(session);
+            return Err(format!("No response from {host}."));
+        }
+        let mut status: u32 = 0;
+        let mut status_len: u32 = 4;
+        let ok_status = WinHttpQueryHeaders(
+            req,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            null_mut(),
+            &mut status as *mut u32 as *mut core::ffi::c_void,
+            &mut status_len,
+            null_mut(),
+        );
+        if ok_status == 0 || status != 200 {
+            WinHttpCloseHandle(req);
+            WinHttpCloseHandle(connect);
+            WinHttpCloseHandle(session);
+            return Err(format!("GitHub returned HTTP status {status} for {host}."));
+        }
+        let mut out = Vec::new();
+        let mut buf = vec![0u8; 65536];
+        loop {
+            let mut read: u32 = 0;
+            let r = WinHttpReadData(req, buf.as_mut_ptr() as *mut core::ffi::c_void, buf.len() as u32, &mut read);
+            if r == 0 {
+                WinHttpCloseHandle(req);
+                WinHttpCloseHandle(connect);
+                WinHttpCloseHandle(session);
+                return Err("Network read failed.".into());
+            }
+            if read == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..read as usize]);
+            if out.len() > 400 * 1024 * 1024 {
+                WinHttpCloseHandle(req);
+                WinHttpCloseHandle(connect);
+                WinHttpCloseHandle(session);
+                return Err("Download is too large.".into());
+            }
+        }
+        WinHttpCloseHandle(req);
+        WinHttpCloseHandle(connect);
+        WinHttpCloseHandle(session);
+        Ok(out)
+    }
+}
+
+#[cfg(not(windows))]
+fn http_get(_url: &str) -> Result<Vec<u8>, String> {
+    Err("Updates are supported on Windows only.".into())
+}
+
+// ---------------------------------------------------------------------------
+// Release lookup
+// ---------------------------------------------------------------------------
+
+pub fn parse_release_json(body: &str) -> Result<ReleaseInfo, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|e| format!("Release JSON is not valid: {e}"))?;
+    let tag = v.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
+    if parse_version(&tag).is_none() {
+        return Err("Latest release has no valid tag name.".into());
+    }
+    let notes = v.get("body").and_then(|b| b.as_str()).unwrap_or("").chars().take(600).collect::<String>();
+    let assets = v.get("assets").and_then(|a| a.as_array()).ok_or_else(|| "Latest release has no assets.".to_string())?;
+    let mut exe_url = None;
+    let mut sha_url = None;
+    let mut exe_size = 0u64;
+    for a in assets {
+        let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        let url = a.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("");
+        if name == ASSET_EXE {
+            validate_asset_url(url)?;
+            exe_url = Some(url.to_string());
+            exe_size = a.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+        } else if name == ASSET_SHA {
+            validate_asset_url(url)?;
+            sha_url = Some(url.to_string());
+        }
+    }
+    let exe_url = exe_url.ok_or_else(|| format!("Release {tag} has no {ASSET_EXE} asset."))?;
+    let sha_url = sha_url.ok_or_else(|| format!("Release {tag} has no {ASSET_SHA} checksum asset; unsigned update refused."))?;
+    if exe_size == 0 || exe_size > 300 * 1024 * 1024 {
+        return Err(format!("Release {tag} asset size is not plausible ({exe_size} bytes)."));
+    }
+    Ok(ReleaseInfo { tag, exe_url, sha_url, exe_size, notes })
+}
+
+pub fn fetch_latest() -> Result<ReleaseInfo, String> {
+    let body = http_get(RELEASE_API_URL).map_err(|e| format!("Could not check GitHub releases: {e}"))?;
+    let text = String::from_utf8(body).map_err(|_| "Release response is not UTF-8.".to_string())?;
+    parse_release_json(&text)
+}
+
+/// Result of an update attempt. `restart` is true when a helper is waiting to replace the exe.
+pub fn perform_update() -> Result<(String, bool), String> {
+    let rel = fetch_latest()?;
+    if !is_newer(&rel.tag, APP_VERSION) {
+        return Ok((format!("Synapsis is up to date (v{APP_VERSION}; latest release is {}).", rel.tag), false));
+    }
+    validate_asset_url(&rel.exe_url)?;
+    validate_asset_url(&rel.sha_url)?;
+    let exe = http_get(&rel.exe_url).map_err(|e| format!("Update download failed: {e}"))?;
+    if exe.len() < 1024 * 100 || exe.len() as u64 > 300 * 1024 * 1024 {
+        return Err(format!("Downloaded exe size is not plausible ({} bytes).", exe.len()));
+    }
+    if &exe[..2] != b"MZ" {
+        return Err("Downloaded file is not a Windows executable (missing MZ header).".into());
+    }
+    let sha_body = http_get(&rel.sha_url).map_err(|e| format!("Checksum download failed: {e}"))?;
+    let sha_text = String::from_utf8(sha_body).map_err(|_| "Checksum file is not UTF-8.".to_string())?;
+    let expected = parse_sha_file(&sha_text).ok_or_else(|| "Checksum file has no valid SHA-256 value.".to_string())?;
+    let actual = sha256_hex(&exe);
+    if actual != expected {
+        return Err(format!("SHA-256 mismatch: release says {expected}, downloaded file is {actual}. Update refused."));
+    }
+    let cur_exe = std::env::current_exe().map_err(|e| format!("Cannot find current exe path: {e}"))?;
+    let safe_tag: String = rel.tag.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_').collect();
+    let dir = std::env::temp_dir().join(format!("synapsis-update-{safe_tag}"));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create update folder: {e}"))?;
+    let new_exe = dir.join(ASSET_EXE);
+    std::fs::write(&new_exe, &exe).map_err(|e| format!("Cannot write update file: {e}"))?;
+    // Re-read the written file and verify the hash again before the helper touches the install.
+    let check = std::fs::read(&new_exe).map_err(|e| format!("Cannot re-read update file: {e}"))?;
+    if sha256_hex(&check) != expected {
+        return Err("Written update file failed the second SHA-256 check. Update refused.".into());
+    }
+    start_restart_helper(&cur_exe, &new_exe, &dir, std::process::id())?;
+    Ok((
+        format!(
+            "Update {} downloaded from the {REPO_OWNER}/{REPO_NAME} release, SHA-256 verified ({expected}), and ready. Synapsis will restart to finish the update.",
+            rel.tag
+        ),
+        true,
+    ))
+}
+
+#[cfg(windows)]
+fn start_restart_helper(cur_exe: &std::path::Path, new_exe: &std::path::Path, dir: &std::path::Path, pid: u32) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let script = dir.join("apply-update.cmd");
+    let q = |p: &std::path::Path| p.display().to_string().replace('%', "%%");
+    let body = format!(
+        "@echo off\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul\r\nif not errorlevel 1 (\r\n  ping -n 2 127.0.0.1 >nul\r\n  goto wait\r\n)\r\ncopy /Y \"{}\" \"{}\" >nul\r\nif errorlevel 1 exit /b 1\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
+        q(new_exe),
+        q(cur_exe),
+        q(cur_exe)
+    );
+    std::fs::write(&script, body).map_err(|e| format!("Cannot write update helper script: {e}"))?;
+    std::process::Command::new("cmd.exe")
+        .args(["/C", &script.display().to_string()])
+        .creation_flags(0x08000000) // CREATE_NO_WINDOW
+        .spawn()
+        .map_err(|e| format!("Cannot start update helper: {e}"))?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn start_restart_helper(_cur_exe: &std::path::Path, _new_exe: &std::path::Path, _dir: &std::path::Path, _pid: u32) -> Result<(), String> {
+    Err("Updates are supported on Windows only.".into())
+}
+
+/// CLI `--update-check`: check only, never download or install.
+pub fn cli_check() -> Result<String, String> {
+    let rel = fetch_latest()?;
+    if is_newer(&rel.tag, APP_VERSION) {
+        Ok(format!(
+            "Update available: {} ({} asset {ASSET_EXE}, {} bytes). Installed: v{APP_VERSION}. Run Synapsis and use Settings > Check For Updates to install.",
+            rel.tag, REPO_OWNER, rel.exe_size
+        ))
+    } else {
+        Ok(format!("Synapsis is up to date: installed v{APP_VERSION}, latest release {}.", rel.tag))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_matches_known_vectors() {
+        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn version_compare_handles_v_prefix() {
+        assert!(is_newer("v0.3.0", "0.2.0"));
+        assert!(!is_newer("v0.2.0", "0.2.0"));
+        assert!(!is_newer("0.1.9", "0.2.0"));
+        assert!(parse_version("v1.2.3-beta").is_some());
+        assert!(parse_version("not-a-version").is_none());
+    }
+
+    #[test]
+    fn asset_url_must_be_from_synapsis_release() {
+        assert!(validate_asset_url("https://github.com/fyzenon/synapsis/releases/download/v0.2.0/synapsis.exe").is_ok());
+        assert!(validate_asset_url("https://github.com/evil/synapsis/releases/download/v0.2.0/synapsis.exe").is_err());
+        assert!(validate_asset_url("http://github.com/fyzenon/synapsis/releases/download/v0.2.0/synapsis.exe").is_err());
+        assert!(validate_asset_url("https://example.com/synapsis.exe").is_err());
+    }
+
+    #[test]
+    fn release_json_requires_exe_and_checksum() {
+        let ok = r#"{"tag_name":"v0.3.0","body":"notes","assets":[
+            {"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v0.3.0/synapsis.exe","size":1234567},
+            {"name":"synapsis.exe.sha256","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v0.3.0/synapsis.exe.sha256","size":80}]}"#;
+        let rel = parse_release_json(ok).unwrap();
+        assert_eq!(rel.tag, "v0.3.0");
+        let no_sha = r#"{"tag_name":"v0.3.0","assets":[
+            {"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v0.3.0/synapsis.exe","size":1234567}]}"#;
+        assert!(parse_release_json(no_sha).is_err());
+    }
+
+    #[test]
+    fn checksum_file_parser_reads_first_64_hex_digits() {
+        let h = "a".repeat(64);
+        assert_eq!(parse_sha_file(&format!("{h}  synapsis.exe\n")), Some(h.clone()));
+        assert_eq!(parse_sha_file("nope"), None);
+    }
+}
