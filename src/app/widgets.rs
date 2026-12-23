@@ -471,7 +471,7 @@ pub fn dpi_slider(ui: &mut Ui, value: &mut u32, min: u32, max: u32, step: u32) -
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
             ui.label(label("EXACT DPI"));
             let r = ui
-                .add(egui::DragValue::new(&mut v).range(min..=max).speed(1.0).suffix(" DPI"))
+                .add(egui::DragValue::new(&mut v).range(min..=max).speed(1.0).update_while_editing(false).suffix(" DPI"))
                 .on_hover_text(format!("Type an exact DPI from {min} to {max}, or drag for small changes. Press Enter or click away to apply. Typed values are not snapped; the device accepts its own DPI step and the read-back reports an error for values it refuses."));
             if r.changed() {
                 v = v.clamp(min, max);

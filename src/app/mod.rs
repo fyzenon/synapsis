@@ -1869,7 +1869,26 @@ impl SynapsisApp {
             self.auto_due.remove(&key);
             self.auto_last_send.insert(key.clone(), now);
             let results = self.auto_send_diff(&dev, &old, &new);
-            self.auto_snapshots.insert(key.clone(), new);
+            // If a Logitech DPI write is refused by the mouse (read-back mismatch), roll the
+            // DPI stages back to the last accepted values so the UI never shows a value the
+            // mouse rejected. The error is still reported below.
+            let dpi_failed = spec.brand == Brand::Logitech
+                && results.iter().any(|r| match r {
+                    Err(e) => e.contains("DPI") || e.contains("setSensorDpi") || e.contains("ADJUSTABLE_DPI"),
+                    Ok(_) => false,
+                });
+            if dpi_failed {
+                let slot = self.data.settings_for_device(&key, &spec);
+                slot.performance.dpi_stages = old.performance.dpi_stages.clone();
+                slot.performance.active_dpi_stage = old.performance.active_dpi_stage;
+                let mut snap = new.clone();
+                snap.performance.dpi_stages = old.performance.dpi_stages.clone();
+                snap.performance.active_dpi_stage = old.performance.active_dpi_stage;
+                self.auto_snapshots.insert(key.clone(), snap);
+                self.dirty();
+            } else {
+                self.auto_snapshots.insert(key.clone(), new);
+            }
             for res in results {
                 match res {
                     Ok(msg) => {
@@ -1932,7 +1951,7 @@ impl SynapsisApp {
             }
             let mode_changed = old.onboard_mode != new.onboard_mode;
             let prof_changed = old.onboard_profile != new.onboard_profile;
-            if ld.onboard_profiles > 0 {
+            if ld.onboard_profiles > 0 && ld.onboard_usable {
                 if new.onboard_mode {
                     let write_profile = mode_changed || prof_changed || dpi_changed || rate_changed;
                     if write_profile || prof_changed || mode_changed {

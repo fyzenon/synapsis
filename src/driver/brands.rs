@@ -300,6 +300,9 @@ pub struct LogitechDevice {
     pub dpi_min: u32,
     pub dpi_max: u32,
     pub dpi_step: u32,
+    /// True only when the onboard directory and at least one enabled profile sector
+    /// passed a read-only CRC check. Onboard controls are hidden otherwise.
+    pub onboard_usable: bool,
     pub button_count: u8,
     pub kind: Option<DeviceCategory>,
     pub features: Vec<(u16, u8)>,
@@ -527,6 +530,9 @@ pub fn probe_logitech(path: &str, device_index: u8, receiver: bool, product_hint
             let size = u16::from_be_bytes([r[7], r[8]]);
             out.onboard_sector_size = if size >= 16 { size } else { 0 };
         }
+        if out.onboard_profiles > 0 {
+            out.onboard_usable = onboard_profiles_verified(path, &out);
+        }
     }
     if let Some(idx) = reprog {
         let zeros = [0u8; 16];
@@ -642,6 +648,40 @@ fn onboard_write_sector(path: &str, dev: &LogitechDevice, sector: u16, data: &[u
     Ok(())
 }
 
+/// Read-only safety check: read the directory and confirm at least one enabled profile sector
+/// passes the CRC check. Onboard controls are shown and onboard mode is allowed only then.
+fn onboard_profiles_verified(path: &str, dev: &LogitechDevice) -> bool {
+    if dev.onboard_profiles == 0 {
+        return false;
+    }
+    let Ok(dir) = onboard_read_sector(path, dev, 0) else {
+        return false;
+    };
+    let mut seen: Vec<u16> = Vec::new();
+    for i in 0..dev.onboard_profiles as usize {
+        let o = i * 4;
+        if o + 4 > dir.len() {
+            break;
+        }
+        let sector = u16::from_be_bytes([dir[o], dir[o + 1]]);
+        let enabled = dir[o + 2] != 0;
+        if !enabled || sector == 0 || seen.contains(&sector) {
+            continue;
+        }
+        seen.push(sector);
+        if let Ok(sec) = onboard_read_sector(path, dev, sector) {
+            let len = sec.len();
+            if len >= 16 {
+                let stored = u16::from_be_bytes([sec[len - 2], sec[len - 1]]);
+                if stored == onboard_crc16(&sec[..len - 2]) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Read the sector directory (sector 0) and return (profile number 1..N, sector, enabled).
 pub fn logitech_onboard_directory(path: &str, dev: &LogitechDevice) -> Result<Vec<(u8, u16, bool)>, String> {
     let dir = onboard_read_sector(path, dev, 0)?;
@@ -744,6 +784,9 @@ pub fn logitech_write_onboard_profile(path: &str, dev: &LogitechDevice, profile:
 pub fn logitech_apply_onboard(path: &str, dev: &LogitechDevice, settings: &crate::core::model::DeviceSettings, write_profile: bool) -> Result<String, String> {
     if !settings.onboard_mode {
         return logitech_set_onboard_mode(path, dev, false);
+    }
+    if !dev.onboard_usable {
+        return Err("Onboard memory on this device did not pass the read-only profile CRC check, so onboard mode is disabled. Open Logitech G HUB once to initialize the onboard profiles, then rescan.".into());
     }
     let profile = settings.onboard_profile.clamp(1, dev.onboard_profiles.max(1));
     let mut msgs: Vec<String> = Vec::new();

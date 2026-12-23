@@ -519,7 +519,6 @@ impl DriverEngine {
     /// handle. No report is read or written. Used to pick the right collection. For non-Razer
     /// brands the real HID product string replaces a generic Windows friendly name.
     pub fn describe_interfaces(&mut self) {
-        self.interfaces.retain(|i| !crate::driver::brands::is_ignored_interface(i));
         for iface in &mut self.interfaces {
             if !crate::driver::brands::is_supported_vendor(iface.vendor_id) {
                 continue;
@@ -540,6 +539,9 @@ impl DriverEngine {
                 }
             }
         }
+        // Filter again after the HID product string replaced generic Windows names, so
+        // software-created virtual endpoints are hidden even when their PID is new.
+        self.interfaces.retain(|i| !crate::driver::brands::is_ignored_interface(i));
     }
 
     /// Read the process list and the foreground fullscreen window from one snapshot.

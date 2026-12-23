@@ -78,7 +78,10 @@ pub fn list_card(app: &SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice, card
                     }
                 });
                 ui.add_space(6.0);
-                let chips = cap_chips(&spec.capabilities);
+                let mut chips = cap_chips(&spec.capabilities);
+                if brand == Brand::Logitech && !dev.brand_data.as_ref().and_then(|b| b.logitech.as_ref()).map(|l| l.onboard_usable).unwrap_or(false) {
+                    chips.retain(|(tag, _)| *tag != "ONBOARD MEMORY");
+                }
                 if chips.is_empty() {
                     ui.label(RichText::new("Information only. No setting control is exposed for this device.").size(11.0).color(MUTED));
                 } else {
@@ -216,7 +219,7 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
         if !caps.polling_rates.is_empty() {
             badge(ui, "REPORT RATE", CYAN);
         }
-        if caps.onboard_profiles > 0 {
+        if caps.onboard_profiles > 0 && ld.as_ref().map(|l| l.onboard_usable).unwrap_or(false) {
             badge(ui, "ONBOARD MEMORY", ACCENT);
         }
         ui.label(note(
@@ -300,7 +303,8 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
         ui.add_space(10.0);
     }
 
-    if caps.onboard_profiles > 0 {
+    let onboard_usable = ld.as_ref().map(|l| l.onboard_usable).unwrap_or(false);
+    if caps.onboard_profiles > 0 && onboard_usable {
         section_card(
             ui,
             "Onboard memory",
@@ -390,10 +394,14 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
         ui.add_space(10.0);
     }
 
-    if !caps.dpi && caps.polling_rates.is_empty() && caps.onboard_profiles == 0 {
+    if !caps.dpi && caps.polling_rates.is_empty() && !(caps.onboard_profiles > 0 && onboard_usable) {
         ui.label(body(
-            "This Logitech device did not report DPI, report rate or onboard profile features.",
+            "This Logitech device did not report DPI, report rate or usable onboard profile features.",
         ));
+    }
+    if caps.onboard_profiles > 0 && !onboard_usable {
+        ui.add_space(6.0);
+        ui.label(note(ui, "The mouse reports onboard profile slots over HID++ 0x8100, but the profile memory did not pass a read-only CRC check, so onboard mode is hidden. Open Logitech G HUB once to initialize the onboard profiles, then rescan."));
     }
 
     if changed {
@@ -467,6 +475,10 @@ fn info_tab_brand(ui: &mut egui::Ui, dev: &RuntimeDevice) {
                 let feats: Vec<String> = ld.features.iter().map(|(id, idx)| format!("0x{id:04X} (index {idx})")).collect();
                 kv(ui, "HID++ features", &if feats.is_empty() { "none answered".into() } else { feats.join(", ") });
                 kv(ui, "Onboard profile slots", &ld.onboard_profiles.to_string());
+                kv(ui, "Onboard memory verified", if ld.onboard_usable { "yes (read-only CRC check passed)" } else { "no (profile read or CRC check failed; onboard controls hidden)" });
+                if ld.dpi_min >= 50 && ld.dpi_max > ld.dpi_min {
+                    kv(ui, "DPI limits", &format!("{}–{} DPI, step {}", ld.dpi_min, ld.dpi_max, ld.dpi_step));
+                }
                 kv(ui, "Buttons reported", &ld.button_count.to_string());
                 if ld.has_lighting_feature {
                     ui.label(note(ui, "RGB_EFFECTS feature 0x8071 is present on this device. Its effect layout is not verified in this build, so no lighting controls are shown."));
