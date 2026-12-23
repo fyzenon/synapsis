@@ -358,12 +358,16 @@ fn select_wgpu_adapter(
 fn wgpu_configuration() -> eframe::egui_wgpu::WgpuConfiguration {
     use eframe::wgpu;
     let mut config = eframe::egui_wgpu::WgpuConfiguration::default();
+    // Strict vsync: every finished frame is presented at a vertical blank. AutoVsync may pick
+    // FifoRelaxed, which tears and can show a late frame mid-scanout on this AMD GPU.
+    config.present_mode = wgpu::PresentMode::Fifo;
+    config.desired_maximum_frame_latency = Some(2);
     config.wgpu_setup = eframe::egui_wgpu::WgpuSetup::CreateNew(eframe::egui_wgpu::WgpuSetupCreateNew {
         instance_descriptor: wgpu::InstanceDescriptor {
-            // Direct3D 12 and Vulkan only (whatever backends the wgpu crate is compiled with;
-            // this build uses Vulkan). wgpu never uses the OpenGL path, which can stay blank
-            // white on some AMD and hybrid GPU setups. If no such adapter exists, the app falls
-            // back to the OpenGL (glow) renderer.
+            // Direct3D 12 first, Vulkan second (both PRIMARY backends; the dx12 feature is
+            // enabled in Cargo.toml). The adapter chooser below prefers Direct3D 12. wgpu never
+            // uses the OpenGL path, which can stay blank white on some AMD and hybrid GPU
+            // setups. If no such adapter exists, the app falls back to the OpenGL (glow) renderer.
             backends: wgpu::Backends::PRIMARY,
             flags: wgpu::InstanceFlags::from_build_config().with_env(),
             backend_options: wgpu::BackendOptions::from_env_or_default(),

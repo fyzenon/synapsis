@@ -168,7 +168,9 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
         .corner_radius(CornerRadius::same(badge_radius()))
         .inner_margin(Margin::symmetric(7, 3))
         .show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).size(11.5).strong().color(color)).selectable(false));
+            // Badges never wrap their own text: in a wrapped row the whole badge moves to the
+            // next line instead of the words breaking into a vertical stack.
+            ui.add(egui::Label::new(RichText::new(text).size(11.5).strong().color(color)).selectable(false).wrap_mode(egui::TextWrapMode::Extend));
         })
         .response
 }

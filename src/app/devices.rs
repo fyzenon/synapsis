@@ -131,7 +131,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 );
             } else {
                 let _ = detected;
-                ui.label(note(ui, "My Devices lists only Razer hardware found by the read-only HID scan. The Device Catalog tab is reference information."));
+                ui.label(note(ui, "Devices found by the read-only HID scan, one card per device. The Device Catalog tab is reference information."));
             }
             ui.add_space(10.0);
             let devices = app.listed_devices();
@@ -143,71 +143,19 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 );
             }
             let gap = 12.0;
-            let cols: usize = if ui.available_width() > 980.0 { 2 } else { 1 };
+            // Card grid: two columns in every design; the full-width Adrenalin layout fits a
+            // three-column tile grid on a wide window.
+            let cols: usize = if ui.available_width() > 980.0 {
+                if super::theme::chrome() == super::theme::Chrome::TopNav && ui.available_width() >= 1240.0 { 3 } else { 2 }
+            } else {
+                1
+            };
             let card_w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
             for row in devices.chunks(cols) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
                     for dev in row {
-                        if dev.spec.brand != Brand::Razer {
-                            super::brand_pages::list_card(app, ui, dev, card_w, &mut open_key);
-                            continue;
-                        }
-                        let spec = &dev.spec;
-                        let settings = app.data.settings_for_device_ref(&dev.key, spec);
-                        let display_name = settings.display_name(spec).to_string();
-                        let colors = quick_frame(spec, &settings.lighting.effect, settings.lighting.brightness, app.anim_time);
-                        let push_reason = app.lighting_push_disable_reason(&dev.key, spec, &settings.lighting.effect, settings.lighting.enabled);
-                        let (label, col) = origin_label(dev.origin);
-                        ui.vertical(|ui|                         {
-                            ui.set_width(card_w);
-                        Frame::new()
-                            .fill(surface())
-                            .stroke(Stroke::new(1.0_f32, border()))
-                            .corner_radius(CornerRadius::same(soft_radius()))
-                            .inner_margin(Margin::same(20))
-                            .show(ui, |ui| {
-                                ui.set_width(card_w - 32.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&display_name).size(15.0).strong().color(ink()));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        badge(ui, label, col);
-                                    });
-                                });
-                                ui.horizontal(|ui| {
-                                    tiny_tag(ui, spec.pid_label().as_str(), cyan());
-                                    ui.label(RichText::new(format!("· {} · {}", spec.category.label(), settings.lighting.effect.kind.label())).size(11.5).color(muted_fg()));
-                                    if let Some((pct, charging)) = dev.battery {
-                                        ui.label(RichText::new(format!("· battery {pct}%{}", if charging { "  +" } else { "" })).size(11.5).color(amber()));
-                                    }
-                                });
-                                ui.add_space(4.0);
-                                let mesh_h = match spec.layout {
-                                    LayoutKind::Keyboard => 112.0,
-                                    LayoutKind::Mousepad | LayoutKind::HeadsetRing => 120.0,
-                                    _ => 100.0,
-                                };
-                                mesh_preview(ui, spec.layout, &colors, egui::vec2(ui.available_width(), mesh_h));
-                                ui.add_space(4.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
-                                    for (tag, tc) in cap_badges(&spec.capabilities).into_iter().take(6) {
-                                        badge(ui, tag, tc);
-                                    }
-                                });
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    if primary_button(ui, "Open device").on_hover_text("Open this device page. Settings apply automatically when you change them.").clicked() {
-                                        open_key = Some(dev.key.clone());
-                                    }
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        let zones = spec.mesh_zones();
-                                        let iface_note = format!("{zones} zones · {} HID path(s)", dev.interfaces.len());
-                                        ui.label(RichText::new(iface_note).size(10.5).color(muted_fg()));
-                                    });
-                                });
-                            });
-                        });
+                        device_card(app, ui, dev, card_w, &mut open_key);
                     }
                 });
                 ui.add_space(gap);
@@ -303,6 +251,124 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     if let Some(key) = push_key {
         app.push_lighting_key(&key);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Device card (one tidy card per device, same layout for every brand)
+// ---------------------------------------------------------------------------
+
+const CARD_PREVIEW_H: f32 = 76.0;
+const CARD_TAGS_H: f32 = 56.0;
+
+/// Capability tags for a list card: the same real capabilities each brand showed before,
+/// without the colour coding, so the cards stay calm and readable.
+fn card_capability_tags(dev: &RuntimeDevice) -> Vec<&'static str> {
+    let spec = &dev.spec;
+    match spec.brand {
+        Brand::Razer => cap_badges(&spec.capabilities).into_iter().take(6).map(|(t, _)| t).collect(),
+        Brand::Logitech => {
+            let usable = dev.brand_data.as_ref().and_then(|b| b.logitech.as_ref()).map(|l| l.onboard_usable).unwrap_or(false);
+            super::brand_pages::cap_chips(&spec.capabilities)
+                .into_iter()
+                .map(|(t, _)| t)
+                .filter(|t| *t != "ONBOARD MEMORY" || usable)
+                .collect()
+        }
+        Brand::RedDragon => super::brand_pages::cap_chips(&spec.capabilities).into_iter().map(|(t, _)| t).collect(),
+    }
+}
+
+/// Neutral capability chip used on the device cards. A button (not a frame badge) so a wrapped
+/// tag row moves the whole chip to the next line on a narrow card instead of breaking the text.
+fn tag_chip(ui: &mut egui::Ui, text: &str) {
+    let dim = text_dim();
+    ui.add(
+        egui::Button::new(RichText::new(text).size(11.5).strong().color(dim))
+            .fill(alpha(dim, 26))
+            .stroke(Stroke::new(1.0_f32, alpha(dim, 110)))
+            .corner_radius(CornerRadius::same(badge_radius()))
+            .min_size(egui::vec2(0.0, 21.0))
+            .wrap_mode(egui::TextWrapMode::Extend),
+    );
+}
+
+/// One device card. Every brand uses this same structure: name + DETECTED, brand / PID /
+/// category, connection state, light-zone preview, capability tags and the Open device button.
+fn device_card(app: &SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice, card_w: f32, open_key: &mut Option<String>) {
+    let spec = &dev.spec;
+    let settings = app.data.settings_for_device_ref(&dev.key, spec);
+    let display_name = settings.display_name(spec).to_string();
+    let conn = dev.connection_label();
+    let colors = quick_frame(spec, &settings.lighting.effect, settings.lighting.brightness, app.anim_time);
+    ui.vertical(|ui| {
+        ui.set_width(card_w);
+        Frame::new()
+            .fill(surface())
+            .stroke(Stroke::new(1.0_f32, border()))
+            .corner_radius(CornerRadius::same(soft_radius()))
+            .inner_margin(Margin::same(18))
+            .show(ui, |ui| {
+                ui.set_width((card_w - 38.0).max(120.0));
+                // Title row.
+                ui.horizontal(|ui| {
+                    ui.add(egui::Label::new(RichText::new(&display_name).size(15.0).strong().color(ink())).truncate());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (label, col) = origin_label(dev.origin);
+                        badge(ui, label, col);
+                    });
+                });
+                ui.add_space(6.0);
+                // Brand, PID and category.
+                ui.horizontal(|ui| {
+                    let bl = spec.brand.label().to_ascii_uppercase();
+                    badge(ui, bl.as_str(), super::brand_pages::brand_color(spec.brand));
+                    tiny_tag(ui, spec.pid_label().as_str(), cyan());
+                    ui.label(RichText::new(format!("· {}", spec.category.label())).size(11.5).color(muted_fg()));
+                });
+                ui.add_space(6.0);
+                // Connection state.
+                ui.horizontal(|ui| {
+                    status_dot(ui, true, &conn);
+                    if let Some((pct, charging)) = dev.battery {
+                        ui.label(RichText::new(format!("· battery {pct}%{}", if charging { " +" } else { "" })).size(11.5).color(amber()));
+                    }
+                });
+                ui.add_space(10.0);
+                // Light-zone preview of the current effect (the backplate is painted 10 px
+                // outside the rect, so indent the rect by 10 px to line it up with the card).
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    let w = (ui.available_width() - 10.0).max(20.0);
+                    mesh_preview(ui, spec.layout, &colors, egui::vec2(w, CARD_PREVIEW_H));
+                });
+                ui.add_space(14.0);
+                // Capability tags. A fixed-height block keeps the footer at the same place on
+                // every card, even when one card has fewer tags.
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), CARD_TAGS_H), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    let tags = card_capability_tags(dev);
+                    if tags.is_empty() {
+                        ui.label(note(ui, "Information only. No setting control is exposed for this device."));
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                            for tag in tags {
+                                tag_chip(ui, tag);
+                            }
+                        });
+                    }
+                });
+                ui.add_space(2.0);
+                // Footer: the one link to the device page, plus the zone and HID counts.
+                ui.horizontal(|ui| {
+                    if primary_button(ui, "Open device").on_hover_text("Open this device page. Settings apply automatically when you change them.").clicked() {
+                        *open_key = Some(dev.key.clone());
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(format!("{} zones · {} HID path(s)", spec.mesh_zones(), dev.interfaces.len())).size(10.5).color(muted_fg()));
+                    });
+                });
+            });
+    });
 }
 
 // ---------------------------------------------------------------------------

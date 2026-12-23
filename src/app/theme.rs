@@ -839,8 +839,41 @@ fn palette_for(design: ThemeDesign, light: bool) -> Palette {
     }
 }
 
+/// Where the navigation and the page title sit for each design. The real apps differ here, so
+/// each design changes the window layout, not only the colours and fonts.
+/// - `Synapse`: Razer Synapse: a top app tab bar, a second title bar and a grouped left sidebar.
+/// - `SidebarHero`: Logitech G HUB: left sidebar navigation and a large page title at the top of
+///   the content area. No top bars, no status bar.
+/// - `TopNav`: AMD Adrenalin: one horizontal tab row across the top, no sidebar, full-width pages.
+/// - `Rail`: NVIDIA App: a narrow flat left rail and a compact title strip above the content.
+/// - `BlockMenu`: RedDragon software: title bar, block-button left menu and a status bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chrome {
+    Synapse,
+    SidebarHero,
+    TopNav,
+    Rail,
+    BlockMenu,
+}
+
+pub fn chrome_for(design: ThemeDesign) -> Chrome {
+    match design {
+        ThemeDesign::Synapse => Chrome::Synapse,
+        ThemeDesign::GHub => Chrome::SidebarHero,
+        ThemeDesign::Adrenalin => Chrome::TopNav,
+        ThemeDesign::Nvidia => Chrome::Rail,
+        ThemeDesign::RedDragon => Chrome::BlockMenu,
+    }
+}
+
 thread_local! {
     static ACTIVE: Cell<Option<Palette>> = const { Cell::new(None) };
+    static ACTIVE_CHROME: Cell<Chrome> = const { Cell::new(Chrome::Synapse) };
+}
+
+/// Window layout of the active design (where the navigation and page title sit).
+pub fn chrome() -> Chrome {
+    ACTIVE_CHROME.with(|cell| cell.get())
 }
 
 pub fn p() -> Palette {
@@ -891,6 +924,7 @@ pub fn resolve_light(color: ThemeColor) -> bool {
 pub fn apply(ctx: &egui::Context, design: ThemeDesign, light: bool) {
     let pal = palette_for(design, light);
     ACTIVE.with(|cell| cell.set(Some(pal)));
+    ACTIVE_CHROME.with(|cell| cell.set(chrome_for(design)));
 
     let mut visuals = if pal.light { Visuals::light() } else { Visuals::dark() };
     visuals.panel_fill = pal.bg;
@@ -1174,6 +1208,21 @@ mod tests {
             assert_ne!(pal.bg, synapse.bg, "{name} bg");
             assert_ne!(pal.accent, synapse.accent, "{name} accent");
             assert!(pal.sidebar_w >= 200.0 && pal.sidebar_w <= 250.0, "{name} sidebar width");
+        }
+    }
+
+    #[test]
+    fn each_design_has_its_own_window_layout() {
+        use Chrome::*;
+        assert_eq!(chrome_for(ThemeDesign::Synapse), Synapse);
+        assert_eq!(chrome_for(ThemeDesign::GHub), SidebarHero);
+        assert_eq!(chrome_for(ThemeDesign::Adrenalin), TopNav);
+        assert_eq!(chrome_for(ThemeDesign::Nvidia), Rail);
+        assert_eq!(chrome_for(ThemeDesign::RedDragon), BlockMenu);
+        for (i, a) in ThemeDesign::ALL.iter().enumerate() {
+            for b in ThemeDesign::ALL.iter().skip(i + 1) {
+                assert_ne!(chrome_for(*a), chrome_for(*b), "{} and {} must use different window layouts", a.label(), b.label());
+            }
         }
     }
 

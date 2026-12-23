@@ -9,7 +9,7 @@ use super::{DeviceDetailTab, RuntimeDevice, SynapsisApp};
 use crate::core::model::*;
 use crate::driver::brands::*;
 
-fn brand_color(brand: Brand) -> Color32 {
+pub(crate) fn brand_color(brand: Brand) -> Color32 {
     match brand {
         Brand::Razer => accent(),
         Brand::Logitech => cyan(),
@@ -17,7 +17,7 @@ fn brand_color(brand: Brand) -> Color32 {
     }
 }
 
-fn cap_chips(caps: &Capabilities) -> Vec<(&'static str, Color32)> {
+pub(crate) fn cap_chips(caps: &Capabilities) -> Vec<(&'static str, Color32)> {
     let mut v = Vec::new();
     if caps.dpi {
         v.push(("DPI", accent()));
@@ -61,70 +61,6 @@ fn rgb_hex(c: Rgb) -> String {
 
 fn rgb32(c: Rgb) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
-}
-
-/// Compact device card for non-Razer hardware. Shows the real name, brand, connection state,
-/// battery and only the capability badges that the backend detected.
-pub fn list_card(app: &SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice, card_w: f32, open_key: &mut Option<String>) {
-    let spec = &dev.spec;
-    let settings = app.data.settings_for_device_ref(&dev.key, spec);
-    let display_name = settings.display_name(spec).to_string();
-    let brand = spec.brand;
-    let conn = dev.connection_label();
-    ui.vertical(|ui| {
-        ui.set_width(card_w);
-        Frame::new()
-            .fill(surface())
-            .stroke(Stroke::new(1.0_f32, border()))
-            .corner_radius(CornerRadius::same(soft_radius()))
-            .inner_margin(Margin::same(20))
-            .show(ui, |ui| {
-                ui.set_width(card_w - 32.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(&display_name).size(15.0).strong().color(ink()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        badge(ui, "DETECTED", accent());
-                    });
-                });
-                ui.horizontal(|ui| {
-                    let bl = brand.label().to_ascii_uppercase();
-                    badge(ui, bl.as_str(), brand_color(brand));
-                    tiny_tag(ui, spec.pid_label().as_str(), cyan());
-                    ui.label(RichText::new(format!("· {}", spec.category.label())).size(11.5).color(muted_fg()));
-                });
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    status_dot(ui, true, &conn);
-                    if let Some((pct, charging)) = dev.battery {
-                        ui.label(RichText::new(format!("· battery {pct}%{}", if charging { " +" } else { "" })).size(11.5).color(amber()));
-                    }
-                });
-                ui.add_space(6.0);
-                let mut chips = cap_chips(&spec.capabilities);
-                if brand == Brand::Logitech && !dev.brand_data.as_ref().and_then(|b| b.logitech.as_ref()).map(|l| l.onboard_usable).unwrap_or(false) {
-                    chips.retain(|(tag, _)| *tag != "ONBOARD MEMORY");
-                }
-                if chips.is_empty() {
-                    ui.label(RichText::new("Information only. No setting control is exposed for this device.").size(11.0).color(muted_fg()));
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
-                        for (tag, tc) in chips {
-                            badge(ui, tag, tc);
-                        }
-                    });
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if primary_button(ui, "Open device").on_hover_text("Open this device's settings page. Only detected controls are shown.").clicked() {
-                        *open_key = Some(dev.key.clone());
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(format!("{} HID path(s)", dev.interfaces.len())).size(10.5).color(muted_fg()));
-                    });
-                });
-            });
-    });
 }
 
 /// Non-Razer device detail page.
@@ -1029,89 +965,211 @@ fn logitech_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
 // RedDragon lighting + per-key colours (EVision)
 // ---------------------------------------------------------------------------
 
-fn reddragon_led_label(idx: usize) -> &'static str {
-    let row = idx / 21;
-    let col = idx % 21;
-    match row {
-        0 => match col {
-            0 => "Esc",
-            2..=13 => ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"][col - 2],
-            15 => "Print Screen",
-            16 => "Scroll Lock",
-            17 => "Pause",
-            _ => "",
-        },
-        1 => match col {
-            0 => "`",
-            1..=10 => ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"][col - 1],
-            11 => "-",
-            12 => "=",
-            13 => "Backspace",
-            15 => "Insert",
-            16 => "Home",
-            17 => "Page Up",
-            18 => "Num Lock",
-            19 => "Keypad /",
-            20 => "Keypad *",
-            _ => "",
-        },
-        2 => match col {
-            0 => "Tab",
-            1..=10 => ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"][col - 1],
-            11 => "[",
-            12 => "]",
-            13 => "\\",
-            15 => "Delete",
-            16 => "End",
-            17 => "Page Down",
-            18 => "Keypad 7",
-            19 => "Keypad 8",
-            20 => "Keypad 9",
-            _ => "",
-        },
-        3 => match col {
-            0 => "Caps Lock",
-            1..=9 => ["A", "S", "D", "F", "G", "H", "J", "K", "L"][col - 1],
-            10 => ";",
-            11 => "'",
-            12 => "Enter",
-            18 => "Keypad 4",
-            19 => "Keypad 5",
-            20 => "Keypad 6",
-            _ => "",
-        },
-        4 => match col {
-            0 => "Left Shift",
-            1..=7 => ["Z", "X", "C", "V", "B", "N", "M"][col - 1],
-            8 => ",",
-            9 => ".",
-            10 => "/",
-            11 => "Right Shift",
-            13 => "Up",
-            18 => "Keypad 1",
-            19 => "Keypad 2",
-            20 => "Keypad 3",
-            _ => "",
-        },
-        5 => match col {
-            0 => "Left Ctrl",
-            1 => "Left Win",
-            2 => "Left Alt",
-            3..=9 => "Space",
-            10 => "Right Alt",
-            11 => "Right Win",
-            12 => "Menu",
-            13 => "Right Ctrl",
-            14 => "Left",
-            15 => "Down",
-            16 => "Right",
-            18 => "Keypad 0",
-            19 => "Keypad .",
-            20 => "Keypad Enter",
-            _ => "",
-        },
-        _ => "",
+/// One key on the full-size ANSI board drawn by the per-key editor, in key units (1u = one
+/// letter key). `led` is the EVision LED slot (row * 21 + column) that lights this key.
+#[derive(Clone, Copy)]
+struct RdKey {
+    led: u8,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    /// Short label drawn on the key cap.
+    label: &'static str,
+    /// Full name shown in the tooltip.
+    name: &'static str,
+}
+
+/// Brush stroke state for the per-key editor: true from press to release, with the last
+/// pointer position so a fast drag paints every key it passes over.
+#[derive(Clone, Copy, Default)]
+struct RdStroke {
+    active: bool,
+    last: Option<egui::Pos2>,
+}
+
+/// Board size in key units: 15u main block + gap + 3u nav cluster + gap + 4u numpad.
+const RD_BOARD_W: f32 = 22.5;
+/// Row below the board holding the LED slots that have no key on the 104-key ANSI board.
+const RD_OTHER_Y: f32 = 6.85;
+const RD_OTHER_H: f32 = 0.7;
+/// Total canvas height in key units (board 6.5u + spacing + the other-LED row).
+const RD_BOARD_H: f32 = 7.75;
+/// EVision LED slots (row * 21 + column) with no key in the 104-key full-size ANSI map
+/// (OpenRGB's EVision controller map, which agrees with OpenEVision's map).
+const RD_OTHER_LEDS: [u8; 22] = [13, 17, 18, 19, 20, 75, 77, 78, 79, 83, 85, 96, 98, 100, 112, 114, 115, 116, 117, 118, 122, 125];
+
+fn rd_push(v: &mut Vec<RdKey>, led: u8, x: f32, y: f32, w: f32, h: f32, label: &'static str, name: &'static str) {
+    v.push(RdKey { led, x, y, w, h, label, name });
+}
+
+/// Full-size ANSI keyboard layout (104 keys) with the EVision LED slot of each key.
+/// LED slots are row * 21 + column: row 0 is Esc (0), F1..F12 (1..12), Print Screen (13+1 = 14),
+/// Scroll Lock (15) and Pause (16). Every row below follows the same map, so the F-row starts
+/// at F1 on LED 1, not Esc + one.
+fn rd_key_layout() -> Vec<RdKey> {
+    let mut v = Vec::with_capacity(104);
+    // Row 0: F-row and the three system keys.
+    rd_push(&mut v, 0, 0.0, 0.0, 1.0, 1.0, "Esc", "Esc");
+    let f: [&'static str; 12] = ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"];
+    for (i, name) in f.iter().enumerate() {
+        let x = 2.0 + i as f32 + if i >= 4 { 0.5 } else { 0.0 } + if i >= 8 { 0.5 } else { 0.0 };
+        rd_push(&mut v, 1 + i as u8, x, 0.0, 1.0, 1.0, name, name);
     }
+    rd_push(&mut v, 14, 15.25, 0.0, 1.0, 1.0, "PrtSc", "Print Screen");
+    rd_push(&mut v, 15, 16.25, 0.0, 1.0, 1.0, "ScrLk", "Scroll Lock");
+    rd_push(&mut v, 16, 17.25, 0.0, 1.0, 1.0, "Pause", "Pause");
+    // Row 1: number row, nav cluster, numpad top row.
+    let r1 = 1.5;
+    rd_push(&mut v, 21, 0.0, r1, 1.0, 1.0, "`", "`");
+    let n: [&'static str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+    for (i, name) in n.iter().enumerate() {
+        rd_push(&mut v, 22 + i as u8, 1.0 + i as f32, r1, 1.0, 1.0, name, name);
+    }
+    rd_push(&mut v, 32, 11.0, r1, 1.0, 1.0, "-", "-");
+    rd_push(&mut v, 33, 12.0, r1, 1.0, 1.0, "=", "=");
+    rd_push(&mut v, 34, 13.0, r1, 2.0, 1.0, "Backspace", "Backspace");
+    rd_push(&mut v, 35, 15.25, r1, 1.0, 1.0, "Ins", "Insert");
+    rd_push(&mut v, 36, 16.25, r1, 1.0, 1.0, "Home", "Home");
+    rd_push(&mut v, 37, 17.25, r1, 1.0, 1.0, "PgUp", "Page Up");
+    rd_push(&mut v, 38, 18.5, r1, 1.0, 1.0, "NumLk", "Num Lock");
+    rd_push(&mut v, 39, 19.5, r1, 1.0, 1.0, "/", "Keypad /");
+    rd_push(&mut v, 40, 20.5, r1, 1.0, 1.0, "*", "Keypad *");
+    rd_push(&mut v, 41, 21.5, r1, 1.0, 1.0, "-", "Keypad -");
+    // Row 2: QWERTY row, nav cluster, numpad 7-9 and the tall plus key.
+    let r2 = 2.5;
+    rd_push(&mut v, 42, 0.0, r2, 1.5, 1.0, "Tab", "Tab");
+    let q: [&'static str; 10] = ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"];
+    for (i, name) in q.iter().enumerate() {
+        rd_push(&mut v, 43 + i as u8, 1.5 + i as f32, r2, 1.0, 1.0, name, name);
+    }
+    rd_push(&mut v, 53, 11.5, r2, 1.0, 1.0, "[", "[");
+    rd_push(&mut v, 54, 12.5, r2, 1.0, 1.0, "]", "]");
+    rd_push(&mut v, 55, 13.5, r2, 1.5, 1.0, "\\", "\\");
+    rd_push(&mut v, 56, 15.25, r2, 1.0, 1.0, "Del", "Delete");
+    rd_push(&mut v, 57, 16.25, r2, 1.0, 1.0, "End", "End");
+    rd_push(&mut v, 58, 17.25, r2, 1.0, 1.0, "PgDn", "Page Down");
+    rd_push(&mut v, 59, 18.5, r2, 1.0, 1.0, "7", "Keypad 7");
+    rd_push(&mut v, 60, 19.5, r2, 1.0, 1.0, "8", "Keypad 8");
+    rd_push(&mut v, 61, 20.5, r2, 1.0, 1.0, "9", "Keypad 9");
+    rd_push(&mut v, 62, 21.5, 2.5, 1.0, 2.0, "+", "Keypad +");
+    // Row 3: home row and numpad 4-6.
+    let r3 = 3.5;
+    rd_push(&mut v, 63, 0.0, r3, 1.75, 1.0, "Caps", "Caps Lock");
+    let a: [&'static str; 9] = ["A", "S", "D", "F", "G", "H", "J", "K", "L"];
+    for (i, name) in a.iter().enumerate() {
+        rd_push(&mut v, 64 + i as u8, 1.75 + i as f32, r3, 1.0, 1.0, name, name);
+    }
+    rd_push(&mut v, 73, 10.75, r3, 1.0, 1.0, ";", ";");
+    rd_push(&mut v, 74, 11.75, r3, 1.0, 1.0, "'", "'");
+    rd_push(&mut v, 76, 12.75, r3, 2.25, 1.0, "Enter", "Enter");
+    rd_push(&mut v, 80, 18.5, r3, 1.0, 1.0, "4", "Keypad 4");
+    rd_push(&mut v, 81, 19.5, r3, 1.0, 1.0, "5", "Keypad 5");
+    rd_push(&mut v, 82, 20.5, r3, 1.0, 1.0, "6", "Keypad 6");
+    rd_push(&mut v, 104, 21.5, 4.5, 1.0, 2.0, "Enter", "Keypad Enter");
+    // Row 4: Shift row, up arrow, numpad 1-3.
+    let r4 = 4.5;
+    rd_push(&mut v, 84, 0.0, r4, 2.25, 1.0, "Shift", "Left Shift");
+    let z: [&'static str; 10] = ["Z", "X", "C", "V", "B", "N", "M", ",", ".", "/"];
+    for (i, name) in z.iter().enumerate() {
+        rd_push(&mut v, 86 + i as u8, 2.25 + i as f32, r4, 1.0, 1.0, name, name);
+    }
+    rd_push(&mut v, 97, 12.25, r4, 2.75, 1.0, "Shift", "Right Shift");
+    rd_push(&mut v, 99, 16.25, r4, 1.0, 1.0, "Up", "Up arrow");
+    rd_push(&mut v, 101, 18.5, r4, 1.0, 1.0, "1", "Keypad 1");
+    rd_push(&mut v, 102, 19.5, r4, 1.0, 1.0, "2", "Keypad 2");
+    rd_push(&mut v, 103, 20.5, r4, 1.0, 1.0, "3", "Keypad 3");
+    // Row 5: bottom row, arrows and numpad 0 / decimal.
+    let r5 = 5.5;
+    rd_push(&mut v, 105, 0.0, r5, 1.25, 1.0, "Ctrl", "Left Ctrl");
+    rd_push(&mut v, 106, 1.25, r5, 1.25, 1.0, "Win", "Left Win");
+    rd_push(&mut v, 107, 2.5, r5, 1.25, 1.0, "Alt", "Left Alt");
+    rd_push(&mut v, 108, 3.75, r5, 6.25, 1.0, "Space", "Space");
+    rd_push(&mut v, 109, 10.0, r5, 1.25, 1.0, "Alt", "Right Alt");
+    rd_push(&mut v, 110, 11.25, r5, 1.25, 1.0, "Fn", "Fn");
+    rd_push(&mut v, 111, 12.5, r5, 1.25, 1.0, "Menu", "Menu");
+    rd_push(&mut v, 113, 13.75, r5, 1.25, 1.0, "Ctrl", "Right Ctrl");
+    rd_push(&mut v, 119, 15.25, r5, 1.0, 1.0, "Left", "Left arrow");
+    rd_push(&mut v, 120, 16.25, r5, 1.0, 1.0, "Down", "Down arrow");
+    rd_push(&mut v, 121, 17.25, r5, 1.0, 1.0, "Right", "Right arrow");
+    rd_push(&mut v, 123, 18.5, r5, 2.0, 1.0, "0", "Keypad 0");
+    rd_push(&mut v, 124, 20.5, r5, 1.0, 1.0, ".", "Keypad .");
+    v
+}
+
+/// Unit rectangle of the i-th "other LED" chip below the board.
+fn rd_other_led_rect(i: usize) -> (f32, f32, f32, f32) {
+    (0.25 + i as f32 * 1.0, RD_OTHER_Y, 0.9, RD_OTHER_H)
+}
+
+/// LED slots touched by a pointer path from `from` to `to` in board units. The path is sampled
+/// every 0.2u so a fast drag across several keys paints every key it passes over; a single
+/// point paints the one key (or other-LED chip) under it.
+fn rd_segment_leds(from: (f32, f32), to: (f32, f32)) -> Vec<u8> {
+    let keys = rd_key_layout();
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let steps = (((dx * dx + dy * dy).sqrt() / 0.2).ceil() as usize).clamp(1, 500);
+    let mut out: Vec<u8> = Vec::new();
+    for s in 0..=steps {
+        let t = s as f32 / steps as f32;
+        let px = from.0 + dx * t;
+        let py = from.1 + dy * t;
+        let mut hit: Option<u8> = None;
+        for k in &keys {
+            if px >= k.x && px <= k.x + k.w && py >= k.y && py <= k.y + k.h {
+                hit = Some(k.led);
+                break;
+            }
+        }
+        if hit.is_none() {
+            for (i, led) in RD_OTHER_LEDS.iter().enumerate() {
+                let (x, y, w, h) = rd_other_led_rect(i);
+                if px >= x && px <= x + w && py >= y && py <= y + h {
+                    hit = Some(*led);
+                    break;
+                }
+            }
+        }
+        if let Some(led) = hit {
+            if !out.contains(&led) {
+                out.push(led);
+            }
+        }
+    }
+    out
+}
+
+/// Label colour with enough contrast against the key's LED colour.
+fn rd_key_text_colour(c: Rgb) -> Color32 {
+    let luma = (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.0;
+    if luma > 0.6 {
+        Color32::from_rgb(18, 20, 24)
+    } else if c[0] as u16 + c[1] as u16 + c[2] as u16 > 30 {
+        Color32::from_rgb(240, 242, 246)
+    } else {
+        Color32::from_rgb(176, 182, 194)
+    }
+}
+
+fn rd_draw_key_label(painter: &egui::Painter, rect: egui::Rect, text: &str, fill: Rgb, unit: f32) {
+    let chars = text.chars().count();
+    let size = if chars <= 1 {
+        (unit * 0.40).clamp(11.0, 19.0)
+    } else if chars <= 2 {
+        (unit * 0.30).clamp(9.0, 14.0)
+    } else if chars <= 4 {
+        (unit * 0.27).clamp(8.5, 12.5)
+    } else {
+        (unit * 0.24).clamp(8.0, 11.5)
+    };
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(size),
+        rd_key_text_colour(fill),
+    );
 }
 
 fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
@@ -1242,7 +1300,7 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
     section_card(
         ui,
         "Per-key colours",
-        "378 bytes at command 0x10/0x11 (126 LEDs, index = row * 21 + column; labels follow the standard full-size ANSI layout). Only the changed 54-byte packets are sent, then all 126 colours are read back.",
+        "378 bytes at command 0x10/0x11 (126 LEDs, index = row * 21 + column). Keys sit on the real 104-key full-size ANSI board at their real sizes, each writing its EVision LED slot (Esc 0, F1–F12 1–12, Print Screen 14, Scroll Lock 15, Pause 16, and so on). Only the changed 54-byte packets are sent, then all 126 colours are read back.",
         |ui| {
             ui.horizontal(|ui| {
                 ui.label(label("BRUSH"));
@@ -1259,44 +1317,132 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                 }
             });
             ui.add_space(6.0);
-            let spacing = 4.0;
-            let tile = ((ui.available_width() - spacing * 20.0) / 21.0).clamp(12.0, 34.0);
-            for row in 0..6usize {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(spacing, spacing);
-                    for col in 0..21usize {
-                        let idx = row * 21 + col;
-                        let name = reddragon_led_label(idx);
-                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(tile, tile), if name.is_empty() { egui::Sense::hover() } else { egui::Sense::click() });
-                        let c = s.reddragon.keys.get(idx).copied().unwrap_or([0, 0, 0]);
-                        let painter = ui.painter_at(rect);
-                        if name.is_empty() {
-                            painter.rect_filled(rect.shrink(2.0), CornerRadius::same(4), soft_fill());
-                        } else {
-                            let fill = rgb32(c);
-                            painter.rect_filled(rect, CornerRadius::same(5), fill);
-                            let outline = if fill.r() as u16 + fill.g() as u16 + fill.b() as u16 > 30 {
-                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45))
-                            } else {
-                                Stroke::new(1.0_f32, border())
-                            };
-                            painter.rect_stroke(rect, CornerRadius::same(5), outline, egui::StrokeKind::Inside);
-                            let tip = format!("{name} · LED {idx} · RGB {},{},{} ({})", c[0], c[1], c[2], rgb_hex(c));
-                            let resp = resp.on_hover_text(tip);
-                            if resp.clicked() {
-                                if idx < s.reddragon.keys.len() {
-                                    s.reddragon.keys[idx] = brush;
-                                    s.reddragon.mode = 20;
-                                    changed = true;
-                                }
-                            }
-                        }
+            let unit = ((ui.available_width() - 4.0) / RD_BOARD_W).clamp(14.0, 46.0);
+            let board_w = unit * RD_BOARD_W;
+            let (canvas, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), unit * RD_BOARD_H), egui::Sense::click_and_drag());
+            let painter = ui.painter_at(canvas);
+            let origin = egui::pos2(canvas.min.x + ((canvas.width() - board_w) * 0.5).max(0.0), canvas.min.y);
+            let keys = rd_key_layout();
+
+            // Brush stroke: a press on the board starts a stroke, every key the pointer passes
+            // over is painted, and release ends the stroke. A single click paints one key.
+            let stroke_id = ui.make_persistent_id(("rd_stroke", key));
+            let mut stroke: RdStroke = ui.data(|d| d.get_temp(stroke_id)).unwrap_or_default();
+            let pointer_down = ui.input(|i| i.pointer.primary_down());
+            let pointer_pos = ui.input(|i| i.pointer.interact_pos());
+            if !pointer_down {
+                stroke.active = false;
+                stroke.last = None;
+            }
+            let mut paint_path = |from: egui::Pos2, to: egui::Pos2| -> bool {
+                let uf = ((from.x - origin.x) / unit, (from.y - origin.y) / unit);
+                let ut = ((to.x - origin.x) / unit, (to.y - origin.y) / unit);
+                let mut any = false;
+                for led in rd_segment_leds(uf, ut) {
+                    let idx = led as usize;
+                    if idx < s.reddragon.keys.len() && s.reddragon.keys[idx] != brush {
+                        s.reddragon.keys[idx] = brush;
+                        any = true;
                     }
-                });
+                }
+                any
+            };
+            let mut painted = false;
+            if pointer_down && (stroke.active || resp.is_pointer_button_down_on()) {
+                if let Some(pos) = pointer_pos {
+                    painted |= paint_path(stroke.last.unwrap_or(pos), pos);
+                    stroke.active = true;
+                    stroke.last = Some(pos);
+                }
+            }
+            if resp.clicked() || resp.drag_stopped() {
+                // A quick click can press and release between two frames, so it never shows a
+                // "button down" frame: paint the key under the click here as well.
+                if let Some(pos) = resp.interact_pointer_pos() {
+                    let from = if resp.drag_stopped() {
+                        ui.input(|i| i.pointer.press_origin()).or(stroke.last).unwrap_or(pos)
+                    } else {
+                        pos
+                    };
+                    painted |= paint_path(from, pos);
+                }
+                stroke.active = false;
+                stroke.last = None;
+            }
+            if painted {
+                s.reddragon.mode = 20;
+                changed = true;
+            }
+            ui.data_mut(|d| d.insert_temp(stroke_id, stroke));
+
+            // Key currently under the pointer (hover outline + tooltip).
+            let hover_led: Option<u8> = if resp.contains_pointer() {
+                pointer_pos.and_then(|p| {
+                    let u = ((p.x - origin.x) / unit, (p.y - origin.y) / unit);
+                    rd_segment_leds(u, u).into_iter().next()
+                })
+            } else {
+                None
+            };
+
+            let gap = (unit * 0.045).clamp(1.2, 2.2);
+            let radius = ((unit * 0.13).round() as u8).clamp(4, 7);
+            for k in &keys {
+                let r = egui::Rect::from_min_size(
+                    origin + egui::vec2(k.x * unit, k.y * unit),
+                    egui::vec2(k.w * unit, k.h * unit),
+                )
+                .shrink(gap);
+                let c = s.reddragon.keys.get(k.led as usize).copied().unwrap_or([0, 0, 0]);
+                painter.rect_filled(r, CornerRadius::same(radius), rgb32(c));
+                let lit = c[0] as u16 + c[1] as u16 + c[2] as u16 > 30;
+                let outline = if hover_led == Some(k.led) {
+                    Stroke::new(1.6_f32, accent())
+                } else if lit {
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45))
+                } else {
+                    Stroke::new(1.0_f32, border())
+                };
+                painter.rect_stroke(r, CornerRadius::same(radius), outline, egui::StrokeKind::Inside);
+                rd_draw_key_label(&painter, r, k.label, c, unit);
+            }
+            // The remaining EVision LED slots (no key on the 104-key ANSI board: extra or unused).
+            let other_radius = radius.saturating_sub(1).max(3);
+            let other_font = (unit * 0.24).clamp(8.0, 11.0);
+            for (i, led) in RD_OTHER_LEDS.iter().enumerate() {
+                let (x, y, w, h) = rd_other_led_rect(i);
+                let r = egui::Rect::from_min_size(
+                    origin + egui::vec2(x * unit, y * unit),
+                    egui::vec2(w * unit, h * unit),
+                )
+                .shrink(gap * 0.6);
+                let c = s.reddragon.keys.get(*led as usize).copied().unwrap_or([0, 0, 0]);
+                painter.rect_filled(r, CornerRadius::same(other_radius), rgb32(c));
+                let lit = c[0] as u16 + c[1] as u16 + c[2] as u16 > 30;
+                let outline = if hover_led == Some(*led) {
+                    Stroke::new(1.6_f32, accent())
+                } else if lit {
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45))
+                } else {
+                    Stroke::new(1.0_f32, border())
+                };
+                painter.rect_stroke(r, CornerRadius::same(other_radius), outline, egui::StrokeKind::Inside);
+                painter.text(r.center(), egui::Align2::CENTER_CENTER, format!("{led}"), egui::FontId::proportional(other_font), rd_key_text_colour(c));
+            }
+            if let Some(led) = hover_led {
+                let name = keys
+                    .iter()
+                    .find(|k| k.led == led)
+                    .map(|k| k.name.to_string())
+                    .unwrap_or_else(|| format!("Other LED {led} (no key on the 104-key board)"));
+                let c = s.reddragon.keys.get(led as usize).copied().unwrap_or([0, 0, 0]);
+                let tip = format!("{name} · LED {led} · RGB {},{},{} ({})", c[0], c[1], c[2], rgb_hex(c));
+                resp.clone().on_hover_text(tip);
             }
             ui.add_space(6.0);
             let lit = s.reddragon.keys.iter().filter(|c| c.iter().any(|b| *b != 0)).count();
-            ui.label(note(ui, &format!("{lit} of 126 LEDs are lit. Click any key square to paint it with the brush colour; the keyboard switches to Custom per-key (mode 20) automatically.")));
+            ui.label(note(ui, &format!("{lit} of 126 LEDs are lit. Click a key or press and drag across keys to paint with the brush colour; the keyboard switches to Custom per-key (mode 20) automatically.")));
+            ui.label(note(ui, "The small number chips under the board are the other LED slots of the 126: slots that have no key on the 104-key ANSI board. They can be painted too."));
             ui.add_space(4.0);
             if ui.small_button("Use brush as effect colour").on_hover_text("Copy the brush colour into the header colour used by the other effects.").clicked() {
                 fill_action = Some("match");
@@ -1609,4 +1755,135 @@ fn info_tab_brand(ui: &mut egui::Ui, dev: &RuntimeDevice) {
         ui.add_space(6.0);
         ui.label(note(ui, "Controls appear only for capabilities that this backend detected on the connected device. Nothing is simulated."));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn by_name(keys: &[RdKey], name: &str) -> RdKey {
+        *keys.iter().find(|k| k.name == name).unwrap_or_else(|| panic!("missing key {name}"))
+    }
+
+    #[test]
+    fn reddragon_layout_matches_the_evision_led_map() {
+        let keys = rd_key_layout();
+        assert_eq!(keys.len(), 104, "full-size ANSI board has 104 keys");
+        // EVision LED slots (row * 21 + column) as documented by OpenRGB and OpenEVision.
+        let expected: [(&str, u8); 76] = [
+            ("Esc", 0), ("F1", 1), ("F2", 2), ("F3", 3), ("F4", 4), ("F5", 5), ("F6", 6),
+            ("F7", 7), ("F8", 8), ("F9", 9), ("F10", 10), ("F11", 11), ("F12", 12),
+            ("Print Screen", 14), ("Scroll Lock", 15), ("Pause", 16),
+            ("`", 21), ("1", 22), ("2", 23), ("3", 24), ("4", 25), ("5", 26), ("6", 27),
+            ("7", 28), ("8", 29), ("9", 30), ("0", 31), ("-", 32), ("=", 33), ("Backspace", 34),
+            ("Insert", 35), ("Home", 36), ("Page Up", 37), ("Num Lock", 38), ("Keypad /", 39),
+            ("Keypad *", 40), ("Keypad -", 41),
+            ("Tab", 42), ("Q", 43), ("W", 44), ("E", 45), ("R", 46), ("T", 47), ("Y", 48),
+            ("U", 49), ("I", 50), ("O", 51), ("P", 52), ("[", 53), ("]", 54), ("\\", 55),
+            ("Delete", 56), ("End", 57), ("Page Down", 58), ("Keypad 7", 59), ("Keypad 8", 60),
+            ("Keypad 9", 61), ("Keypad +", 62),
+            ("Caps Lock", 63), ("Enter", 76), ("Keypad Enter", 104),
+            ("Left Shift", 84), ("Right Shift", 97), ("Up arrow", 99),
+            ("Left Ctrl", 105), ("Left Win", 106), ("Left Alt", 107), ("Space", 108),
+            ("Right Alt", 109), ("Fn", 110), ("Menu", 111), ("Right Ctrl", 113),
+            ("Left arrow", 119), ("Down arrow", 120), ("Right arrow", 121), ("Keypad 0", 123),
+        ];
+        for (name, led) in expected {
+            assert_eq!(by_name(&keys, name).led, led, "{name} LED slot");
+        }
+        // Spot checks for the rest of the rows.
+        assert_eq!(by_name(&keys, "A").led, 64);
+        assert_eq!(by_name(&keys, "L").led, 72);
+        assert_eq!(by_name(&keys, ";").led, 73);
+        assert_eq!(by_name(&keys, "'").led, 74);
+        assert_eq!(by_name(&keys, "Keypad 4").led, 80);
+        assert_eq!(by_name(&keys, "Keypad 6").led, 82);
+        assert_eq!(by_name(&keys, "Z").led, 86);
+        assert_eq!(by_name(&keys, "/").led, 95);
+        assert_eq!(by_name(&keys, "Keypad 1").led, 101);
+        assert_eq!(by_name(&keys, "Keypad 3").led, 103);
+        assert_eq!(by_name(&keys, "Keypad .").led, 124);
+        // The F-row starts at F1 on LED 1: nothing is shifted by one.
+        for i in 0..12u8 {
+            let f = format!("F{}", i + 1);
+            assert_eq!(by_name(&keys, &f).led, i + 1, "{f} is on LED {}", i + 1);
+        }
+        // All 126 LEDs are reachable exactly once: 104 keys plus 22 other-LED chips.
+        let mut seen = [0u8; 126];
+        for k in &keys {
+            seen[k.led as usize] += 1;
+        }
+        for led in RD_OTHER_LEDS {
+            seen[led as usize] += 1;
+        }
+        for (led, n) in seen.iter().enumerate() {
+            assert_eq!(*n, 1, "LED {led} is reachable exactly once");
+        }
+    }
+
+    #[test]
+    fn reddragon_layout_uses_real_key_sizes() {
+        let keys = rd_key_layout();
+        let w = |name: &str| by_name(&keys, name).w;
+        let h = |name: &str| by_name(&keys, name).h;
+        assert_eq!(w("Tab"), 1.5);
+        assert_eq!(w("Caps Lock"), 1.75);
+        assert_eq!(w("Left Shift"), 2.25);
+        assert_eq!(w("Right Shift"), 2.75);
+        assert_eq!(w("Space"), 6.25);
+        assert_eq!(w("Enter"), 2.25);
+        assert_eq!(w("Backspace"), 2.0);
+        assert_eq!(w("Keypad 0"), 2.0);
+        assert_eq!(w("Left Ctrl"), 1.25);
+        assert_eq!(w("Right Ctrl"), 1.25);
+        assert_eq!(h("Keypad +"), 2.0);
+        assert_eq!(h("Keypad Enter"), 2.0);
+        // Row offsets: F-row sits above an offset number row; letters are staggered.
+        assert_eq!(by_name(&keys, "F1").y, 0.0);
+        assert_eq!(by_name(&keys, "1").y, 1.5);
+        assert_eq!(by_name(&keys, "Tab").x, 0.0);
+        assert_eq!(by_name(&keys, "Q").x, 1.5);
+        assert_eq!(by_name(&keys, "Caps Lock").x, 0.0);
+        assert_eq!(by_name(&keys, "A").x, 1.75);
+        assert_eq!(by_name(&keys, "Left Shift").x, 0.0);
+        assert_eq!(by_name(&keys, "Z").x, 2.25);
+        // Main block ends at 15u on the rows below the F-row; numpad ends at 22.5u.
+        for name in ["Backspace", "\\", "Enter", "Right Shift", "Right Ctrl"] {
+            let k = by_name(&keys, name);
+            assert!((k.x + k.w - 15.0).abs() < 0.001, "{name} ends the 15u main block");
+        }
+        let kpe = by_name(&keys, "Keypad Enter");
+        assert!((kpe.x + kpe.w - RD_BOARD_W).abs() < 0.001);
+        // No key overlaps another and all stay inside the board.
+        for (i, a) in keys.iter().enumerate() {
+            assert!(a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= RD_BOARD_W + 0.001 && a.y + a.h <= 6.5 + 0.001, "{} inside board", a.name);
+            for b in keys.iter().skip(i + 1) {
+                let overlap_x = a.x + a.w - b.x > 0.001 && b.x + b.w - a.x > 0.001;
+                let overlap_y = a.y + a.h - b.y > 0.001 && b.y + b.h - a.y > 0.001;
+                assert!(!(overlap_x && overlap_y), "{} overlaps {}", a.name, b.name);
+            }
+        }
+    }
+
+    #[test]
+    fn brush_path_paints_every_key_it_passes_over() {
+        // A single click paints the one key under the pointer.
+        assert_eq!(rd_segment_leds((2.5, 0.5), (2.5, 0.5)), vec![1], "click on F1");
+        assert_eq!(rd_segment_leds((6.875, 6.0), (6.875, 6.0)), vec![108], "click on Space");
+        // A fast drag from Q to E crosses Q, W and E.
+        assert_eq!(rd_segment_leds((2.0, 3.0), (4.0, 3.0)), vec![43, 44, 45]);
+        // Esc to F4 crosses the empty gap and every F-key in between.
+        assert_eq!(rd_segment_leds((0.5, 0.5), (5.5, 0.5)), vec![0, 1, 2, 3, 4]);
+        // Diagonal drag from F1 down to A crosses 2, Q and A.
+        assert_eq!(rd_segment_leds((2.5, 0.5), (2.25, 4.0)), vec![1, 23, 43, 64]);
+        // Nav cluster to numpad crosses the gap between the blocks.
+        assert_eq!(rd_segment_leds((17.75, 2.0), (19.0, 2.0)), vec![37, 38]);
+        // No key in the gap between Esc and F1.
+        assert!(rd_segment_leds((1.5, 0.5), (1.5, 0.5)).is_empty());
+        // The other-LED chips are paintable too.
+        assert_eq!(rd_segment_leds((0.7, 7.2), (0.7, 7.2)), vec![13]);
+        assert_eq!(rd_segment_leds((21.7, 7.2), (21.7, 7.2)), vec![125]);
+        // A drag across the chip row paints the chips it passes.
+        assert_eq!(rd_segment_leds((0.7, 7.2), (2.7, 7.2)), vec![13, 17, 18]);
+    }
 }

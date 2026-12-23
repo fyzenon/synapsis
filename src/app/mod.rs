@@ -179,6 +179,30 @@ impl Page {
         }
     }
 
+    /// Short tab names for the top-navigation layout (Adrenalin design).
+    pub fn tab_label(self) -> &'static str {
+        match self {
+            Self::Dashboard => "Dashboard",
+            Self::Devices => "Devices",
+            Self::Effects => "Effects",
+            Self::Studio => "Studio",
+            Self::Visualizer => "Visualizer",
+            Self::ChromaApps => "Apps",
+            Self::Connect => "Connect",
+            Self::Sensa => "Sensa HD",
+            Self::GamerRoom => "Gamer Room",
+            Self::Modules => "Modules",
+            Self::Linked => "Linked Games",
+            Self::Performance => "Performance",
+            Self::Clips => "Clips",
+            Self::Profiles => "Profiles",
+            Self::Shortcuts => "Shortcuts",
+            Self::Macros => "Macros",
+            Self::DriverLab => "Driver Lab",
+            Self::Settings => "Settings",
+        }
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             Self::Dashboard => "DA",
@@ -808,10 +832,8 @@ pub struct SynapsisApp {
     pub toast: Option<Toast>,
     last_frame: Instant,
     pub anim_time: f32,
-    /// Last pointer or keyboard activity: live previews animate for a short boost after input.
-    last_input_at: Instant,
-    /// Startup warm-up: continuous frames for a few seconds let the AMD Vulkan driver worker
-    /// thread settle, after which on-demand rendering idles at near-zero CPU on this driver.
+    /// Startup warm-up: continuous frames for a few seconds let the GPU driver worker settle,
+    /// after which on-demand rendering idles at near-zero CPU on this driver.
     warmup_until: Instant,
     last_process_scan: Instant,
     /// Last expensive companion-app scan (Razer apps + Chroma SDK modules).
@@ -1215,7 +1237,6 @@ impl SynapsisApp {
             toast: None,
             last_frame: Instant::now(),
             anim_time: 1.5,
-            last_input_at: Instant::now() - Duration::from_secs(10),
             warmup_until: Instant::now() + Duration::from_secs(STARTUP_WARMUP_SECS),
             last_process_scan: Instant::now(),
             last_companion_scan: Instant::now(),
@@ -4591,6 +4612,250 @@ impl SynapsisApp {
         }
     }
 
+    /// Draws the window frame for the active design: where the navigation sits (top tabs, left
+    /// sidebar or left rail), the title bars, the status bar and the page content.
+    fn render_chrome(&mut self, ctx: &egui::Context) {
+        match chrome() {
+            Chrome::Synapse => {
+                self.render_toolbar(ctx);
+                self.render_sidebar(ctx);
+                self.render_statusbar(ctx);
+                self.render_content(ctx);
+            }
+            Chrome::SidebarHero => {
+                self.render_sidebar(ctx);
+                self.render_content(ctx);
+            }
+            Chrome::TopNav => {
+                self.adrenalin_top(ctx);
+                self.render_content(ctx);
+            }
+            Chrome::Rail => {
+                self.render_sidebar(ctx);
+                self.render_nvidia_title_strip(ctx);
+                self.render_content(ctx);
+            }
+            Chrome::BlockMenu => {
+                self.render_reddragon_titlebar(ctx);
+                self.render_sidebar(ctx);
+                self.render_statusbar(ctx);
+                self.render_content(ctx);
+            }
+        }
+    }
+
+    /// Page heading for the designs that do not use the Razer title bar: the page name, or the
+    /// open device name on the Devices page.
+    fn plain_heading(&self) -> String {
+        if self.page == Page::Devices {
+            if let Some(d) = self.selected_runtime().filter(|_| self.device_detail) {
+                return self.data.device_display_name(&d.key, &d.spec);
+            }
+        }
+        self.page.label().to_string()
+    }
+
+    /// LIVE badge and game status (right-to-left layouts: badge at the far right).
+    fn live_status(&self, ui: &mut egui::Ui) {
+        let live = driver::platform::live_transport_supported();
+        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { accent() } else { text_dim() });
+        status_dot(
+            ui,
+            self.engine.game_running().is_none(),
+            match self.engine.game_running() {
+                Some(g) => g,
+                None => "No game",
+            },
+        );
+    }
+
+    fn chrome_icon_button(ui: &mut egui::Ui, glyph: &str, tip: &str) -> bool {
+        ui.add(
+            Button::new(RichText::new(glyph).size(15.0).color(icon_color()))
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::NONE)
+                .corner_radius(CornerRadius::same(button_radius()))
+                .min_size(egui::vec2(28.0, 28.0)),
+        )
+        .on_hover_text(tip)
+        .clicked()
+    }
+
+    /// AMD Adrenalin layout: a brand bar and one full-width horizontal tab row across the top.
+    /// No sidebar; pages use the full window width.
+    fn adrenalin_top(&mut self, ctx: &egui::Context) {
+        let mut go: Option<Page> = None;
+        TopBottomPanel::top("adr_brand")
+            .exact_height(52.0)
+            .frame(Frame::new().fill(topbar()).inner_margin(Margin::symmetric(20, 0)))
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    draw_mark(ui, 26.0);
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("SYNAPSIS").size(19.0).strong().color(ink()));
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("SOFTWARE").size(11.5).strong().color(accent()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.live_status(ui);
+                        if Self::chrome_icon_button(ui, "⚙", "Settings") {
+                            go = Some(Page::Settings);
+                        }
+                    });
+                });
+            });
+        TopBottomPanel::top("adr_tabs")
+            .exact_height(44.0)
+            .frame(Frame::new().fill(header()).inner_margin(Margin::symmetric(14, 0)))
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(2.0, 0.0);
+                // Compact tab padding keeps all 18 tabs visible on one row at 1360 px; a narrow
+                // window scrolls the row sideways.
+                ui.spacing_mut().button_padding = egui::vec2(6.0, 4.0);
+                egui::ScrollArea::horizontal()
+                    .id_salt("adr_tabs_scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            for group in Page::SIDEBAR_GROUPS {
+                                for (page, _) in group.1 {
+                                    let selected = self.page == *page;
+                                    let fg = if selected { tab_selected_text() } else { tab_text() };
+                                    let resp = ui.add(
+                                        Button::new(RichText::new(page.tab_label()).size(13.0).strong().color(fg))
+                                            .fill(Color32::TRANSPARENT)
+                                            .stroke(Stroke::NONE)
+                                            .corner_radius(CornerRadius::same(0))
+                                            .min_size(egui::vec2(0.0, 40.0)),
+                                    );
+                                    if selected {
+                                        let r = resp.rect;
+                                        ui.painter().rect_filled(
+                                            egui::Rect::from_min_max(egui::pos2(r.left() + 4.0, r.bottom() - tab_underline().max(3.0)), egui::pos2(r.right() - 4.0, r.bottom())),
+                                            0.0,
+                                            accent(),
+                                        );
+                                    }
+                                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !selected {
+                                        go = Some(*page);
+                                    }
+                                }
+                            }
+                        });
+                    });
+            });
+        if let Some(p) = go {
+            self.navigate(p);
+        }
+    }
+
+    /// Logitech G HUB layout: the page title comes from the page body at the top of the content
+    /// area, with the status and settings controls in a small row above it on the right.
+    /// Returns (refresh, settings).
+    fn ghub_hero_header(&self, ui: &mut egui::Ui) -> (bool, bool) {
+        let mut refresh = false;
+        let mut gear = false;
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.live_status(ui);
+                if Self::chrome_icon_button(ui, "⚙", "Settings") {
+                    gear = true;
+                }
+                if Self::chrome_icon_button(ui, "⟳", "Refresh device scan") {
+                    refresh = true;
+                }
+            });
+        });
+        ui.add_space(4.0);
+        (refresh, gear)
+    }
+
+    /// AMD Adrenalin layout: a breadcrumb line and a refresh control above the page body.
+    fn adrenalin_page_header(&self, ui: &mut egui::Ui) -> (bool, bool) {
+        let mut refresh = false;
+        let mut gear = false;
+        let crumb = format!("HOME   >   {}", self.plain_heading().to_ascii_uppercase());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(crumb.as_str()).size(11.5).strong().color(muted_fg()));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if Self::chrome_icon_button(ui, "⚙", "Settings") {
+                    gear = true;
+                }
+                let r = ui.add(
+                    Button::new(RichText::new("⟳  Refresh").size(12.5).strong().color(tab_text()))
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(button_radius())),
+                );
+                if r.on_hover_text("Refresh device scan").clicked() {
+                    refresh = true;
+                }
+            });
+        });
+        ui.add_space(6.0);
+        (refresh, gear)
+    }
+
+    /// RedDragon layout: a short red rule above the page body (the page title sits in the title
+    /// bar at the top of the window and in the page body itself).
+    fn reddragon_page_heading(&self, ui: &mut egui::Ui) {
+        ui.add_space(2.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(46.0, 3.0), Sense::hover());
+        ui.painter().rect_filled(rect, 0.0, accent());
+        ui.add_space(10.0);
+    }
+
+    /// NVIDIA App layout: the left rail holds the navigation; a compact title strip sits above
+    /// the content with the page name on the left and the status controls on the right.
+    fn render_nvidia_title_strip(&mut self, ctx: &egui::Context) {
+        let mut refresh = false;
+        let mut gear = false;
+        let crumb = format!("SYNAPSIS   /   {}", self.plain_heading().to_ascii_uppercase());
+        TopBottomPanel::top("nv_title")
+            .exact_height(46.0)
+            .frame(Frame::new().fill(header()).inner_margin(Margin::symmetric(18, 0)))
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(RichText::new(crumb.as_str()).size(11.5).strong().color(muted_fg()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.live_status(ui);
+                        if Self::chrome_icon_button(ui, "⚙", "Settings") {
+                            gear = true;
+                        }
+                        if Self::chrome_icon_button(ui, "⟳", "Refresh device scan") {
+                            refresh = true;
+                        }
+                    });
+                });
+            });
+        if refresh {
+            self.rescan();
+            self.engine.log(LogLevel::Info, "Header: refresh requested (read-only device rescan).");
+        }
+        if gear {
+            self.navigate(Page::Settings);
+        }
+    }
+
+    /// RedDragon layout: a title bar across the top, the block menu on the left, the status bar
+    /// below the content.
+    fn render_reddragon_titlebar(&mut self, ctx: &egui::Context) {
+        let title = self.plain_heading().to_ascii_uppercase();
+        TopBottomPanel::top("rd_title")
+            .exact_height(40.0)
+            .frame(Frame::new().fill(topbar()).inner_margin(Margin::symmetric(14, 0)))
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    draw_mark(ui, 22.0);
+                    ui.label(RichText::new("SYNAPSIS").size(15.0).strong().color(ink()));
+                    ui.label(RichText::new("|").size(13.0).color(border()));
+                    ui.label(RichText::new(title.as_str()).size(12.5).strong().color(tab_text()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.live_status(ui);
+                    });
+                });
+            });
+    }
+
     fn render_toolbar(&mut self, ctx: &egui::Context) {
         let mut go: Option<Page> = None;
         let mut open_device: Option<String> = None;
@@ -4735,29 +5000,48 @@ impl SynapsisApp {
         }
     }
 
+    /// Left navigation used by four designs. Each one styles the same 17 pages to match its
+    /// real app: Synapse (grouped indented rows with an accent bar), G HUB (flat rounded rows
+    /// with larger text), NVIDIA (narrow rail, small-caps rows, accent bar on the right) and
+    /// RedDragon (block buttons, the selected page filled with the accent colour).
     fn render_sidebar(&mut self, ctx: &egui::Context) {
+        let c = chrome();
         let mut go: Option<Page> = None;
-        let open_device: Option<String> = None;
         let mut switch_profile: Option<String> = None;
+        let margin = match c {
+            Chrome::SidebarHero => Margin::symmetric(14, 12),
+            Chrome::Rail => Margin::symmetric(8, 8),
+            Chrome::BlockMenu => Margin::symmetric(8, 6),
+            _ => Margin::symmetric(10, 8),
+        };
         egui::SidePanel::left("sidebar")
             .exact_width(sidebar_w())
             .resizable(false)
-            .frame(Frame::new().fill(sidebar()).inner_margin(Margin::symmetric(10, 8)))
+            .frame(Frame::new().fill(sidebar()).inner_margin(margin))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 1.0);
+                // Brand block.
                 ui.horizontal(|ui| {
-                    draw_mark(ui, 24.0);
+                    let (mark, name_size) = match c {
+                        Chrome::SidebarHero => (30.0, 20.0),
+                        Chrome::Rail => (20.0, 13.0),
+                        Chrome::BlockMenu => (22.0, 15.0),
+                        _ => (24.0, 16.0),
+                    };
+                    draw_mark(ui, mark);
+                    if c != Chrome::Synapse {
+                        ui.add_space(4.0);
+                    }
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
-                        ui.label(RichText::new("SYNAPSIS").size(16.0).strong().color(ink()));
+                        ui.label(RichText::new("SYNAPSIS").size(name_size).strong().color(ink()));
                     });
                 });
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
                 ui.painter().rect_filled(rect, 0.0, border_soft());
                 ui.add_space(1.0);
 
-                // Grouped sidebar: section headings with their tabs indented below them.
-                // The profile selector stays pinned at the bottom; the tab list scrolls only
+                // The profile selector stays pinned at the bottom; the page list scrolls only
                 // when the window is too short to show every section.
                 ui.add_space(4.0);
                 let nav_h = (ui.available_height() - 48.0).max(120.0);
@@ -4767,52 +5051,110 @@ impl SynapsisApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
+                        let flat = c == Chrome::SidebarHero;
                         for (gi, (section, pages)) in Page::SIDEBAR_GROUPS.iter().enumerate() {
-                            if gi > 0 {
-                                ui.add_space(4.0);
+                            if !flat {
+                                if gi > 0 {
+                                    ui.add_space(if c == Chrome::BlockMenu { 6.0 } else { 4.0 });
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.add_space(4.0);
+                                    let sec = if c == Chrome::Rail { section.to_ascii_uppercase() } else { (*section).to_string() };
+                                    ui.label(RichText::new(sec).size(if c == Chrome::Rail { 9.5 } else { 10.0 }).strong().color(muted_fg()));
+                                });
                             }
-                            ui.horizontal(|ui| {
-                                ui.add_space(4.0);
-                                ui.label(RichText::new(*section).size(10.0).strong().color(muted_fg()));
-                            });
                             for (page, label_text) in pages.iter() {
                                 let selected = self.page == *page;
-                                let fg = if selected { accent() } else { tab_text() };
-                                let fill = if selected { sidebar_selected() } else { Color32::TRANSPARENT };
+                                let row_h = match c {
+                                    Chrome::SidebarHero => 27.0,
+                                    Chrome::Rail => 22.0,
+                                    Chrome::BlockMenu => 25.0,
+                                    _ => 21.0,
+                                };
+                                let indent = if flat { 0.0 } else if c == Chrome::Synapse { 12.0 } else { 6.0 };
+                                let radius = match c {
+                                    Chrome::Rail => 0,
+                                    Chrome::BlockMenu => 2,
+                                    _ => nav_row_round(),
+                                };
+                                let fill = if selected {
+                                    if c == Chrome::BlockMenu { accent() } else { sidebar_selected() }
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                let fg = if selected {
+                                    if c == Chrome::BlockMenu { on_accent() } else { accent() }
+                                } else if c == Chrome::Rail {
+                                    sidebar_hover()
+                                } else {
+                                    tab_text()
+                                };
                                 ui.horizontal(|ui| {
-                                    ui.add_space(12.0);
-                                    // Fixed 21 px rows keep all 17 tabs visible at normal window height
-                                    // while the 12 pt tab text stays unchanged.
-                                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), Sense::click());
+                                    ui.add_space(indent);
+                                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::click());
                                     if selected {
-                                        ui.painter().rect_filled(rect, CornerRadius::same(nav_row_round()), fill);
-                                        if nav_bar_w() > 0.0 {
-                                            ui.painter().rect_filled(
-                                                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 3.0), egui::pos2(rect.left() + nav_bar_w(), rect.bottom() - 3.0)),
-                                                0.0,
-                                                accent(),
-                                            );
+                                        ui.painter().rect_filled(rect, CornerRadius::same(radius), fill);
+                                        let bw = nav_bar_w();
+                                        if bw > 0.0 {
+                                            if c == Chrome::Rail {
+                                                ui.painter().rect_filled(
+                                                    egui::Rect::from_min_max(egui::pos2(rect.right() - bw, rect.top()), egui::pos2(rect.right(), rect.bottom())),
+                                                    0.0,
+                                                    accent(),
+                                                );
+                                            } else if c != Chrome::BlockMenu {
+                                                ui.painter().rect_filled(
+                                                    egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 3.0), egui::pos2(rect.left() + bw, rect.bottom() - 3.0)),
+                                                    0.0,
+                                                    accent(),
+                                                );
+                                            }
                                         }
+                                    } else if resp.hovered() && c != Chrome::Synapse {
+                                        ui.painter().rect_filled(rect, CornerRadius::same(radius), if c == Chrome::BlockMenu { soft_fill() } else { surface_2() });
                                     }
-                                    let text_color = if resp.hovered() && !selected { sidebar_hover() } else { fg };
-                                    ui.painter().text(
-                                        egui::pos2(rect.left() + 10.0, rect.center().y),
-                                        Align2::LEFT_CENTER,
-                                        *label_text,
-                                        FontId::proportional(12.0),
-                                        text_color,
-                                    );
+                                    let text_color = if resp.hovered() && !selected {
+                                        if c == Chrome::Synapse { sidebar_hover() } else { ink() }
+                                    } else {
+                                        fg
+                                    };
+                                    let (font, text) = match c {
+                                        Chrome::SidebarHero => (13.5, label_text.to_string()),
+                                        Chrome::Rail => (11.5, label_text.to_ascii_uppercase()),
+                                        Chrome::BlockMenu => (12.5, label_text.to_string()),
+                                        _ => (12.0, (*label_text).to_string()),
+                                    };
+                                    let tx = if c == Chrome::BlockMenu { rect.left() + 12.0 } else { rect.left() + 10.0 };
+                                    ui.painter().text(egui::pos2(tx, rect.center().y), Align2::LEFT_CENTER, text, FontId::proportional(font), text_color);
                                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !selected {
                                         go = Some(*page);
                                     }
                                 });
                             }
                         }
+                        // The RedDragon block menu has no gear button, so Settings gets its own
+                        // block row at the end of the menu. Every design can reach Settings.
+                        if c == Chrome::BlockMenu {
+                            ui.add_space(6.0);
+                            let selected = self.page == Page::Settings;
+                            ui.horizontal(|ui| {
+                                ui.add_space(6.0);
+                                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 25.0), Sense::click());
+                                if selected {
+                                    ui.painter().rect_filled(rect, CornerRadius::same(2), accent());
+                                } else if resp.hovered() {
+                                    ui.painter().rect_filled(rect, CornerRadius::same(2), soft_fill());
+                                }
+                                let fg = if selected { on_accent() } else if resp.hovered() { ink() } else { tab_text() };
+                                ui.painter().text(egui::pos2(rect.left() + 10.0, rect.center().y), Align2::LEFT_CENTER, "Settings", FontId::proportional(12.5), fg);
+                                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !selected {
+                                    go = Some(Page::Settings);
+                                }
+                            });
+                        }
                     });
 
-                // Simple sidebar: grouped tabs above, plus one compact profile selector at the
-                // bottom. Device rows, safety text and duplicate counts are left to the
-                // Dashboard, Devices page and status bar.
+                // One compact profile selector at the bottom of every sidebar layout.
                 ui.add_space(4.0);
                 ui.label(RichText::new("PROFILE").size(10.5).strong().color(muted_fg()));
                 let old = self.data.active_profile_id.clone();
@@ -4831,11 +5173,6 @@ impl SynapsisApp {
             });
         if let Some(page) = go {
             self.navigate(page);
-        }
-        if let Some(key) = open_device {
-            self.selected_device = Some(key);
-            self.device_detail = true;
-            self.navigate(Page::Devices);
         }
         if let Some(id) = switch_profile {
             self.activate_profile(&id);
@@ -5062,18 +5399,61 @@ impl SynapsisApp {
     // -----------------------------------------------------------------------
 
     fn render_content(&mut self, ctx: &egui::Context) {
+        let c = chrome();
+        // Every design sets its own page margins and content column. Adrenalin uses the full
+        // window width; G HUB, NVIDIA and RedDragon centre their content in their own column.
+        let (mx, my) = match c {
+            Chrome::SidebarHero => (28.0, 20.0),
+            Chrome::TopNav => (24.0, 14.0),
+            Chrome::Rail => (16.0, 12.0),
+            Chrome::BlockMenu => (20.0, 14.0),
+            Chrome::Synapse => (content_margin_x(), content_margin_y()),
+        };
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(bg()).inner_margin(Margin::symmetric(content_margin_x() as i8, content_margin_y() as i8)))
+            .frame(Frame::new().fill(bg()).inner_margin(Margin::symmetric(mx as i8, my as i8)))
             .show(ctx, |ui| {
-                // Razer centres its page content in a ~1220 px column on wide windows.
                 let avail = ui.available_width();
                 let avail_h = ui.available_height();
-                let width = avail.min(content_max());
+                let width = if c == Chrome::TopNav {
+                    avail
+                } else {
+                    avail.min(match c {
+                        Chrome::SidebarHero => 1260.0,
+                        Chrome::Rail => 1320.0,
+                        Chrome::BlockMenu => 1220.0,
+                        _ => content_max(),
+                    })
+                };
                 let pad = ((avail - width) / 2.0).max(0.0);
                 ui.horizontal(|ui| {
                     ui.add_space(pad);
                     ui.allocate_ui_with_layout(egui::vec2(width, avail_h), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(width);
+                        // Designs without a top title bar draw their page heading here, above the
+                        // scrolling page body.
+                        let mut do_refresh = false;
+                        let mut do_gear = false;
+                        match c {
+                            Chrome::SidebarHero => {
+                                let (r, g) = self.ghub_hero_header(ui);
+                                do_refresh = r;
+                                do_gear = g;
+                            }
+                            Chrome::TopNav => {
+                                let (r, g) = self.adrenalin_page_header(ui);
+                                do_refresh = r;
+                                do_gear = g;
+                            }
+                            Chrome::BlockMenu => self.reddragon_page_heading(ui),
+                            _ => {}
+                        }
+                        if do_refresh {
+                            self.rescan();
+                            self.engine.log(LogLevel::Info, "Header: refresh requested (read-only device rescan).");
+                        }
+                        if do_gear {
+                            self.navigate(Page::Settings);
+                        }
                         // The Devices list and each device detail use separate scroll ids, so opening a
                         // device from a scrolled list starts the detail at the top (header and Back visible).
                         let scroll_salt = match (&self.page, self.device_detail) {
@@ -5135,6 +5515,12 @@ impl SynapsisApp {
                 });
             });
     }
+}
+
+/// Clear colour for the window surface: the active design's opaque background colour. A frame
+/// is cleared to the colour the UI panels paint, so a fresh frame never shows black.
+fn frame_clear_color() -> [f32; 4] {
+    theme::bg().to_normalized_gamma_f32()
 }
 
 /// Capability-only reason the lighting Push action is off for this device and state. Mirrors what
@@ -5271,12 +5657,10 @@ fn draw_logo(ui: &mut egui::Ui) {
     draw_mark(ui, 36.0);
 }
 
-/// Frame pacing: 60 Hz while a stream, macro preview or warm-up runs; otherwise event driven.
+/// Frame pacing: 60 Hz while a stream or macro preview runs; otherwise event driven.
 const ACTIVE_FRAME_MS: u64 = 16;
-/// Continuous startup frames let the AMD Vulkan driver worker settle (AMD issue #106).
+/// Continuous startup frames let the GPU driver worker settle, after which on-demand frames idle.
 const STARTUP_WARMUP_SECS: u64 = 3;
-/// Live previews animate smoothly for this long after real pointer or keyboard input.
-const INPUT_BOOST_MS: u64 = 1500;
 
 /// Studio auto-push: the composite frame follows edits while the Studio page is open.
 /// Frames are coalesced to one every 220 ms and the final frame always arrives.
@@ -5317,6 +5701,14 @@ fn poll_studio_auto(app: &mut SynapsisApp, now: Instant) {
 }
 
 impl eframe::App for SynapsisApp {
+
+    /// Opaque theme background for the window surface. eframe's default clear colour is a
+    /// near-black translucent grey (12, 12, 12, 180), which can show as a dark flash on a new
+    /// frame. Clearing to the same colour the panels paint removes that dark frame.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        frame_clear_color()
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame).as_secs_f32().min(2.0);
@@ -5420,30 +5812,10 @@ impl eframe::App for SynapsisApp {
                 }
             }
         }
-        // Full-rate preview animation runs only while a stream, macro preview or startup warm-up
-        // is active, or for a short boost after real input while the window is shown. Everything
-        // else is event driven and schedules a wake-up only for a real due time below.
-        let input_active = ctx.input(|i| {
-            i.pointer.any_down()
-                || i.pointer.is_moving()
-                || i.events.iter().any(|e| {
-                    matches!(
-                        e,
-                        egui::Event::PointerMoved(_)
-                            | egui::Event::PointerButton { .. }
-                            | egui::Event::MouseWheel { .. }
-                            | egui::Event::Key { .. }
-                            | egui::Event::Text(_)
-                    )
-                })
-        });
-        if input_active {
-            self.last_input_at = now;
-        }
-        // Round 22: the visualizer is NOT in `animating`; it schedules its own
-        // 40 ms repaint in `visualizer::tick`, so the UI no longer repaints at 60 fps.
+        // Full-rate animation runs only while a stream, macro preview or startup warm-up is
+        // active. Pointer movement and scrolling draw one frame per input event through egui;
+        // they do not start a continuous 60 fps redraw burst.
         let animating = now < self.warmup_until
-            || (!self.hidden_in_tray && now.duration_since(self.last_input_at) < Duration::from_millis(INPUT_BOOST_MS))
             || self.engine.kraken_stream_active()
             || self.macro_play_started.is_some();
         self.anim_time += elapsed;
@@ -5609,10 +5981,7 @@ impl eframe::App for SynapsisApp {
         // Auto-push the Studio composite frame when it changes and the target can take frames.
         poll_studio_auto(self, now);
 
-        self.render_toolbar(ctx);
-        self.render_sidebar(ctx);
-        self.render_statusbar(ctx);
-        self.render_content(ctx);
+        self.render_chrome(ctx);
         self.render_toast(ctx);
         self.render_modals(ctx);
         self.render_razer_warning(ctx);
@@ -6113,5 +6482,17 @@ mod tests {
         }
         assert_eq!(seen.len(), 17, "all 17 sidebar tabs are grouped");
         assert!(!seen.contains(&Page::Settings));
+    }
+
+    #[test]
+    fn window_clear_colour_is_the_opaque_theme_background() {
+        let c = frame_clear_color();
+        assert_eq!(c.len(), 4);
+        assert_eq!(c[3], 1.0, "the clear colour is opaque, never eframe's translucent near-black grey");
+        let bg = theme::bg();
+        assert!((c[0] - bg.r() as f32 / 255.0).abs() < 0.001);
+        assert!((c[1] - bg.g() as f32 / 255.0).abs() < 0.001);
+        assert!((c[2] - bg.b() as f32 / 255.0).abs() < 0.001);
+        assert!(c[0] + c[1] + c[2] > 0.0, "the clear colour is the theme background, not black");
     }
 }

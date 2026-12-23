@@ -1,6 +1,6 @@
 [package]
 name = "synapsis"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "Clean-room Rust control studio for Razer devices, combining Synapse and Chroma workflows."
 license = "MIT"
@@ -48,6 +48,10 @@ windows = { version = "0.58.0", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
+# Direct3D 12 backend for wgpu (eframe enables only metal + webgpu by default). Direct3D 12
+# presents through the DXGI flip model; the Vulkan swapchain on this AMD GPU can flash dark
+# frames on irregular repaints. Vulkan stays compiled in as the fallback backend.
+wgpu = { version = "24.0.0", default-features = false, features = ["dx12"] }
 
 [profile.release]
 opt-level = 2
