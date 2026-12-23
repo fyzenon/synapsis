@@ -86,15 +86,14 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             app.studio_target = sel;
         }
         ui.label(RichText::new("DEVICE").size(10.0).strong().color(MUTED));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if primary_button_with(ui, "Push studio frame", !push_blocked, &push_reason_text).clicked() {
-                push_clicked = true;
-            }
-        });
+        let _ = (push_clicked, push_blocked, push_reason_text);
     });
     ui.add_space(6.0);
     if let Some(reason) = &studio_push_reason {
-        ui.label(RichText::new(format!("Push studio frame is off: {reason}")).size(11.5).color(AMBER));
+        ui.label(RichText::new(format!("Studio frame auto-send is off: {reason}")).size(11.5).color(AMBER));
+        ui.add_space(4.0);
+    } else {
+        ui.label(note(ui, "The composite frame follows your edits and is sent to the selected device automatically, at most once every 220 ms."));
         ui.add_space(4.0);
     }
 

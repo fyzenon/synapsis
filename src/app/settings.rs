@@ -216,7 +216,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 ui.add_space(2.0);
                 card_note(
                     ui,
-                    "Scanning uses SetupAPI and Toolhelp snapshots. Synapsis closes Razer apps only when you press Close App(s) in the Razer app warning, and never changes Razer services. Windows audio endpoints are written only when you press Apply to headset in a Kraken V4 base-model Audio or Mic tab; Read Windows levels is read-only. Endpoints are never written while a linked game, known Call of Duty process, or fullscreen foreground app is detected, or Audio Guard is ON.",
+                    "Scanning uses SetupAPI and Toolhelp snapshots. Synapsis closes Razer apps only when you press Close App(s) in the Razer app warning, and never changes Razer services. Windows audio endpoints are written only by the volume slider and mute control of a Kraken V4 base-model Audio or Mic tab, automatically as soon as they change. Endpoints are never written while a linked game, known Call of Duty process, or fullscreen foreground app is detected, or Audio Guard is ON.",
                 );
             });
         });

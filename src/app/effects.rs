@@ -351,17 +351,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
                     ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
-                        if primary_button_with(ui, "Push to device", push_reason.is_none(), push_reason.as_deref().unwrap_or("")).clicked() {
-                            push_clicked = true;
-                        }
-                        if secondary_button(ui, "Chroma Sync: apply to all confirmed devices").clicked() {
+                        if secondary_button(ui, "Chroma Sync: apply to all confirmed devices").on_hover_text("Apply this effect, its on/off state and brightness to every detected device that has a confirmed lighting command.").clicked() {
                             sync_clicked = true;
                         }
                     });
-                    if let Some(reason) = &push_reason {
-                        ui.label(RichText::new(format!("Push to device is off: {reason}")).size(11.5).color(AMBER));
-                    }
-                    ui.label(note(ui, "Chroma Sync applies the selected effect, on/off state and brightness to every device with a confirmed lighting command. Each device is pushed separately with its own result line; a failure does not stop the others."));
+                    let _ = (push_clicked, push_reason);
+                    ui.label(note(ui, "Effect and brightness changes apply to the selected device automatically as soon as you change them. Chroma Sync applies the selected effect, on/off state and brightness to every device with a confirmed lighting command."));
                     ui.add_space(4.0);
                     let k64 = crate::driver::k64_pid_supported(spec.pid);
                     let note_text = if k64 && matches!(kind, EffectKind::Static | EffectKind::Off) {

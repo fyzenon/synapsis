@@ -280,8 +280,6 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         vec![
                             ("Query info", LabAction::Info),
                             ("Read battery", LabAction::Battery),
-                            ("Push current lighting", LabAction::PushLighting),
-                            ("Send current audio settings", LabAction::ApplyAudio),
                         ]
                     } else {
                         vec![

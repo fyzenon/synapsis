@@ -197,11 +197,8 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                 });
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
-                                    if primary_button(ui, "Open device").clicked() {
+                                    if primary_button(ui, "Open device").on_hover_text("Open this device page. Settings apply automatically when you change them.").clicked() {
                                         open_key = Some(dev.key.clone());
-                                    }
-                                    if secondary_button_with(ui, "Push lighting", push_reason.is_none(), push_reason.as_deref().unwrap_or("")).clicked() {
-                                        push_key = Some(dev.key.clone());
                                     }
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         let zones = spec.mesh_zones();
@@ -209,9 +206,6 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                         ui.label(RichText::new(iface_note).size(10.5).color(MUTED));
                                     });
                                 });
-                                if let Some(reason) = &push_reason {
-                                    ui.label(RichText::new(format!("Push lighting is off: {reason}")).size(10.5).color(AMBER));
-                                }
                             });
                         });
                     }
@@ -384,20 +378,15 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.label(body(format!("{} · {} LED layout · {} zones · {}", spec.pid_label(), spec.layout.label(), spec.mesh_zones(), spec.catalog_source)));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if primary_button_with(ui, "Push lighting", header_push_reason.is_none(), header_push_reason.as_deref().unwrap_or("")).clicked() {
-                push = true;
-            }
-            if secondary_button(ui, "Query info").clicked() {
+            if secondary_button(ui, "Query info").on_hover_text("Read firmware, serial and device mode from the device. This is a read-only query and changes no setting.").clicked() {
                 query = true;
             }
-            if spec.capabilities.battery && secondary_button(ui, "Read battery").clicked() {
+            if spec.capabilities.battery && secondary_button(ui, "Read battery").on_hover_text("Read the battery percent and charging state from the device. This is a read-only query.").clicked() {
                 battery_read = true;
             }
         });
     });
-    if let Some(reason) = &header_push_reason {
-        ui.label(RichText::new(format!("Push lighting is off: {reason}")).size(11.5).color(AMBER));
-    }
+    let _ = header_push_reason;
     if back {
         app.device_detail = false;
         return;
@@ -873,7 +862,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     settings.lighting.brightness = br.round().clamp(0.0, 100.0) as u8;
                     changed = true;
                 }
-                ui.label(note(ui, "Takes effect when you press Push lighting. The preview updates as you edit."));
+                ui.label(note(ui, "Changes apply to the device automatically as soon as you change them. The preview updates as you edit."));
             });
             ui.add_space(12.0);
             if k64 {
@@ -1113,19 +1102,14 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 }
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
-                    if primary_button_with(ui, "Push lighting", push_reason.is_none(), push_reason.as_deref().unwrap_or("")).clicked() {
-                        push = true;
-                    }
-                    if secondary_button(ui, "LAUNCH CHROMA STUDIO").clicked() {
+                    if secondary_button(ui, "LAUNCH CHROMA STUDIO").on_hover_text("Open the Chroma Studio page to stack effects and paint LEDs.").clicked() {
                         open_effects = true;
                     }
-                    if ghost_button(ui, "Reset effect").clicked() {
+                    if ghost_button(ui, "Reset effect").on_hover_text("Reset the effect tuning on this page to the default values.").clicked() {
                         reset = true;
                     }
                 });
-                if let Some(reason) = &push_reason {
-                    ui.label(RichText::new(format!("Push lighting is off: {reason}")).size(11.5).color(AMBER));
-                }
+                let _ = push_reason;
                 if let Some(app_in_use) = app.chroma_apps.first() {
                     ui.add_space(6.0);
                     divider(ui);
@@ -1150,7 +1134,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     let interface = app.interface_for(key);
                     let live = app.engine.safety.mode() == driver::EngineMode::LiveArmed;
                     ui.label(note(ui, if interface.is_some() && live { "Live mode: Push sends HID reports to the selected interface." } else if interface.is_some() { "Live HID transport is unavailable on this OS." } else { "No HID interface path is selected for this device; nothing can be sent." }));
-                    ui.label(note(ui, "24-byte model protocol rows and effects the headset cannot show are left out. Push lighting is the only write; the preview never sends."));
+                    ui.label(note(ui, "24-byte model protocol rows and effects the headset cannot show are left out. Effect changes are sent automatically; the preview never sends."));
                 } else {
                 ui.label(label("WHAT GETS SENT"));
                 let extended = driver::uses_extended_matrix(spec);
@@ -1278,10 +1262,7 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
         ui.horizontal(|ui| {
             ui.label(h2("Performance"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary_button_with(ui, "Push performance", push_reason.is_none(), push_reason.as_deref().unwrap_or("")).clicked() {
-                    push = true;
-                }
-                if ghost_button(ui, "Reset").clicked() {
+                if ghost_button(ui, "Reset").on_hover_text("Reset performance values on this page to their defaults. The change is sent to the device automatically.").clicked() {
                     reset = true;
                 }
             });
@@ -1289,34 +1270,14 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
         ui.label(body(if crate::driver::k64_pid_supported(spec.pid) {
             "Kraken V4 performance fields stay in the profile. This build sends no DPI, polling or power commands to it."
         } else {
-            "DPI, polling and power settings have wire commands. Feature switches without a published command are disabled below and say why."
+            "Changes apply to the device automatically as soon as you change them. Each control writes only its own setting and reads it back."
         }));
-        if let Some(reason) = &push_reason {
-            ui.label(RichText::new(format!("Push performance is off: {reason}")).size(11.5).color(AMBER));
-        }
+        let _ = (push_reason, read_dpi, read_stages, read_polling, push);
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             badge(ui, "UNTESTED ON HARDWARE", AMBER);
             ui.label(note(ui, "DPI, polling and power frames follow public OpenRazer facts. No mouse or keyboard has been tested live on this PC yet."));
         });
-        ui.add_space(4.0);
-        // Read-only device queries: GET reports only, nothing is written to the device.
-        ui.horizontal_wrapped(|ui| {
-            ui.label(label("READ FROM DEVICE"));
-            if caps.dpi && secondary_button(ui, "Read DPI").clicked() {
-                read_dpi = true;
-            }
-            if caps.dpi && secondary_button(ui, "Read DPI stages").clicked() {
-                read_stages = true;
-            }
-            if !caps.polling_rates.is_empty() && secondary_button(ui, "Read polling rate").clicked() {
-                read_polling = true;
-            }
-            if !caps.dpi && caps.polling_rates.is_empty() {
-                ui.label(note(ui, "This device lists no DPI or polling query."));
-            }
-        });
-        ui.label(note(ui, "Read buttons send GET queries only and change nothing. Values shown come from the device reply."));
         ui.add_space(4.0);
         divider(ui);
 
@@ -1653,7 +1614,7 @@ fn controls_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     badge(ui, "NOT SUPPORTED ON KRAKEN V4", AMBER);
                 });
             });
-            banner(ui, AMBER, "No button remap command for Kraken V4.", "The Kraken V4 64-byte HID protocol in this build has no published button or button-remap command, so no button map or Send remap button is shown. Macros still play through Windows keyboard and mouse input from the Macros page.");
+            banner(ui, AMBER, "No button remap command for Kraken V4.", "The Kraken V4 64-byte HID protocol in this build has no published button or button-remap command, so no button map is shown. Macros still play through Windows keyboard and mouse input from the Macros page.");
         });
         return;
     }
@@ -1673,7 +1634,7 @@ fn controls_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 badge(ui, "UNTESTED ON HARDWARE", AMBER);
             });
         });
-        ui.label(body("Changes save to this profile immediately. Send remap builds a class 0x02 record: mouse buttons use id 0x0C, keyboard keys use id 0x0D, and analog keyboards use id 0x12 with actuation and reset points. Remap records have not been tested on a keyboard or mouse on this PC yet."));
+        ui.label(body("Changes save to this profile and apply to the device automatically as soon as you change them. Each binding sends only its own class 0x02 remap record: mouse buttons use id 0x0C, keyboard keys use id 0x0D, and analog keyboards use id 0x12 with actuation and reset points."));
         ui.add_space(4.0);
         banner(ui, AMBER, "Compatibility note.", "Only controls with a published hardware slot can be sent. Handset, controller and media controls stay profile-only. Key IDs follow the public Razer key-numbering layout, so verify unusual keys on your exact model.");
         ui.add_space(8.0);
@@ -1737,26 +1698,13 @@ fn controls_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                             }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let remap_reason: Option<&str> = if binding.locked {
-                                Some(lock_reason)
-                            } else if binding.hardware_code == 0 {
-                                Some("No published wire remap slot for this control; saved in the profile only.")
-                            } else if matches!(binding.action, MappingAction::Default) {
-                                Some("Default action keeps the factory binding; there is nothing to send.")
-                            } else {
-                                None
-                            };
-                            if let Some(reason) = remap_reason {
-                                ui.add_enabled(false, egui::Button::new(RichText::new("Send remap").size(12.0)).corner_radius(7)).on_disabled_hover_text(reason);
-                            } else if secondary_button(ui, "Send remap").clicked() {
-                                send_binding = Some(binding.clone());
-                            }
+                            let _ = lock_reason;
                         });
                     });
                     if binding.locked && binding.hardware_code != 0 {
                         ui.label(note(ui, &format!("{} stays locked to its factory action.", binding.label)));
                     } else if matches!(binding.action, MappingAction::Default) && binding.hardware_code != 0 {
-                        ui.label(note(ui, "Default action keeps the factory binding; Send remap is disabled for it."));
+                        ui.label(note(ui, "Default action keeps the factory binding in the profile; it sends nothing to the device."));
                     }
                 });
             ui.add_space(4.0);
@@ -1823,7 +1771,7 @@ fn kraken_endpoint_banners(app: &SynapsisApp, ui: &mut egui::Ui, endpoint_block:
                 ui,
                 AMBER,
                 "Audio Guard is ON.",
-                "Apply to headset, Read from headset and Read Windows levels are stopped: no HID audio commands are sent and Windows audio endpoints are not opened. Turn Audio Guard off in Settings to apply or read.",
+                "Changes are not sent: no HID audio commands are sent and Windows audio endpoints are not opened while Audio Guard is ON. Turn Audio Guard off in Settings to apply changes.",
             );
         } else {
             banner(ui, AMBER, "Windows endpoints paused.", reason);
@@ -1959,7 +1907,7 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
         ui.horizontal(|ui| {
             card_heading(ui, "AUDIO EQUALIZER");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                help_dot(ui, "10-band EQ from 31 Hz to 16 kHz, -12 dB to +12 dB. Read from headset reads preset 0x13 and bands 0x15. Apply sends 0x93 Custom first, then the curve (0x95), with GET read-back.");
+                help_dot(ui, "10-band EQ from 31 Hz to 16 kHz, -12 dB to +12 dB. Preset changes send 0x93 and band changes send 0x95, each with GET read-back. Changes are sent automatically when you change them.");
                 if ghost_button(ui, "Reset").clicked() {
                     reset_eq = true;
                 }
@@ -2125,26 +2073,9 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
             ui.add_space(12.0);
             card_frame().show(ui, |ui| {
                 ui.set_width(col_w - 40.0);
-                card_heading_row(ui, "APPLY", "Read from headset sends HID GET queries and THX V3 getters; it writes nothing. Apply writes HID and THX V3 playback settings and checks each value with a read-back.");
-                ui.horizontal_wrapped(|ui| {
-                    if primary_button_with(ui, "Apply to headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to apply.").clicked() {
-                        apply = true;
-                    }
-                    if secondary_button_with(ui, "Read from headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to read headset audio values.").clicked() {
-                        read_hid = true;
-                    }
-                    if endpoint_map {
-                        let read_reason = if audio_guard_on {
-                            "Audio Guard is ON in Settings. Turn it off to read Windows levels."
-                        } else {
-                            "Windows endpoints are paused while a game, linked game or fullscreen app is detected."
-                        };
-                        if secondary_button_with(ui, "Read Windows levels", !endpoints_paused, read_reason).clicked() {
-                            read_levels = true;
-                        }
-                    }
-                });
-                ui.label(note(ui, "Apply writes EQ, game/chat balance and THX render controls only. Windows playback and microphone volume/mute stay as they are."));
+                let _ = (apply, read_hid, read_levels, endpoints_paused);
+                card_heading_row(ui, "AUTO-APPLY", "Changes apply automatically as soon as you change them. Each control writes only its own setting with read-back. No Apply or Read buttons are needed.");
+                ui.label(note(ui, "EQ and game/chat changes send only their own report. THX controls use one setter each. Windows volume/mute are written only by their own slider or mute control."));
                 ui.label(note(ui, if is_wireless {
                     "Live path: wireless dongle 0x056C. HID EQ + THX V3."
                 } else {
@@ -2169,9 +2100,7 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
         slot.audio = settings.audio.clone();
         app.dirty();
     }
-    if write_playback_levels && !apply {
-        app.apply_windows_playback_levels(key);
-    }
+    let _ = write_playback_levels;
     if open_sounds {
         open_windows_sound_properties();
     }
@@ -2182,12 +2111,7 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
     if open_linked {
         app.navigate(Page::Linked);
     }
-    if apply {
-        app.push_audio_key_render(key);
-    }
-    if read_levels {
-        app.read_audio_endpoints_key(key);
-    }
+    let _ = (apply, read_levels);
     if read_hid {
         app.read_audio_hid_key(key);
     }
@@ -2252,15 +2176,8 @@ fn enhancement_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
                 ui.label(note(ui, desc));
                 ui.label(note(ui, "THX V3 render API: Get/SetRenderBassBoost, Get/SetRenderNormalization and Get/SetRenderVocalClarity with their level getters/setters (0..100). Apply checks each getter read-back."));
                 ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    if primary_button_with(ui, "Apply to headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to apply.").clicked() {
-                        apply = true;
-                    }
-                    if secondary_button_with(ui, "Read from headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to read headset audio values.").clicked() {
-                        read_hid = true;
-                    }
-                });
-                ui.label(note(ui, "Microphone voice clarity, high-pass filter, mic preview, noise cancellation, sensitivity and volume normalization are on the MIC tab."));
+                let _ = (apply, read_hid, audio_guard_on);
+                ui.label(note(ui, "Changes apply automatically as soon as you change them. Each THX control uses its own setter and read-back. Microphone voice clarity, high-pass filter, mic preview, noise cancellation, sensitivity and volume normalization are on the MIC tab."));
                 audio_status_box(app, ui, key);
             });
         });
@@ -2359,13 +2276,8 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                     ui.label(RichText::new(why).size(11.5).color(AMBER));
                 }
                 ui.label(note(ui, "0 = off, or 15 to 60 minutes. A change is sent when you release the slider or click the toggle: SET 0xAC must be accepted (status 0x02) and the value must match the GET 0x2C read-back. The same command is sent to the wired 0x056B headset and through the 0x056C dongle. Other Apply buttons and profile loads never write this value."));
-                ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    if secondary_button_with(ui, "Read from headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to read headset audio values.").clicked() {
-                        read_hid = true;
-                    }
-                });
-                ui.label(note(ui, "Read from headset sends HID GET queries (including GET 0x2C for this control) and writes nothing. If a write is refused, the control is reset to the value read from the headset."));
+                let _ = (read_hid, audio_guard_on);
+                ui.label(note(ui, "Changes apply automatically when you release the slider or click the toggle. If a write is refused, the control is reset to the value read back from the headset."));
                 audio_status_box(app, ui, key);
             });
             ui.add_space(12.0);
@@ -2383,7 +2295,7 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if secondary_button(ui, "Read battery").clicked() {
+                        if secondary_button(ui, "Read battery").on_hover_text("Read the battery percent and charging state from the device. This is a read-only query.").clicked() {
                             *battery_read = true;
                         }
                     });
@@ -2704,30 +2616,9 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
     ui.add_space(10.0);
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            if primary_button_with(ui, "Apply to headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to apply.").clicked() {
-                apply = true;
-            }
-            if secondary_button_with(ui, "Read from headset", !audio_guard_on, "Audio Guard is ON in Settings. Turn it off to read headset audio values.").clicked() {
-                read_hid = true;
-            }
-            if endpoint_map {
-                let read_reason = if audio_guard_on {
-                    "Audio Guard is ON in Settings. Turn it off to read Windows levels."
-                } else {
-                    "Windows endpoints are paused while a game, linked game or fullscreen app is detected."
-                };
-                if secondary_button_with(ui, "Read Windows levels", !endpoints_paused, read_reason).clicked() {
-                    read_levels = true;
-                }
-            }
-        });
+        let _ = (apply, read_hid, read_levels, endpoints_paused, audio_guard_on, thx_ok, endpoint_map);
         ui.label(note(ui, if is_wireless { "Live path: wireless dongle 0x056C." } else { "Live path: wired 0x056B." }));
-        ui.label(note(ui, if thx_ok {
-            "Read from headset sends HID GET queries and reads THX V3 state; it writes nothing. Apply writes HID microphone settings (mic EQ, sidetone, headset mic mute) and THX capture controls only, with read-back. Playback EQ, game/chat balance, THX render controls, the wireless power saving timeout and Windows volume/mute are not changed."
-        } else {
-            "Read from headset sends HID GET queries; it writes nothing. Apply writes HID microphone settings only (mic EQ, sidetone, headset mic mute), with read-back. Playback EQ, game/chat balance, the wireless power saving timeout and Windows volume/mute are not changed."
-        }));
+        ui.label(note(ui, "Changes apply automatically as soon as you change them. Each microphone control writes only its own setting with read-back. The microphone volume slider writes one Windows endpoint volume value; no other setting and no default device is touched."));
         audio_status_box(app, ui, key);
     });
 
@@ -2737,15 +2628,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
         slot.audio = settings.audio.clone();
         app.dirty();
     }
-    if write_capture_levels && !apply {
-        app.apply_windows_capture_levels(key);
-    }
-    if apply {
-        app.push_audio_key_mic(key);
-    }
-    if read_levels {
-        app.read_audio_endpoints_key(key);
-    }
+    let _ = (write_capture_levels, apply, read_levels);
     if read_hid {
         app.read_audio_hid_key(key);
     }

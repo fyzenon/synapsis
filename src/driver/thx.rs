@@ -154,6 +154,46 @@ pub fn apply_kraken_thx_spatial_only(pid: u16, audio: &AudioSettings) -> Result<
     imp::apply(pid, audio, true, false, true)
 }
 
+/// One THX control. Each variant writes only its own setter and reads back only that value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThxSetting {
+    Spatial,
+    BassBoost,
+    BassBoostLevel,
+    RenderNormalization,
+    RenderNormalizationLevel,
+    VoiceClarity,
+    VoiceClarityLevel,
+    MicClarity,
+    MicClarityLevel,
+    Highpass,
+    HighpassHz,
+    Preview,
+    NoiseReduction,
+    NoiseReductionLevel,
+    MicNormalization,
+    MicNormalizationLevel,
+    VoiceGate,
+    VoiceGateLevel,
+}
+
+impl ThxSetting {
+    pub fn is_capture(self) -> bool {
+        matches!(
+            self,
+            Self::MicClarity | Self::MicClarityLevel | Self::Highpass | Self::HighpassHz | Self::Preview
+                | Self::NoiseReduction | Self::NoiseReductionLevel | Self::MicNormalization | Self::MicNormalizationLevel
+                | Self::VoiceGate | Self::VoiceGateLevel
+        )
+    }
+}
+
+/// Write one THX control and read it back. No other THX control is touched. A capture control
+/// binds the capture endpoint only if it is not already bound; render controls never bind it.
+pub fn apply_kraken_thx_setting(pid: u16, audio: &AudioSettings, setting: ThxSetting) -> Result<String, String> {
+    imp::apply_one(pid, audio, setting)
+}
+
 /// Release the THX V3 device binding and unload the native library before process exit.
 pub fn shutdown() {
     imp::shutdown()
@@ -168,6 +208,10 @@ mod imp {
     }
 
     pub fn apply(_pid: u16, _audio: &AudioSettings, _apply_render: bool, _apply_capture: bool, _spatial_only: bool) -> Result<String, String> {
+        Err("THX V3 native API is only available on Windows.".into())
+    }
+
+    pub fn apply_one(_pid: u16, _audio: &AudioSettings, _setting: ThxSetting) -> Result<String, String> {
         Err("THX V3 native API is only available on Windows.".into())
     }
 
@@ -444,21 +488,28 @@ mod imp {
             let mut guard = global_lock.lock().map_err(|_| "THX V3 API lock is poisoned.".to_string())?;
             let cid = std::ffi::CString::new(ids.container_id.clone()).map_err(|_| "THX container id contains a NUL byte.".to_string())?;
             let entry = guard.as_mut().map_err(|err| err.clone())?;
-            if !unsafe { (entry.api.device_initialize)(cid.as_ptr()) } {
-                return Err(format!("THX DeviceInitialize returned false for container {}.", ids.container_id));
-            }
-            entry.initialized.insert(ids.container_id.clone());
-            if bind_capture {
-                let capture = std::ffi::CString::new(ids.capture_id.clone()).map_err(|_| "THX capture endpoint id contains a NUL byte.".to_string())?;
-                let key = (ids.container_id.clone(), ids.capture_id.clone());
-                let ok = unsafe { (entry.api.set_capture_device)(cid.as_ptr(), capture.as_ptr()) };
-                if !ok && !entry.capture_bound.contains(&key) {
-                    return Err(format!(
-                        "THX SetCaptureDevice returned false for container {} and capture endpoint {}.",
-                        ids.container_id, ids.capture_id
-                    ));
+            // Initialize each container once per process. Calling DeviceInitialize again on every
+            // settings change re-initialized the capture path and made Windows/headset play the
+            // "mic on" chime. The DLL keeps the binding for the whole process.
+            if !entry.initialized.contains(&ids.container_id) {
+                if !unsafe { (entry.api.device_initialize)(cid.as_ptr()) } {
+                    return Err(format!("THX DeviceInitialize returned false for container {}.", ids.container_id));
                 }
-                entry.capture_bound.insert(key);
+                entry.initialized.insert(ids.container_id.clone());
+            }
+            if bind_capture {
+                let key = (ids.container_id.clone(), ids.capture_id.clone());
+                if !entry.capture_bound.contains(&key) {
+                    let capture = std::ffi::CString::new(ids.capture_id.clone()).map_err(|_| "THX capture endpoint id contains a NUL byte.".to_string())?;
+                    let ok = unsafe { (entry.api.set_capture_device)(cid.as_ptr(), capture.as_ptr()) };
+                    if !ok {
+                        return Err(format!(
+                            "THX SetCaptureDevice returned false for container {} and capture endpoint {}.",
+                            ids.container_id, ids.capture_id
+                        ));
+                    }
+                    entry.capture_bound.insert(key);
+                }
             }
             Ok(Self {
                 _com,
@@ -522,6 +573,146 @@ mod imp {
                 unsafe { (self.api.get_clarity_level)(self.cid.as_ptr()) }.clamp(0, 100),
             )
         }
+    }
+
+    pub fn apply_one(pid: u16, audio: &AudioSettings, setting: ThxSetting) -> Result<String, String> {
+        let dev = Device::open(pid, setting.is_capture())?;
+        let cid = dev.cid.as_ptr();
+        let api = &dev.api;
+        let mut errors: Vec<String> = Vec::new();
+        let mut label = String::new();
+        match setting {
+            ThxSetting::Spatial => {
+                let want = audio.spatial_audio;
+                if !unsafe { (api.set_spatial)(cid, i32::from(want)) } { errors.push("SetRenderSpatialProcessing returned false".into()); }
+                let got = unsafe { (api.get_spatial)(cid) };
+                if got != want { errors.push(format!("THX Spatial Audio read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("THX Spatial Audio {}", on_off(want));
+            }
+            ThxSetting::BassBoost => {
+                let want = audio.bass_boost;
+                if !unsafe { (api.set_bass)(cid, i32::from(want)) } { errors.push("SetRenderBassBoost returned false".into()); }
+                let got = unsafe { (api.get_bass)(cid) };
+                if got != want { errors.push(format!("bass boost read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("bass boost {}", on_off(want));
+            }
+            ThxSetting::BassBoostLevel => {
+                let want = i32::from(audio.bass_boost_level.clamp(0, 100));
+                if !unsafe { (api.set_bass_level)(cid, want) } { errors.push("SetRenderBassBoostLevel returned false".into()); }
+                let got = unsafe { (api.get_bass_level)(cid) };
+                if got != want { errors.push(format!("bass boost level read-back {got}, expected {want}")); }
+                label = format!("bass boost level {want}/100");
+            }
+            ThxSetting::RenderNormalization => {
+                let want = audio.sound_normalization;
+                if !unsafe { (api.set_render_norm)(cid, i32::from(want)) } { errors.push("SetRenderNormalization returned false".into()); }
+                let got = unsafe { (api.get_render_norm)(cid) };
+                if got != want { errors.push(format!("sound normalization read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("sound normalization {}", on_off(want));
+            }
+            ThxSetting::RenderNormalizationLevel => {
+                let want = i32::from(audio.sound_normalization_level.clamp(0, 100));
+                if !unsafe { (api.set_render_norm_level)(cid, want) } { errors.push("SetRenderNormalizationLevel returned false".into()); }
+                let got = unsafe { (api.get_render_norm_level)(cid) };
+                if got != want { errors.push(format!("sound normalization level read-back {got}, expected {want}")); }
+                label = format!("sound normalization level {want}/100");
+            }
+            ThxSetting::VoiceClarity => {
+                let want = audio.voice_clarity;
+                if !unsafe { (api.set_clarity)(cid, i32::from(want)) } { errors.push("SetRenderVocalClarity returned false".into()); }
+                let got = unsafe { (api.get_clarity)(cid) };
+                if got != want { errors.push(format!("voice clarity read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("voice clarity {}", on_off(want));
+            }
+            ThxSetting::VoiceClarityLevel => {
+                let want = i32::from(audio.voice_clarity_level.clamp(0, 100));
+                if !unsafe { (api.set_clarity_level)(cid, want) } { errors.push("SetRenderVocalClarityLevel returned false".into()); }
+                let got = unsafe { (api.get_clarity_level)(cid) };
+                if got != want { errors.push(format!("voice clarity level read-back {got}, expected {want}")); }
+                label = format!("voice clarity level {want}/100");
+            }
+            ThxSetting::MicClarity => {
+                let want = audio.mic_voice_clarity;
+                if !unsafe { (api.set_mic_clarity)(cid, i32::from(want)) } { errors.push("SetCaptureVocalClarity returned false".into()); }
+                let got = unsafe { (api.get_mic_clarity)(cid) };
+                if got != want { errors.push(format!("mic voice clarity read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("mic voice clarity {}", on_off(want));
+            }
+            ThxSetting::MicClarityLevel => {
+                let want = i32::from(audio.mic_voice_clarity_level.clamp(0, 100));
+                if !unsafe { (api.set_mic_clarity_level)(cid, want) } { errors.push("SetCaptureVocalClarityLevel returned false".into()); }
+                let got = unsafe { (api.get_mic_clarity_level)(cid) };
+                if got != want { errors.push(format!("mic voice clarity level read-back {got}, expected {want}")); }
+                label = format!("mic voice clarity level {want}/100");
+            }
+            ThxSetting::Highpass => {
+                let want = audio.mic_highpass_filter;
+                if !unsafe { (api.set_highpass)(cid, i32::from(want)) } { errors.push("SetCaptureHighpass returned false".into()); }
+                let got = unsafe { (api.get_highpass)(cid) };
+                if got != want { errors.push(format!("mic high-pass read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("mic high-pass {}", on_off(want));
+            }
+            ThxSetting::HighpassHz => {
+                let want = f32::from(audio.mic_highpass_hz.clamp(20, 400));
+                if !unsafe { (api.set_highpass_hz)(cid, want) } { errors.push("SetCaptureHighpassLevel returned false".into()); }
+                let got = unsafe { (api.get_highpass_hz)(cid) };
+                if (got - want).abs() > 0.5 { errors.push(format!("mic high-pass frequency read-back {got:.1} Hz, expected {want:.0} Hz")); }
+                label = format!("mic high-pass frequency {want:.0} Hz");
+            }
+            ThxSetting::Preview => {
+                let want = audio.mic_preview;
+                if !unsafe { (api.set_preview)(cid, i32::from(want)) } { errors.push("SetCapturePreview returned false".into()); }
+                let got = unsafe { (api.get_preview)(cid) };
+                if got != want { errors.push(format!("mic preview read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("mic preview {}", on_off(want));
+            }
+            ThxSetting::NoiseReduction => {
+                let want = audio.mic_ambient_noise_reduction;
+                if !unsafe { (api.set_nr)(cid, i32::from(want)) } { errors.push("SetCaptureNoiseReduction returned false".into()); }
+                let got = unsafe { (api.get_nr)(cid) };
+                if got != want { errors.push(format!("mic noise cancellation read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("mic noise cancellation {}", on_off(want));
+            }
+            ThxSetting::NoiseReductionLevel => {
+                let want = noise_reduction_ui_to_thx(audio.mic_anr_level.clamp(10, 100));
+                if !unsafe { (api.set_nr_level)(cid, want) } { errors.push("SetCaptureNoiseReductionLevel returned false".into()); }
+                let got = unsafe { (api.get_nr_level)(cid) };
+                if got != want { errors.push(format!("mic noise cancellation level read-back {got}, expected {want}")); }
+                label = format!("mic noise cancellation level {}/100", audio.mic_anr_level);
+            }
+            ThxSetting::MicNormalization => {
+                let want = audio.mic_volume_normalization;
+                if !unsafe { (api.set_norm)(cid, i32::from(want)) } { errors.push("SetCaptureNormalization returned false".into()); }
+                let got = unsafe { (api.get_norm)(cid) };
+                if got != want { errors.push(format!("mic volume normalization read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("mic volume normalization {}", on_off(want));
+            }
+            ThxSetting::MicNormalizationLevel => {
+                let want = i32::from(audio.mic_volume_normalization_level.clamp(10, 100));
+                if !unsafe { (api.set_norm_level)(cid, want) } { errors.push("SetCaptureNormalizationLevel returned false".into()); }
+                let got = unsafe { (api.get_norm_level)(cid) };
+                if got != want { errors.push(format!("mic volume normalization level read-back {got}, expected {want}")); }
+                label = format!("mic volume normalization level {want}/100");
+            }
+            ThxSetting::VoiceGate => {
+                let want = audio.mic_sensitivity_enabled;
+                if !unsafe { (api.set_gate)(cid, i32::from(want)) } { errors.push("SetCaptureVoiceGate returned false".into()); }
+                let got = unsafe { (api.get_gate)(cid) };
+                if got != want { errors.push(format!("mic sensitivity voice gate read-back {}, expected {}", on_off(got), on_off(want))); }
+                label = format!("mic sensitivity voice gate {}", on_off(want));
+            }
+            ThxSetting::VoiceGateLevel => {
+                let want = sensitivity_to_db(audio.mic_sensitivity);
+                if !unsafe { (api.set_gate_db)(cid, want) } { errors.push("SetCaptureVoiceGateLevel returned false".into()); }
+                let got = unsafe { (api.get_gate_db)(cid) };
+                if (got - want).abs() > 0.05 { errors.push(format!("mic sensitivity level read-back {got:.1} dB, expected {want:.1} dB")); }
+                label = format!("mic sensitivity {}/5 ({want:.0} dB)", audio.mic_sensitivity);
+            }
+        }
+        if !errors.is_empty() {
+            return Err(format!("THX V3 API read-back failed: {}.", errors.join("; ")));
+        }
+        Ok(format!("THX V3 API {label} applied and read back; no other THX control was changed."))
     }
 
     pub fn read(pid: u16) -> Result<ThxState, String> {

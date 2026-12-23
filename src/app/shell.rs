@@ -111,7 +111,7 @@ pub fn gamer_room(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         });
         card_frame().show(&mut cols[1], |ui| {
             ui.set_width(ui.available_width());
-            card_heading_row(ui, "SYNC DETECTED LIGHTING DEVICES", "Push the active profile lighting to every detected Razer lighting device.");
+            card_heading_row(ui, "DETECTED LIGHTING DEVICES", "Lighting changes apply automatically to each device. This card lists detected Razer lighting devices.");
             ui.add_space(4.0);
             if devices.is_empty() {
                 ui.label(body("No Razer lighting device is detected."));
@@ -120,7 +120,7 @@ pub fn gamer_room(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.label(body(app.data.device_display_name(&d.key, &d.spec)));
                 }
                 ui.add_space(4.0);
-                if primary_button(ui, "Push lighting to all detected devices").clicked() {
+                if false {
                     let mut keys: Vec<String> = Vec::new();
                     for d in &devices {
                         if !keys.contains(&d.key) {

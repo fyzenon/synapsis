@@ -2406,6 +2406,292 @@ impl DriverEngine {
         Ok(format!("Brightness {}% queued.", settings.lighting.brightness))
     }
 
+    /// Set only the Kraken V4 EQ preset and read that value back.
+    pub fn set_kraken64_eq_preset(&mut self, spec: &DeviceSpec, value: u8, interface: Option<&HidInterface>, data: &AppData) -> Result<String, String> {
+        let label = match value { K64_EQ_GAME => "Kraken EQ preset Game", K64_EQ_MUSIC => "Kraken EQ preset Music", K64_EQ_MOVIE => "Kraken EQ preset Movie", K64_EQ_CUSTOM => "Kraken EQ preset Custom", _ => "Kraken EQ preset" };
+        self.k64_set_value(label, K64_CMD_SET_EQ_PRESET, value, interface, spec, data)?;
+        if self.safety.mode() == EngineMode::LiveArmed {
+            let rb = self.k64_query("Kraken read EQ preset", K64_CMD_GET_EQ_PRESET, interface, spec, data)?;
+            if rb.first().copied() != Some(value) {
+                return Err(format!("EQ preset read-back mismatch: read {:?}, expected 0x{value:02X}.", rb.first()));
+            }
+        }
+        Ok(format!("EQ preset 0x{value:02X} sent and read back."))
+    }
+
+    /// Set only the Kraken V4 custom 10-band EQ (selects Custom, sends the curve) and reads both back.
+    pub fn set_kraken64_eq_bands(&mut self, spec: &DeviceSpec, bands: [i8; 10], interface: Option<&HidInterface>, data: &AppData) -> Result<String, String> {
+        self.k64_set_value("Kraken EQ preset Custom", K64_CMD_SET_EQ_PRESET, K64_EQ_CUSTOM, interface, spec, data)?;
+        let seq = self.k64_next_seq();
+        let frame = k64_eq_frame(seq, k64_wireless_flag(spec.pid), &bands);
+        self.k64_send_set_frame("Kraken custom EQ", frame, K64_CMD_EDIT_EQ, interface, spec, data)?;
+        if self.safety.mode() == EngineMode::LiveArmed {
+            let preset = self.k64_query("Kraken read EQ preset", K64_CMD_GET_EQ_PRESET, interface, spec, data)?;
+            if preset.first().copied() != Some(K64_EQ_CUSTOM) {
+                return Err(format!("EQ preset read-back mismatch after custom curve: read {:?}, expected 0xFF.", preset.first()));
+            }
+            let raw = self.k64_query("Kraken read EQ bands", K64_CMD_GET_EQ_BANDS, interface, spec, data)?;
+            let got = k64_decode_eq_bands(&raw).ok_or_else(|| "EQ band read-back returned a short reply.".to_string())?;
+            let want: [f32; 10] = std::array::from_fn(|i| bands[i] as f32);
+            if !got.iter().zip(want.iter()).all(|(a, b)| (a - b).abs() < 0.01) {
+                return Err(format!("EQ band read-back mismatch: read {got:?}, expected {want:?}."));
+            }
+        }
+        Ok("Custom EQ curve sent and read back.".into())
+    }
+
+    pub fn set_kraken64_game_chat(&mut self, spec: &DeviceSpec, balance: u8, interface: Option<&HidInterface>, data: &AppData) -> Result<String, String> {
+        let balance = balance.min(20);
+        self.k64_set_value("Kraken game/chat balance", K64_CMD_SET_GAME_CHAT, balance, interface, spec, data)?;
+        if self.safety.mode() == EngineMode::LiveArmed {
+            let rb = self.k64_query("Kraken read game/chat balance", K64_CMD_GET_GAME_CHAT, interface, spec, data)?;
+            if rb.first().map(|b| (*b).min(20)) != Some(balance) {
+                return Err(format!("Game/chat balance read-back mismatch: read {:?}, expected {balance}.", rb.first()));
+            }
+        }
+        Ok(format!("Game/chat balance {balance}/20 sent and read back."))
+    }
+
+    pub fn set_kraken64_mic_eq(&mut self, spec: &DeviceSpec, code: u8, interface: Option<&HidInterface>, data: &AppData) -> Result<String, String> {
+        self.k64_set_value("Kraken mic EQ preset", K64_CMD_SET_MIC_EQ, code, interface, spec, data)?;
+        if self.safety.mode() == EngineMode::LiveArmed {
+            let rb = self.k64_query("Kraken read mic EQ preset", K64_CMD_GET_MIC_EQ, interface, spec, data)?;
+            if rb.first().copied() != Some(code) {
+                return Err(format!("Mic EQ read-back mismatch: read {:?}, expected 0x{code:02X}.", rb.first()));
+            }
+        }
+        Ok(format!("Mic EQ preset 0x{code:02X} sent and read back."))
+    }
+
+    pub fn set_kraken64_sidetone_enable(&mut self, spec: &DeviceSpec, on: bool, interface: Option<&HidInterface>, data: &AppData) -> Result<String, String> {
+        self.k64_set_value("Kraken sidetone enable", K64_CMD_SET_SIDETONE_ENABLE, u8::from(on), interface, spec, data)?;
+        if self.safety.mode() == EngineMode::LiveArmed {
+            let rb = self.k64_query("Kraken read sidetone enable", K64_CMD_GET_SIDETONE_ENABLE, interface, spec, data)?;
+            if rb.first().map(|b| *b != 0) != Some(on) {
+                return Err(format!("Sidetone enable read-back mismatch: read {:?}, expected {on}.", rb.first()));
+            }
+        }
+        Ok(format!("Sidetone {} sent and read back.", if on { "on" } else { "off" }))
+    }
+
+    pub fn set_kraken64_sidetone_level(&mut self, spec: &DeviceSpec, percent: u8, interface: Option<&HidInterface>, data: &AppData) -> Result<String, String> {
+        let level = ((percent.min(100) as u16 * 15 + 50) / 100) as u8;
+        self.k64_set_value("Kraken sidetone level", K64_CMD_SET_SIDETONE_LEVEL, level, interface, spec, data)?;
+        if self.safety.mode() == EngineMode::LiveArmed {
+            let rb = self.k64_query("Kraken read sidetone level", K64_CMD_GET_SIDETONE_LEVEL, interface, spec, data)?;
+            if rb.first().map(|b| (*b).min(15)) != Some(level) {
+                return Err(format!("Sidetone level read-back mismatch: read {:?}, expected {level}.", rb.first()));
+            }
+        }
+        Ok(format!("Sidetone level {level}/15 sent and read back."))
+    }
+
+    pub fn set_kraken64_mic_mute(&mut self, spec: &DeviceSpec, muted: bool, interface: Option<&HidInterface>, data: &AppData) -> Result<String, String> {
+        self.k64_set_value("Kraken headset mic mute", K64_CMD_SET_MIC_MUTE, u8::from(muted), interface, spec, data)?;
+        if self.safety.mode() == EngineMode::LiveArmed {
+            let rb = self.k64_query("Kraken read headset mic mute", K64_CMD_GET_MIC_MUTE, interface, spec, data)?;
+            if rb.first().map(|b| *b == 1) != Some(muted) {
+                return Err(format!("Headset mic mute read-back mismatch: read {:?}, expected {muted}.", rb.first()));
+            }
+        }
+        Ok(format!("Headset mic mute {} sent and read back.", if muted { "on" } else { "off" }))
+    }
+
+    /// Send only the lighting effect (no brightness command). Used when the effect or the
+    /// lighting on/off state changes; a brightness-only change uses `apply_brightness`.
+    pub fn apply_lighting_effect(&mut self, spec: &DeviceSpec, settings: &DeviceSettings, interface: Option<&HidInterface>, data: &AppData) -> Result<String, String> {
+        let kb_mouse = is_keyboard_or_mouse(spec);
+        if kb_mouse {
+            confirmed_lighting(spec)?;
+        } else if !spec.capabilities.lighting {
+            return Err(format!("{} has no Chroma lighting capability in the catalog.", spec.name));
+        }
+        if self.safety.mode() == EngineMode::LiveArmed {
+            if let Some(reason) = self.block_reason(Some(spec), data) {
+                return Err(reason.label());
+            }
+        }
+        let lighting = &settings.lighting;
+        let effect = &lighting.effect;
+        let off = !lighting.enabled || effect.kind == EffectKind::Off;
+        if k64_pid_supported(spec.pid) {
+            let iface_path = interface.map(|i| i.device_path.as_str());
+            self.stop_kraken_stream_for(spec.pid, iface_path, "the effect changed");
+            let n = spec.mesh_zones().clamp(1, 15);
+            let colors: Vec<Rgb> = if off { vec![[0, 0, 0]; n] } else { let frame = quick_frame(spec, effect, lighting.brightness, 0.0); (0..n).map(|i| frame.get(i).copied().unwrap_or([0, 0, 0])).collect() };
+            let res: Result<String, String> = (|| {
+                let reports = self.k64_send_color_frame("Kraken direct frame", if off { "Kraken static effect (off)" } else { "Kraken static effect" }, spec, &colors, interface, data, 255)?;
+                if off {
+                    return Ok(format!("Lighting off sent ({reports} reports); brightness was not changed."));
+                }
+                let streams = k64_effect_streams(effect.kind) && k64_uses_wired_session(spec.pid) && self.safety.mode() == EngineMode::LiveArmed;
+                if streams {
+                    self.k64_start_stream(spec, effect, lighting.brightness, interface);
+                    Ok(format!("{} effect sent ({reports} reports); streaming on the held session. Brightness was not changed.", effect.kind.label()))
+                } else {
+                    Ok(format!("{} effect sent ({reports} reports); brightness was not changed.", effect.kind.label()))
+                }
+            })();
+            if res.is_err() {
+                self.k64_reset_session_on_error(interface);
+            }
+            return res;
+        }
+        let tx = self.tx_for(spec.pid);
+        let mut sent = 0usize;
+        if kb_mouse {
+            let f = device_facts(spec).ok_or_else(|| format!("No public OpenRazer lighting facts for {} in this build. Nothing was sent.", spec.name))?;
+            let l = confirmed_lighting(spec)?;
+            if off {
+                if f.effects & openrazer_facts::FX_OFF == 0 {
+                    return Err(format!("OpenRazer lists no lighting-off command for {}. No lighting command was sent.", spec.name));
+                }
+                let off_spec = EffectSpec::preset(EffectKind::Off);
+                let report = if l.extended { set_effect_extended(tx, VARSTORE, l.led_id, &off_spec)? } else { set_effect_standard(tx, &off_spec)? };
+                self.send_report("Lighting off", report, interface, Some(spec), data)?;
+                return Ok("Lighting off sent (1 report); brightness was not changed.".into());
+            }
+            let software_effect = effect.kind.is_software_rendered();
+            let required = effect_bit(effect.kind);
+            if f.effects & required == 0 {
+                return Err(if software_effect {
+                    format!("OpenRazer lists no static base colour command for software effects on {}. No lighting command was sent.", spec.name)
+                } else {
+                    format!("OpenRazer lists no {} effect command for {}. No lighting command was sent.", effect.kind.label(), spec.name)
+                });
+            }
+            let (label, chosen) = if software_effect {
+                let base = EffectSpec { kind: EffectKind::Static, params: EffectParams { color1: effect.params.color1, ..effect.params.clone() } };
+                ("Static base for software effect", base)
+            } else if l.extended { ("Extended matrix effect", effect.clone()) } else { ("Standard matrix effect", effect.clone()) };
+            let report = if l.extended { set_effect_extended(tx, VARSTORE, l.led_id, &chosen)? } else { set_effect_standard(tx, &chosen)? };
+            self.send_report(label, report, interface, Some(spec), data)?;
+            sent += 1;
+            return Ok(format!("{} effect sent ({sent} report); brightness was not changed.", effect.kind.label()));
+        }
+        let (var_store, led_id) = extended_target(spec);
+        let use_extended = uses_extended_matrix(spec);
+        if off {
+            let report = if use_extended { set_effect_extended(tx, var_store, led_id, &EffectSpec::preset(EffectKind::Off))? } else { set_effect_standard(tx, &EffectSpec::preset(EffectKind::Off))? };
+            self.send_report("Lighting off", report, interface, Some(spec), data)?;
+            return Ok("Lighting off sent (1 report); brightness was not changed.".into());
+        }
+        let software_effect = effect.kind.is_software_rendered();
+        if software_effect || !use_extended {
+            if software_effect && use_extended {
+                self.send_report("Select custom frame effect", set_effect_extended(tx, 0, 0, effect)?, interface, Some(spec), data)?;
+                let frame = quick_frame(spec, effect, 100, 0.0);
+                for (i, report) in custom_frame_reports(tx, spec, &frame)?.into_iter().enumerate() {
+                    self.send_report(&format!("Custom frame row {i}"), report, interface, Some(spec), data)?;
+                    sent += 1;
+                }
+                sent += 1;
+            } else if software_effect {
+                let base = EffectSpec { kind: EffectKind::Static, params: EffectParams { color1: effect.params.color1, ..effect.params.clone() } };
+                let report = if use_extended { set_effect_extended(tx, var_store, led_id, &base)? } else { set_effect_standard(tx, &base)? };
+                self.send_report("Static base for software effect", report, interface, Some(spec), data)?;
+                sent += 1;
+            } else {
+                self.send_report("Standard matrix effect", set_effect_standard(tx, effect)?, interface, Some(spec), data)?;
+                sent += 1;
+            }
+        } else {
+            self.send_report("Extended matrix effect", set_effect_extended(tx, var_store, led_id, effect)?, interface, Some(spec), data)?;
+            sent += 1;
+        }
+        Ok(format!("{} effect sent ({sent} reports); brightness was not changed.", effect.kind.label()))
+    }
+
+    /// Send only the performance fields selected by the flags. Each field uses its own report
+    /// and its own validation, so one changed setting never rewrites another setting.
+    pub fn apply_performance_part(
+        &mut self,
+        spec: &DeviceSpec,
+        settings: &DeviceSettings,
+        interface: Option<&HidInterface>,
+        data: &AppData,
+        do_dpi: bool,
+        do_polling: bool,
+        do_idle: bool,
+        do_low_battery: bool,
+    ) -> Result<String, String> {
+        if k64_pid_supported(spec.pid) {
+            return Err("Kraken V4 performance fields stay in the profile. This build sends no DPI, polling or power wire commands to it.".into());
+        }
+        let caps = &spec.capabilities;
+        let perf = &settings.performance;
+        let kb_mouse = is_keyboard_or_mouse(spec);
+        let facts = if kb_mouse {
+            match device_facts(spec) {
+                Some(f) => Some(f),
+                None => return Err(format!("No public OpenRazer performance facts for {} in this build. Nothing was sent.", spec.name)),
+            }
+        } else { None };
+        if do_polling {
+            if let Some(pf) = facts.and_then(|f| f.poll) {
+                let _ = pf;
+                let hz = perf.polling_rate;
+                if !facts.map(|f| f.poll_rates.contains(&hz)).unwrap_or(false) {
+                    let rates = facts.map(|f| f.poll_rates.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                    return Err(format!("{} Hz is not a polling rate that OpenRazer lists for {} (listed: {} Hz). Nothing was sent.", hz, spec.name, rates));
+                }
+            }
+        }
+        let mut sent = 0usize;
+        let mut parts: Vec<String> = Vec::new();
+        let dpi_ok = do_dpi && caps.dpi && (!kb_mouse || facts.map(|f| f.dpi).unwrap_or(false));
+        if dpi_ok {
+            let tx = self.dpi_tx_for(spec);
+            let dpi_max = facts.map(|f| f.dpi_max as u32).filter(|m| *m >= 100).unwrap_or(50_000);
+            let stages: Vec<u32> = if perf.dpi_stages.is_empty() { vec![800, 1600, 3200].into_iter().map(|d| d.min(dpi_max)).collect() } else { perf.dpi_stages.iter().map(|d| (*d).clamp(100, dpi_max)).collect() };
+            let active_idx = perf.active_dpi_stage.min(stages.len() - 1);
+            let active = stages[active_idx];
+            let stages_ok = !kb_mouse || facts.map(|f| f.dpi_stages).unwrap_or(false);
+            if stages_ok {
+                self.send_report("Set DPI stages", set_dpi_stages(tx, VARSTORE, active_idx as u8 + 1, &stages)?, interface, Some(spec), data)?;
+                sent += 1;
+            }
+            self.send_report("Set DPI", set_dpi(tx, VARSTORE, active as u16, active as u16)?, interface, Some(spec), data)?;
+            sent += 1;
+            parts.push(format!("DPI {active} ({} stages)", stages.len()));
+        }
+        if do_polling {
+            if let Some(pf) = facts.and_then(|f| f.poll) {
+                let hz = perf.polling_rate;
+                let tx = self.poll_tx_for(spec);
+                let report = if pf.high { set_high_polling_rate(tx, hz)? } else { set_polling_rate(tx, hz)? };
+                self.send_report("Set polling rate", report, interface, Some(spec), data)?;
+                sent += 1;
+                parts.push(format!("polling {hz} Hz"));
+            } else if !kb_mouse && !caps.polling_rates.is_empty() {
+                let tx = self.tx_for(spec.pid);
+                let hz = perf.polling_rate;
+                let report = if uses_high_polling(spec) { set_high_polling_rate(tx, hz)? } else { set_polling_rate(tx, hz)? };
+                self.send_report("Set polling rate", report, interface, Some(spec), data)?;
+                sent += 1;
+                parts.push(format!("polling {hz} Hz"));
+            }
+        }
+        let idle_ok = do_idle && if kb_mouse { facts.map(|f| f.idle_time).unwrap_or(false) } else { caps.wireless };
+        if idle_ok {
+            let tx = self.tx_for(spec.pid);
+            self.send_report("Set idle time", set_idle_time(tx, perf.sleep_minutes.max(1) * 60)?, interface, Some(spec), data)?;
+            sent += 1;
+            parts.push(format!("idle {} min", perf.sleep_minutes.max(1)));
+        }
+        let low_ok = do_low_battery && if kb_mouse { facts.map(|f| f.low_battery).unwrap_or(false) } else { caps.battery };
+        if low_ok {
+            let tx = self.tx_for(spec.pid);
+            self.send_report("Set low battery threshold", set_low_battery_threshold(tx, perf.low_battery_threshold)?, interface, Some(spec), data)?;
+            sent += 1;
+            parts.push(format!("low battery {}%", perf.low_battery_threshold));
+        }
+        if sent == 0 {
+            return Err("This setting has no bus-writable command for this device.".into());
+        }
+        Ok(format!("Sent {} ({sent} report(s)).", parts.join(", ")))
+    }
+
     /// Push DPI, polling rate and power changes. Other switches are stored per profile.
     pub fn apply_performance(
         &mut self,

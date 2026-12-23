@@ -178,6 +178,64 @@ mod imp {
         Ok((read_percent, read_mute))
     }
 
+    /// Write only the volume scalar and read back only the volume scalar. Mute is not touched;
+    /// no default device is changed and no other endpoint is opened.
+    fn write_volume_only(dev: &IMMDevice, percent: u8) -> Result<u8, String> {
+        let vol = endpoint_volume(dev)?;
+        let percent = percent.min(100);
+        unsafe { vol.SetMasterVolumeLevelScalar(f32::from(percent) / 100.0, std::ptr::null()) }.map_err(|e| format!("SetMasterVolumeLevelScalar failed: {e}"))?;
+        let scalar = unsafe { vol.GetMasterVolumeLevelScalar() }.map_err(|e| format!("GetMasterVolumeLevelScalar failed: {e}"))?;
+        let read = scalar.clamp(0.0, 1.0).mul_add(100.0, 0.5).floor() as u8;
+        if read != percent {
+            return Err(format!("Windows endpoint read-back mismatch: read {read}% but wrote {percent}%."));
+        }
+        Ok(read)
+    }
+
+    /// Write only the mute flag and read back only the mute flag. Volume is not touched.
+    fn write_mute_only(dev: &IMMDevice, mute: bool) -> Result<bool, String> {
+        let vol = endpoint_volume(dev)?;
+        unsafe { vol.SetMute(BOOL::from(mute), std::ptr::null()) }.map_err(|e| format!("SetMute failed: {e}"))?;
+        let read = unsafe { vol.GetMute() }.map_err(|e| format!("GetMute failed: {e}"))?.as_bool();
+        if read != mute {
+            return Err(format!("Windows endpoint read-back mismatch: read mute {} but wrote {}.", read, mute));
+        }
+        Ok(read)
+    }
+
+    fn endpoint_single(pid: u16, capture: bool, volume: Option<u8>, mute: Option<bool>) -> Result<String, String> {
+        if !endpoint_pid_supported(pid) {
+            return Err(UNSUPPORTED_PID.into());
+        }
+        with_enumerator(|en| {
+            let (dev, name) = if capture {
+                find_endpoint(en, eCapture, true, pid)?.ok_or_else(|| "No active Razer Kraken V4 capture endpoint was found.".to_string())?
+            } else {
+                find_endpoint(en, eRender, false, pid)?.ok_or_else(|| "No active Razer Kraken V4 playback endpoint was found.".to_string())?
+            };
+            let side = if capture { "microphone" } else { "playback" };
+            match (volume, mute) {
+                (Some(percent), None) => {
+                    let v = write_volume_only(&dev, percent)?;
+                    Ok(format!("Windows {side} volume set to {v}% and read back on '{name}'. Only the volume was written."))
+                }
+                (None, Some(m)) => {
+                    let m = write_mute_only(&dev, m)?;
+                    Ok(format!("Windows {side} mute set to {m} and read back on '{name}'. Only mute was written."))
+                }
+                _ => Err("Single-setting write needs exactly one of volume or mute.".into()),
+            }
+        })
+    }
+
+    pub fn apply_single_volume(pid: u16, capture: bool, percent: u8) -> Result<String, String> {
+        endpoint_single(pid, capture, Some(percent), None)
+    }
+
+    pub fn apply_single_mute(pid: u16, capture: bool, mute: bool) -> Result<String, String> {
+        endpoint_single(pid, capture, None, Some(mute))
+    }
+
     fn with_enumerator<T>(f: impl FnOnce(&IMMDeviceEnumerator) -> Result<T, String>) -> Result<T, String> {
         let _com = com_init()?;
         let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }.map_err(|e| format!("MMDeviceEnumerator failed: {e}"))?;
@@ -339,6 +397,14 @@ mod imp {
         Err("Windows audio endpoints are not available on this platform.".into())
     }
 
+    pub fn apply_single_volume(_pid: u16, _capture: bool, _percent: u8) -> Result<String, String> {
+        Err("Windows audio endpoints are not available on this platform.".into())
+    }
+
+    pub fn apply_single_mute(_pid: u16, _capture: bool, _mute: bool) -> Result<String, String> {
+        Err("Windows audio endpoints are not available on this platform.".into())
+    }
+
     pub fn thx_endpoints(pid: u16) -> Result<super::ThxEndpointIds, String> {
         if !endpoint_pid_supported(pid) {
             return Err(UNSUPPORTED_PID.into());
@@ -366,6 +432,18 @@ pub fn apply_kraken_render(pid: u16, render_volume: u8, render_mute: bool) -> Re
 /// Write only the Windows capture endpoint (microphone volume and mute).
 pub fn apply_kraken_capture(pid: u16, capture_volume: u8, capture_mute: bool) -> Result<String, String> {
     imp::apply_capture(pid, capture_volume, capture_mute)
+}
+
+/// Write one Windows endpoint value only: capture volume (`capture = true`) or playback volume.
+/// A single SetMasterVolumeLevelScalar call plus volume read-back; mute is not touched, no
+/// default device is changed and no other endpoint is opened.
+pub fn apply_kraken_volume_only(pid: u16, capture: bool, percent: u8) -> Result<String, String> {
+    imp::apply_single_volume(pid, capture, percent)
+}
+
+/// Write one Windows endpoint mute flag only with mute read-back. Volume is not touched.
+pub fn apply_kraken_mute_only(pid: u16, capture: bool, mute: bool) -> Result<String, String> {
+    imp::apply_single_mute(pid, capture, mute)
 }
 
 /// Resolve the Kraken V4 audio endpoint container id and render/capture endpoint ids for THX.

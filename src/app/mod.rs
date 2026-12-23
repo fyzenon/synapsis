@@ -22,7 +22,7 @@ mod visualizer;
 mod theme;
 mod widgets;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
@@ -824,6 +824,18 @@ pub struct SynapsisApp {
     razer_warning_dismissed_for: Vec<(String, u32)>,
     /// Third-party apps that control lighting through the Razer Chroma SDK now.
     pub chroma_apps: Vec<crate::driver::platform::ChromaSdkApp>,
+    /// Last settings that were auto-applied or loaded per device key. A settings change is
+    /// found by comparing the active profile with this snapshot.
+    pub auto_snapshots: HashMap<String, DeviceSettings>,
+    /// When each device's last coalesced auto write was sent.
+    pub auto_last_send: HashMap<String, Instant>,
+    /// Pending trailing auto write time for each device key (coalescing while dragging).
+    auto_due: HashMap<String, Instant>,
+    /// Last Logitech onboard memory result: (device key, ok, message).
+    pub onboard_status: Option<(String, bool, String)>,
+    /// Last Studio data signature that was auto-sent and when it was sent.
+    studio_auto_sig: Option<String>,
+    studio_auto_last: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1133,6 +1145,12 @@ impl SynapsisApp {
             dongle_probe_rx: None,
             dongle_probe_gen: 0,
             last_dongle_check: Instant::now(),
+            auto_snapshots: HashMap::new(),
+            auto_last_send: HashMap::new(),
+            auto_due: HashMap::new(),
+            onboard_status: None,
+            studio_auto_sig: None,
+            studio_auto_last: None,
             window_state,
             window_dirty: false,
             window_last_save: Instant::now(),
@@ -1733,8 +1751,295 @@ impl SynapsisApp {
                 self.audio_status = None;
             }
         }
+        // Start the auto-apply snapshot from the saved profile. Nothing is sent on startup or
+        // hotplug: only a later settings change creates a difference and a write.
+        self.auto_snapshots.clear();
+        self.auto_due.clear();
+        for d in self.listed_devices() {
+            let s = self.data.settings_for_device_ref(&d.key, &d.spec);
+            self.auto_snapshots.insert(d.key.clone(), s);
+        }
         self.start_dongle_link_probe();
     }
+
+    /// Forget the auto-apply differences for one device after a programmatic apply or read, so
+    /// no automatic write is sent for values that were just loaded from the profile or device.
+    pub fn reset_auto_snapshot(&mut self, key: &str) {
+        if let Some(d) = self.listed_devices().into_iter().find(|d| d.key == key) {
+            let s = self.data.settings_for_device_ref(key, &d.spec);
+            self.auto_snapshots.insert(key.to_string(), s);
+            self.auto_due.remove(key);
+        }
+    }
+
+    /// Coalesced auto-apply. Changed settings are sent at most once per 140 ms per device; the
+    /// final value always arrives because a pending trailing write is scheduled at the end of
+    /// the interval. Each changed field uses its own single-setting write.
+    fn poll_auto_apply(&mut self, now: Instant) {
+        const AUTO_INTERVAL_MS: u64 = 140;
+        for dev in self.listed_devices() {
+            let key = dev.key.clone();
+            let spec = dev.spec.clone();
+            if !self.auto_snapshots.contains_key(&key) {
+                let s = self.data.settings_for_device_ref(&key, &spec);
+                self.auto_snapshots.insert(key.clone(), s);
+                continue;
+            }
+            let old = self.auto_snapshots.get(&key).cloned().unwrap_or_default();
+            let new = self.data.settings_for_device_ref(&key, &spec);
+            if old == new {
+                self.auto_due.remove(&key);
+                continue;
+            }
+            let ready_at = match self.auto_last_send.get(&key) {
+                Some(last) if now.duration_since(*last) < Duration::from_millis(AUTO_INTERVAL_MS) => {
+                    *last + Duration::from_millis(AUTO_INTERVAL_MS)
+                }
+                _ => now,
+            };
+            if now < ready_at {
+                self.auto_due.insert(key.clone(), ready_at);
+                continue;
+            }
+            self.auto_due.remove(&key);
+            self.auto_last_send.insert(key.clone(), now);
+            let results = self.auto_send_diff(&dev, &old, &new);
+            self.auto_snapshots.insert(key.clone(), new);
+            for res in results {
+                match res {
+                    Ok(msg) => {
+                        self.engine.log(LogLevel::Info, format!("{}: auto-applied: {msg}", spec.name));
+                    }
+                    Err(err) => {
+                        let text = if err.starts_with(&spec.name) { err } else { format!("{}: {err}", spec.name) };
+                        self.engine.log(LogLevel::Warn, format!("Auto-apply failed: {text}"));
+                        self.audio_status = Some((key.clone(), false, text.clone()));
+                        self.err(text);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Send only the fields that differ between two settings snapshots. Returns one result per
+    /// field group written; each call inside uses a single-setting engine write with read-back.
+    fn auto_send_diff(&mut self, dev: &RuntimeDevice, old: &DeviceSettings, new: &DeviceSettings) -> Vec<Result<String, String>> {
+        let key = dev.key.clone();
+        let spec = dev.spec.clone();
+        let iface = self.interface_for(&key);
+        let mut out: Vec<Result<String, String>> = Vec::new();
+        let payload = self.data.clone();
+
+        // RedDragon standard HID keyboard LEDs.
+        if spec.brand == Brand::RedDragon {
+            if old.keyboard_leds != new.keyboard_leds && spec.capabilities.standard_leds {
+                let Some(path) = dev.interface_path().map(|s| s.to_string()) else {
+                    out.push(Err("No HID interface path for the LED report.".into()));
+                    return out;
+                };
+                if let Some(reason) = self.live_write_disable_reason(&key, &spec) {
+                    out.push(Err(reason));
+                } else {
+                    out.push(crate::driver::brands::write_standard_leds(&path, spec.vendor_id, new.keyboard_leds));
+                }
+            }
+            return out;
+        }
+
+        // Logitech HID++ live DPI and report rate (onboard mode is handled below when present).
+        if spec.brand == Brand::Logitech {
+            let ld = dev.brand_data.as_ref().and_then(|b| b.logitech.clone());
+            let Some(ld) = ld else {
+                return out;
+            };
+            let Some(path) = dev.interface_path().map(|s| s.to_string()) else {
+                return out;
+            };
+            let old_dpi = old.performance.current_dpi();
+            let new_dpi = new.performance.current_dpi();
+            let dpi_changed = old.performance.dpi_stages != new.performance.dpi_stages || old_dpi != new_dpi;
+            let rate_changed = old.performance.polling_rate != new.performance.polling_rate;
+            if let Some(reason) = self.live_write_disable_reason(&key, &spec) {
+                if dpi_changed || rate_changed {
+                    out.push(Err(reason));
+                }
+                return out;
+            }
+            if dpi_changed && spec.capabilities.dpi {
+                out.push(crate::driver::brands::logitech_set_dpi(&path, &ld, new_dpi));
+            }
+            if rate_changed && !spec.capabilities.polling_rates.is_empty() {
+                out.push(crate::driver::brands::logitech_set_polling(&path, &ld, new.performance.polling_rate));
+            }
+            return out;
+        }
+
+        // ---- Razer ----------------------------------------------------------
+        let lighting_changed = old.lighting.enabled != new.lighting.enabled || old.lighting.effect != new.lighting.effect;
+        let brightness_changed = old.lighting.brightness != new.lighting.brightness;
+        if spec.capabilities.lighting && (lighting_changed || brightness_changed) {
+            if let Some(reason) = self.chroma_takeover_reason() {
+                out.push(Err(reason));
+            } else {
+                if lighting_changed {
+                    out.push(self.engine.apply_lighting_effect(&spec, new, iface.as_ref(), &payload));
+                }
+                if brightness_changed {
+                    out.push(self.engine.apply_brightness(&spec, new, iface.as_ref(), &payload));
+                }
+            }
+        }
+
+        let a_old = &old.audio;
+        let a_new = &new.audio;
+        let k64 = driver::k64_pid_supported(spec.pid);
+        let audio_changed = a_old.eq_preset != a_new.eq_preset
+            || a_old.eq_bands != a_new.eq_bands
+            || a_old.game_chat_hw != a_new.game_chat_hw
+            || a_old.mic_eq_mode != a_new.mic_eq_mode
+            || a_old.mic_muted_hw != a_new.mic_muted_hw
+            || a_old.mic_sidetone != a_new.mic_sidetone
+            || a_old.mic_sidetone_level != a_new.mic_sidetone_level;
+        if k64 && audio_changed {
+            if payload.settings.audio_guard {
+                out.push(Err("Audio Guard is ON. Turn it off in Settings to change headset audio.".into()));
+            } else {
+                if a_old.eq_preset != a_new.eq_preset {
+                    let code = match a_new.eq_preset { EqPreset::Game => driver::K64_EQ_GAME, EqPreset::Music => driver::K64_EQ_MUSIC, EqPreset::Movie => driver::K64_EQ_MOVIE, EqPreset::Custom => driver::K64_EQ_CUSTOM };
+                    out.push(self.engine.set_kraken64_eq_preset(&spec, code, iface.as_ref(), &payload));
+                }
+                if a_old.eq_bands != a_new.eq_bands && a_new.eq_preset == EqPreset::Custom {
+                    let bands: [i8; 10] = std::array::from_fn(|i| a_new.eq_bands.get(i).copied().unwrap_or(0.0).round().clamp(-12.0, 12.0) as i8);
+                    out.push(self.engine.set_kraken64_eq_bands(&spec, bands, iface.as_ref(), &payload));
+                }
+                if a_old.game_chat_hw != a_new.game_chat_hw {
+                    out.push(self.engine.set_kraken64_game_chat(&spec, a_new.game_chat_hw, iface.as_ref(), &payload));
+                }
+                if a_old.mic_eq_mode != a_new.mic_eq_mode {
+                    let code = match a_new.mic_eq_mode { MicEqMode::MicBoost => driver::K64_MIC_EQ_BOOST, MicEqMode::Broadcast => driver::K64_MIC_EQ_BROADCAST, MicEqMode::Conference => driver::K64_MIC_EQ_CONFERENCE };
+                    out.push(self.engine.set_kraken64_mic_eq(&spec, code, iface.as_ref(), &payload));
+                }
+                if a_old.mic_muted_hw != a_new.mic_muted_hw {
+                    out.push(self.engine.set_kraken64_mic_mute(&spec, a_new.mic_muted_hw, iface.as_ref(), &payload));
+                }
+                if a_old.mic_sidetone != a_new.mic_sidetone {
+                    out.push(self.engine.set_kraken64_sidetone_enable(&spec, a_new.mic_sidetone, iface.as_ref(), &payload));
+                }
+                if a_old.mic_sidetone_level != a_new.mic_sidetone_level {
+                    out.push(self.engine.set_kraken64_sidetone_level(&spec, a_new.mic_sidetone_level, iface.as_ref(), &payload));
+                }
+            }
+        }
+
+        // THX V3 single-setting writes: each control has its own setter and read-back, and the
+        // THX device is initialized once per process (no reinitialization, no chime).
+        if driver::thx::thx_supported_pid(spec.pid) {
+            use driver::thx::ThxSetting;
+            let mut thx = |changed: bool, setting: ThxSetting, out: &mut Vec<Result<String, String>>| {
+                if changed {
+                    out.push(driver::thx::apply_kraken_thx_setting(spec.pid, a_new, setting));
+                }
+            };
+            if a_old.spatial_audio != a_new.spatial_audio {
+                if a_new.spatial_audio {
+                    out.push(self.engine.set_kraken64_speaker_eq_status(&spec, false, iface.as_ref(), &payload));
+                }
+                                out.push(driver::thx::apply_kraken_thx_setting(spec.pid, a_new, ThxSetting::Spatial));
+                if a_new.spatial_audio {
+                    out.push(self.engine.set_kraken64_speaker_eq_status(&spec, false, iface.as_ref(), &payload));
+                }
+                } else {
+                // Spatial was not changed, so the firmware speaker EQ status pre-clear is skipped;
+                // all other THX controls are independent single-setting writes.
+            }
+            thx(a_old.bass_boost != a_new.bass_boost, ThxSetting::BassBoost, &mut out);
+            thx(a_old.bass_boost_level != a_new.bass_boost_level, ThxSetting::BassBoostLevel, &mut out);
+            thx(a_old.sound_normalization != a_new.sound_normalization, ThxSetting::RenderNormalization, &mut out);
+            thx(a_old.sound_normalization_level != a_new.sound_normalization_level, ThxSetting::RenderNormalizationLevel, &mut out);
+            thx(a_old.voice_clarity != a_new.voice_clarity, ThxSetting::VoiceClarity, &mut out);
+            thx(a_old.voice_clarity_level != a_new.voice_clarity_level, ThxSetting::VoiceClarityLevel, &mut out);
+            thx(a_old.mic_voice_clarity != a_new.mic_voice_clarity, ThxSetting::MicClarity, &mut out);
+            thx(a_old.mic_voice_clarity_level != a_new.mic_voice_clarity_level, ThxSetting::MicClarityLevel, &mut out);
+            thx(a_old.mic_highpass_filter != a_new.mic_highpass_filter, ThxSetting::Highpass, &mut out);
+            thx(a_old.mic_highpass_hz != a_new.mic_highpass_hz, ThxSetting::HighpassHz, &mut out);
+            thx(a_old.mic_preview != a_new.mic_preview, ThxSetting::Preview, &mut out);
+            thx(a_old.mic_ambient_noise_reduction != a_new.mic_ambient_noise_reduction, ThxSetting::NoiseReduction, &mut out);
+            thx(a_old.mic_anr_level != a_new.mic_anr_level, ThxSetting::NoiseReductionLevel, &mut out);
+            thx(a_old.mic_volume_normalization != a_new.mic_volume_normalization, ThxSetting::MicNormalization, &mut out);
+            thx(a_old.mic_volume_normalization_level != a_new.mic_volume_normalization_level, ThxSetting::MicNormalizationLevel, &mut out);
+            thx(a_old.mic_sensitivity_enabled != a_new.mic_sensitivity_enabled, ThxSetting::VoiceGate, &mut out);
+            thx(a_old.mic_sensitivity != a_new.mic_sensitivity, ThxSetting::VoiceGateLevel, &mut out);
+        }
+
+        // Windows endpoints: one setting per write, read back only that value. The guard is
+        // checked before any endpoint is opened.
+        if k64 {
+            let block = self.engine.audio_endpoint_block(&self.data);
+            let mut one_ep = |capture: bool, what: &str, write: &dyn Fn() -> Result<String, String>, out: &mut Vec<Result<String, String>>| {
+                if let Some(reason) = &block {
+                    out.push(Err(format!("Windows {} level was not written: {reason}", if capture { "microphone" } else { "playback" })));
+                } else {
+                    out.push(write().map_err(|e| format!("{what}: {e}")));
+                }
+            };
+            if a_old.master_volume != a_new.master_volume {
+                one_ep(false, "Playback volume", &|| crate::driver::audio_endpoints::apply_kraken_volume_only(spec.pid, false, a_new.master_volume), &mut out);
+            }
+            if a_old.master_muted != a_new.master_muted {
+                one_ep(false, "Playback mute", &|| crate::driver::audio_endpoints::apply_kraken_mute_only(spec.pid, false, a_new.master_muted), &mut out);
+            }
+            if a_old.mic_volume != a_new.mic_volume {
+                one_ep(true, "Microphone volume", &|| crate::driver::audio_endpoints::apply_kraken_volume_only(spec.pid, true, a_new.mic_volume), &mut out);
+            }
+            if a_old.mic_muted != a_new.mic_muted {
+                one_ep(true, "Microphone mute", &|| crate::driver::audio_endpoints::apply_kraken_mute_only(spec.pid, true, a_new.mic_muted), &mut out);
+            }
+            if a_old.wireless_timeout_min != a_new.wireless_timeout_min {
+                let minutes = a_new.wireless_timeout_min;
+                let res = if payload.settings.audio_guard {
+                    Err("Audio Guard is ON. The wireless power saving timeout was not sent.".to_string())
+                } else {
+                    self.engine.set_kraken64_wireless_timeout(&spec, minutes, iface.as_ref(), &payload).map(|m| format!("{m} (timeout {})", if minutes == 0 { "off".into() } else { format!("{minutes} min") }))
+                };
+                if res.is_err() {
+                    let reset = if payload.settings.audio_guard { old.audio.wireless_timeout_min } else {
+                        self.engine.read_kraken64_wireless_timeout(&spec, iface.as_ref(), &payload).unwrap_or(old.audio.wireless_timeout_min)
+                    };
+                    let slot = self.data.settings_for_device(&key, &spec);
+                    slot.audio.wireless_timeout_min = reset;
+                    self.auto_snapshots.entry(key.clone()).and_modify(|s| s.audio.wireless_timeout_min = reset);
+                    self.dirty();
+                }
+                out.push(res);
+            }
+        }
+
+        // Performance fields: each field group sends only its own report.
+        let p_old = &old.performance;
+        let p_new = &new.performance;
+        let dpi_changed = p_old.dpi_stages != p_new.dpi_stages || p_old.active_dpi_stage != p_new.active_dpi_stage;
+        let poll_changed = p_old.polling_rate != p_new.polling_rate;
+        let idle_changed = p_old.sleep_minutes != p_new.sleep_minutes;
+        let low_changed = p_old.low_battery_threshold != p_new.low_battery_threshold;
+        if dpi_changed || poll_changed || idle_changed || low_changed {
+            out.push(self.engine.apply_performance_part(&spec, new, iface.as_ref(), &payload, dpi_changed, poll_changed, idle_changed, low_changed));
+        }
+
+        // Controls: send only the binding that changed.
+        for (i, new_b) in new.controls.iter().enumerate() {
+            let Some(old_b) = old.controls.get(i) else { continue };
+            if old_b.id != new_b.id || (old_b.action == new_b.action && old_b.hypershift == new_b.hypershift) {
+                continue;
+            }
+            if new_b.hardware_code == 0 || new_b.action == MappingAction::Default || new_b.locked {
+                continue;
+            }
+            out.push(self.engine.apply_mapping(&spec, new_b, 1, false, new, None, iface.as_ref(), &payload));
+        }
+        out
+    }
+
+
 
     /// Start a read-only dongle link probe for the detected 0x056C dongle when none is in flight.
     /// Guard checks run on the UI thread; the HID exchange runs on a worker thread so a missing
@@ -4144,6 +4449,44 @@ const STARTUP_WARMUP_SECS: u64 = 3;
 /// Live previews animate smoothly for this long after real pointer or keyboard input.
 const INPUT_BOOST_MS: u64 = 1500;
 
+/// Studio auto-push: the composite frame follows edits while the Studio page is open.
+/// Frames are coalesced to one every 220 ms and the final frame always arrives.
+fn poll_studio_auto(app: &mut SynapsisApp, now: Instant) {
+    if app.page != Page::Studio {
+        return;
+    }
+    let target = app.studio_target.clone();
+    let Some(dev) = app.device(&target).cloned() else { return };
+    if app.studio_push_disable_reason(&target, &dev.spec).is_some() {
+        return;
+    }
+    let sig = format!("{:?}|{}", app.data.studio, target);
+    if app.studio_auto_sig.as_deref() == Some(sig.as_str()) {
+        return;
+    }
+    const STUDIO_INTERVAL_MS: u64 = 220;
+    if let Some(last) = app.studio_auto_last {
+        if now.duration_since(last) < Duration::from_millis(STUDIO_INTERVAL_MS) {
+            return;
+        }
+    }
+    app.studio_auto_sig = Some(sig);
+    app.studio_auto_last = Some(now);
+    let iface = app.interface_for(&target);
+    let payload = app.data.clone();
+    match app.engine.apply_studio(&dev.spec, &app.data.studio, iface.as_ref(), &payload) {
+        Ok(msg) => {
+            app.studio_frames_pushed = app.studio_frames_pushed.saturating_add(1);
+            app.engine.log(LogLevel::Info, format!("{}: Studio frame auto-sent: {msg}", dev.spec.name));
+        }
+        Err(err) => {
+            let text = format!("{}: Studio frame auto-send failed: {err}", dev.spec.name);
+            app.engine.log(LogLevel::Warn, text.clone());
+            app.err(text);
+        }
+    }
+}
+
 impl eframe::App for SynapsisApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = Instant::now();
@@ -4368,6 +4711,14 @@ impl eframe::App for SynapsisApp {
         }
         self.store.maybe_autosave(&self.data);
         self.handle_input(ctx);
+        // Coalesced auto-apply of changed settings (leading and trailing write per device).
+        self.poll_auto_apply(now);
+        // Keep a wake-up while a trailing auto-apply write is pending.
+        if !self.auto_due.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(60));
+        }
+        // Auto-push the Studio composite frame when it changes and the target can take frames.
+        poll_studio_auto(self, now);
 
         self.render_toolbar(ctx);
         self.render_sidebar(ctx);

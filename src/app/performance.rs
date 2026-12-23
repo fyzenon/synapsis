@@ -159,10 +159,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.add_space(12.0);
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
-        card_heading_row(ui, "PERFORMANCE SETTINGS · HOW TO PUSH", "Open a device from the sidebar or My Devices, choose the PERFORMANCE tab when the device has DPI or polling controls, then press Push performance. Kraken V4 headsets have no performance tab (the tab is hidden by the probe rule).");
+        card_heading_row(ui, "PERFORMANCE SETTINGS · AUTO-APPLY", "Open a device from the sidebar or My Devices and choose the PERFORMANCE tab when the device has DPI or polling controls. Changes apply to the device automatically. Kraken V4 headsets have no performance tab (the tab is hidden by the probe rule).");
         ui.add_space(4.0);
         ui.label(body(
-            "Open a device from the sidebar or My Devices, choose the PERFORMANCE tab when the device has DPI or polling controls, then press Push performance. Kraken V4 headsets have no performance tab (the tab is hidden by the probe rule).",
+            "Open a device from the sidebar or My Devices, choose the PERFORMANCE tab when the device has DPI or polling controls. Changes apply automatically to the device. Kraken V4 headsets have no performance tab (the tab is hidden by the probe rule).",
         ));
     });
 }
