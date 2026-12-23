@@ -13,7 +13,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::core::model::{Brand, Capabilities, DeviceCategory, DeviceSpec, LayoutKind};
+use crate::core::model::{
+    hid_key_usage_name, media_usage_name, Brand, ButtonAction, Capabilities, DeviceCategory,
+    DeviceSpec, LayoutKind, MouseZoneEffect, MouseZoneLighting, RedDragonSettings, Rgb,
+};
 use crate::driver::platform::{self, HidCaps, HidInterface};
 
 pub const LOGITECH_VENDOR_ID: u16 = 0x046D;
@@ -108,8 +111,38 @@ pub const FEATURE_ADJUSTABLE_DPI: u16 = 0x2201;
 pub const FEATURE_REPORT_RATE: u16 = 0x8060;
 pub const FEATURE_EXT_REPORT_RATE: u16 = 0x8061;
 pub const FEATURE_RGB_EFFECTS: u16 = 0x8071;
+pub const FEATURE_COLOR_LED_EFFECTS: u16 = 0x8070;
 pub const FEATURE_ONBOARD_PROFILES: u16 = 0x8100;
 pub const FEATURE_REPROG_CONTROLS: u16 = 0x1B04;
+pub const FEATURE_BUTTON_SPY: u16 = 0x8110;
+
+/// RedDragon EVision vendor collection: usage page 0xFF1C, usage 0x0092, 64-byte reports.
+pub const EVISION_USAGE_PAGE: u16 = 0xFF1C;
+pub const EVISION_USAGE: u16 = 0x0092;
+/// EVision keyboard matrix has 126 LED/key entries (row * 21 + column).
+pub const EVISION_LED_COUNT: usize = 126;
+/// EVision lighting mode codes and their English names (RedDragon Lang0409 order).
+pub const REDDRAGON_MODES: &[(u8, &str)] = &[
+    (1, "Go with the stream"),
+    (2, "Clouds fly"),
+    (3, "Winding paths"),
+    (4, "The trial of light"),
+    (5, "Breathing"),
+    (6, "Normally on"),
+    (7, "Pass without trace"),
+    (8, "Ripple graff"),
+    (9, "Fast run without trace"),
+    (10, "Snow winter jasmine"),
+    (11, "Flowers blooming"),
+    (12, "Swift action"),
+    (13, "Hurricane"),
+    (14, "Accumulate"),
+    (15, "Digital Times"),
+    (16, "Both ways"),
+    (17, "Surmount"),
+    (18, "Fast and the Furious"),
+    (20, "Custom per-key"),
+];
 
 pub fn hidpp_long_request(device_index: u8, feature_index: u8, function: u8, params: &[u8; 16]) -> [u8; 20] {
     let mut req = [0u8; 20];
@@ -306,6 +339,75 @@ pub struct LogitechDevice {
     pub button_count: u8,
     pub kind: Option<DeviceCategory>,
     pub features: Vec<(u16, u8)>,
+    /// HID++ 0x8100 profile format (2 on the G502 HERO).
+    pub profile_format: u8,
+    /// True when the device answered the G-Shift / DPI-shift layout (0x8100 GetInfo layout 0x0A)
+    /// or an onboard profile stores G-Shift button entries.
+    pub has_gshift: bool,
+    pub has_dpi_shift: bool,
+    /// Current 0x8100 onboard mode: 1 = onboard, 2 = host/software.
+    pub onboard_mode: u8,
+    /// Current 0x8100 profile number (1-based).
+    pub current_profile: u8,
+    /// Lighting zones answered by COLOR_LED_EFFECTS 0x8070, with their effect IDs and current state.
+    pub lighting_zones: Vec<LogitechLightingZone>,
+    /// Parsed 0x8100 onboard profiles (one per directory slot).
+    pub onboard_data: Vec<LogitechProfile>,
+}
+
+/// One 0x8070 lighting zone: location 1 = primary/DPI indicator, location 2 = logo.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LogitechLightingZone {
+    pub index: u8,
+    /// Location code from getZoneInfo (1 = primary, 2 = logo on the G502 HERO).
+    pub location: u16,
+    /// Firmware effect IDs available on this zone (0 = off, 1 = fixed, 0x0A = breathing, 3 = cycle).
+    pub effects: Vec<u16>,
+    /// Effect state read from the zone at scan time, when the device answered.
+    pub current: Option<MouseZoneLighting>,
+}
+
+/// One parsed Logitech onboard profile from 0x8100 memory.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct LogitechProfile {
+    pub number: u8,
+    pub sector: u16,
+    pub enabled: bool,
+    pub valid_crc: bool,
+    pub name: String,
+    pub report_rate_hz: u16,
+    /// Five DPI slots from the profile; 0 = unused slot.
+    pub dpi_slots: Vec<u32>,
+    pub default_dpi_index: usize,
+    pub shift_dpi_index: usize,
+    pub buttons: Vec<ButtonAction>,
+    pub shifted_buttons: Vec<ButtonAction>,
+    /// Raw LED blocks 0 and 1 (11 bytes each).
+    pub led_blocks: Vec<[u8; 11]>,
+}
+
+/// RedDragon EVision keyboard state read over the vendor HID collection.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct RedDragonDevice {
+    pub evision: bool,
+    /// Index of the vendor interface path inside RuntimeDevice.interfaces.
+    pub vendor_interface: usize,
+    pub caps: Vec<u8>,
+    pub mode: u8,
+    pub brightness: u8,
+    pub speed: u8,
+    pub direction: u8,
+    pub multicolor: u8,
+    pub color: Rgb,
+    pub keys: Vec<Rgb>,
+    pub keys_table: Vec<[u8; 3]>,
+}
+
+pub fn is_reddragon_evision_interface(iface: &HidInterface) -> bool {
+    iface.usage_page == EVISION_USAGE_PAGE && iface.input_report_len >= 64 && iface.output_report_len >= 64
 }
 
 impl LogitechDevice {
@@ -322,6 +424,7 @@ pub struct BrandData {
     /// Real connection state text, for example "Connected (USB receiver, device 2)".
     pub connection: String,
     pub logitech: Option<LogitechDevice>,
+    pub reddragon: Option<RedDragonDevice>,
     pub usage_page: u16,
     pub usage: u16,
     pub input_report_len: u16,
@@ -384,9 +487,11 @@ pub fn probe_logitech(path: &str, device_index: u8, receiver: bool, product_hint
     let rr = have(FEATURE_REPORT_RATE);
     let err = have(FEATURE_EXT_REPORT_RATE);
     let rgb = have(FEATURE_RGB_EFFECTS);
+    let cled = have(FEATURE_COLOR_LED_EFFECTS);
     let onboard = have(FEATURE_ONBOARD_PROFILES);
     let reprog = have(FEATURE_REPROG_CONTROLS);
-    out.has_lighting_feature = rgb.is_some();
+    let spy = have(FEATURE_BUTTON_SPY);
+    out.has_lighting_feature = rgb.is_some() || cled.is_some();
 
     if let Some(idx) = fw {
         let zeros = [0u8; 16];
@@ -523,21 +628,62 @@ pub fn probe_logitech(path: &str, device_index: u8, receiver: bool, product_hint
             }
         }
     }
+    if let Some(idx) = cled {
+        probe_logitech_lighting(path, device_index, idx, &mut out);
+    }
+    if let Some(idx) = spy {
+        let zeros = [0u8; 16];
+        if let Ok(r) = hidpp_call(path, device_index, idx, 0, &zeros) {
+            out.button_count = r[0];
+        }
+    }
+    if let Some(idx) = reprog {
+        if out.button_count == 0 {
+            let zeros = [0u8; 16];
+            if let Ok(r) = hidpp_call(path, device_index, idx, 0, &zeros) {
+                out.button_count = r[0];
+            }
+        }
+    }
     if let Some(idx) = onboard {
         let zeros = [0u8; 16];
         if let Ok(r) = hidpp_call(path, device_index, idx, 0, &zeros) {
             out.onboard_profiles = r[3].min(16);
+            out.profile_format = r[1];
             let size = u16::from_be_bytes([r[7], r[8]]);
             out.onboard_sector_size = if size >= 16 { size } else { 0 };
+            out.has_gshift = r[9] == 0x0A;
+            let mut p = [0u8; 16];
+            if let Ok(mode) = hidpp_call(path, device_index, idx, 2, &p) {
+                out.onboard_mode = mode[0];
+            }
+            if let Ok(cur) = hidpp_call(path, device_index, idx, 4, &p) {
+                let n = u16::from_be_bytes([cur[0], cur[1]]) as u8;
+                if n >= 1 && n <= out.onboard_profiles {
+                    out.current_profile = n;
+                }
+            }
         }
         if out.onboard_profiles > 0 {
             out.onboard_usable = onboard_profiles_verified(path, &out);
-        }
-    }
-    if let Some(idx) = reprog {
-        let zeros = [0u8; 16];
-        if let Ok(r) = hidpp_call(path, device_index, idx, 0, &zeros) {
-            out.button_count = r[0];
+            if out.onboard_usable {
+                if let Ok(profs) = logitech_read_profiles(path, &out) {
+                    for prof in &profs {
+                        if prof.valid_crc && prof.shifted_buttons.iter().any(|b| !matches!(b, ButtonAction::Disabled | ButtonAction::Raw(_))) {
+                            out.has_gshift = true;
+                        }
+                        if prof.valid_crc && prof.buttons.iter().any(|b| matches!(b, ButtonAction::DpiShift))
+                            || prof.shifted_buttons.iter().any(|b| matches!(b, ButtonAction::DpiShift))
+                        {
+                            out.has_dpi_shift = true;
+                        }
+                    }
+                    out.onboard_data = profs;
+                }
+            }
+            if out.current_profile == 0 {
+                out.current_profile = 1;
+            }
         }
     }
     let _ = product_hint;
@@ -569,6 +715,19 @@ pub fn logitech_set_dpi(path: &str, dev: &LogitechDevice, dpi: u32) -> Result<St
     Ok(format!("DPI {read} set and read back from the device."))
 }
 
+/// Read the live sensor DPI (ADJUSTABLE_DPI getSensorDpi, sensor 0).
+pub fn logitech_dpi_live(path: &str, dev: &LogitechDevice) -> Result<u32, String> {
+    let idx = hidpp_get_feature(path, dev.device_index, FEATURE_ADJUSTABLE_DPI)
+        .map_err(|e| format!("ADJUSTABLE_DPI feature lookup failed: {e}"))?;
+    if idx == 0 {
+        return Err("This Logitech device has no ADJUSTABLE_DPI feature.".into());
+    }
+    let mut q = [0u8; 16];
+    q[0] = 0;
+    let back = hidpp_call(path, dev.device_index, idx, 2, &q)?;
+    parse_dpi_2201(&back).ok_or_else(|| "DPI read-back returned an invalid value.".to_string())
+}
+
 /// CRC-16/CCITT-FALSE (init 0xFFFF, polynomial 0x1021) used by Logitech onboard memory sectors.
 pub fn onboard_crc16(data: &[u8]) -> u16 {
     let mut crc: u16 = 0xFFFF;
@@ -597,23 +756,23 @@ fn onboard_feature(path: &str, dev: &LogitechDevice) -> Result<u8, String> {
     Ok(idx)
 }
 
+/// HID++ 0x8100 readMemory (fn 5): params p[0]=sectorHi, p[1]=sectorLo, p[2]=offsetHi,
+/// p[3]=offsetLo. Each reply carries the 16 raw bytes at that offset (not shifted by a header).
 fn onboard_read_sector(path: &str, dev: &LogitechDevice, sector: u16) -> Result<Vec<u8>, String> {
     let idx = onboard_feature(path, dev)?;
-    let len = if dev.onboard_sector_size >= 16 { dev.onboard_sector_size } else { 255usize as u16 };
+    let len = if dev.onboard_sector_size >= 16 { dev.onboard_sector_size } else { 255 };
     let mut buf = vec![0u8; len as usize];
     let mut off: u16 = 0;
-    while off < len {
+    loop {
+        // The mouse rejects an offset past len - 16, so the last 16-byte read overlaps the
+        // previous packet (same clamp Logitech G HUB uses for a 255-byte sector).
         let ask = off.min(len - 16);
         let mut p = [0u8; 16];
-        p[0] = 0;
-        p[1] = (sector >> 8) as u8;
-        p[2] = sector as u8;
-        p[3] = (ask >> 8) as u8;
-        p[4] = ask as u8;
-        let r = hidpp_call(path, dev.device_index, idx, 5, &p).map_err(|e| format!("onboard memory read failed: {e}"))?;
-        if r.len() < 16 {
-            return Err("onboard memory read returned fewer than 16 bytes.".into());
-        }
+        p[0] = (sector >> 8) as u8;
+        p[1] = sector as u8;
+        p[2] = (ask >> 8) as u8;
+        p[3] = ask as u8;
+        let r = hidpp_call(path, dev.device_index, idx, 5, &p).map_err(|e| format!("onboard memory read failed (sector 0x{sector:04X}, offset {ask}): {e}"))?;
         buf[ask as usize..ask as usize + 16].copy_from_slice(&r[..16]);
         if ask + 16 >= len {
             break;
@@ -623,17 +782,18 @@ fn onboard_read_sector(path: &str, dev: &LogitechDevice, sector: u16) -> Result<
     Ok(buf)
 }
 
+/// HID++ 0x8100 writeMemory (fn 6 start, fn 7 data, fn 8 end). The offset is 0 and the
+/// length follows the 4-byte sector header. Data packets carry 16 bytes in p[0..16].
 fn onboard_write_sector(path: &str, dev: &LogitechDevice, sector: u16, data: &[u8]) -> Result<(), String> {
     let idx = onboard_feature(path, dev)?;
     let len = data.len() as u16;
     let mut p = [0u8; 16];
-    p[0] = 0;
-    p[1] = (sector >> 8) as u8;
-    p[2] = sector as u8;
+    p[0] = (sector >> 8) as u8;
+    p[1] = sector as u8;
+    p[2] = 0;
     p[3] = 0;
-    p[4] = 0;
-    p[5] = (len >> 8) as u8;
-    p[6] = len as u8;
+    p[4] = (len >> 8) as u8;
+    p[5] = len as u8;
     hidpp_call(path, dev.device_index, idx, 6, &p).map_err(|e| format!("onboard write start failed: {e}"))?;
     let mut off = 0usize;
     while off < data.len() {
@@ -646,6 +806,260 @@ fn onboard_write_sector(path: &str, dev: &LogitechDevice, sector: u16, data: &[u
     let zeros = [0u8; 16];
     hidpp_call(path, dev.device_index, idx, 8, &zeros).map_err(|e| format!("onboard write end failed: {e}"))?;
     Ok(())
+}
+
+fn decode_utf16le_name(bytes: &[u8]) -> String {
+    let mut units: Vec<u16> = Vec::new();
+    for pair in bytes.chunks_exact(2) {
+        let u = u16::from_le_bytes([pair[0], pair[1]]);
+        if u == 0 || u == 0xFFFF {
+            break;
+        }
+        units.push(u);
+    }
+    let s = String::from_utf16_lossy(&units);
+    s.trim_end_matches('\0').trim().to_string()
+}
+
+/// Parse one Logitech onboard profile sector (format 2 layout stored on the G502 HERO).
+/// Returns None when the buffer is too short. `valid_crc` tells whether the stored CRC matches.
+pub fn parse_logitech_profile(number: u8, sector: u16, enabled: bool, bytes: &[u8]) -> Option<LogitechProfile> {
+    if bytes.len() < 255 {
+        return None;
+    }
+    let len = bytes.len();
+    let stored = u16::from_be_bytes([bytes[len - 2], bytes[len - 1]]);
+    let valid_crc = stored == onboard_crc16(&bytes[..len - 2]);
+    let report_rate_hz = match bytes[0] {
+        1 => 1000,
+        2 => 500,
+        4 => 250,
+        8 => 125,
+        _ => 0,
+    };
+    let mut dpi_slots = Vec::new();
+    for i in 0..5usize {
+        dpi_slots.push(u16::from_le_bytes([bytes[3 + i * 2], bytes[4 + i * 2]]) as u32);
+    }
+    let mut buttons = Vec::new();
+    for i in 0..11usize {
+        let o = 32 + i * 4;
+        let mut b = [0u8; 4];
+        b.copy_from_slice(&bytes[o..o + 4]);
+        buttons.push(ButtonAction::decode(b));
+    }
+    let mut shifted_buttons = Vec::new();
+    for i in 0..11usize {
+        let o = 96 + i * 4;
+        let mut b = [0u8; 4];
+        b.copy_from_slice(&bytes[o..o + 4]);
+        shifted_buttons.push(ButtonAction::decode(b));
+    }
+    let mut led_blocks = Vec::new();
+    for o in [208usize, 219usize] {
+        let mut b = [0u8; 11];
+        b.copy_from_slice(&bytes[o..o + 11]);
+        led_blocks.push(b);
+    }
+    Some(LogitechProfile {
+        number,
+        sector,
+        enabled,
+        valid_crc,
+        name: decode_utf16le_name(&bytes[160..208]),
+        report_rate_hz,
+        dpi_slots,
+        default_dpi_index: (bytes[1] as usize).min(4),
+        shift_dpi_index: (bytes[2] as usize).min(4),
+        buttons,
+        shifted_buttons,
+        led_blocks,
+    })
+}
+
+/// Read one raw onboard sector with CRC verification. Used for backups and hardware tests.
+pub fn logitech_read_sector_bytes(path: &str, dev: &LogitechDevice, sector: u16) -> Result<Vec<u8>, String> {
+    let bytes = onboard_read_sector(path, dev, sector)?;
+    if bytes.len() >= 16 {
+        let stored = u16::from_be_bytes([bytes[bytes.len() - 2], bytes[bytes.len() - 1]]);
+        let calc = onboard_crc16(&bytes[..bytes.len() - 2]);
+        if stored != calc {
+            return Err(format!("Sector 0x{sector:04X} CRC mismatch: stored 0x{stored:04X}, calculated 0x{calc:04X}."));
+        }
+    }
+    Ok(bytes)
+}
+
+/// Write one raw onboard sector after checking its CRC and length, then verify the read-back.
+pub fn logitech_write_sector_bytes(path: &str, dev: &LogitechDevice, sector: u16, data: &[u8]) -> Result<(), String> {
+    let expect = if dev.onboard_sector_size >= 16 { dev.onboard_sector_size as usize } else { 255 };
+    if data.len() != expect || data.len() < 16 {
+        return Err(format!("Sector data length {} does not match the device sector size {expect}.", data.len()));
+    }
+    let stored = u16::from_be_bytes([data[data.len() - 2], data[data.len() - 1]]);
+    let calc = onboard_crc16(&data[..data.len() - 2]);
+    if stored != calc {
+        return Err(format!("Refusing to write sector 0x{sector:04X}: CRC 0x{stored:04X} does not match data 0x{calc:04X}."));
+    }
+    onboard_write_sector(path, dev, sector, data)?;
+    let back = onboard_read_sector(path, dev, sector)?;
+    if back != data {
+        return Err(format!("Sector 0x{sector:04X} read-back does not match the written data."));
+    }
+    Ok(())
+}
+
+/// Read every onboard profile listed in the sector directory. Disabled or empty entries are
+/// returned with valid_crc = false and no controls.
+pub fn logitech_read_profiles(path: &str, dev: &LogitechDevice) -> Result<Vec<LogitechProfile>, String> {
+    let dir = logitech_onboard_directory(path, dev)?;
+    let mut out = Vec::new();
+    for (number, sector, enabled) in dir {
+        if sector == 0 {
+            out.push(LogitechProfile { number, sector, enabled, ..Default::default() });
+            continue;
+        }
+        match onboard_read_sector(path, dev, sector) {
+            Ok(bytes) => {
+                let prof = parse_logitech_profile(number, sector, enabled, &bytes).unwrap_or_default();
+                out.push(prof);
+            }
+            Err(_) => out.push(LogitechProfile { number, sector, enabled, ..Default::default() }),
+        }
+    }
+    Ok(out)
+}
+
+/// Encode a lighting state into the 11-byte 0x8070 LED block stored in an onboard profile.
+/// Returns (effect ID, block): block[0] = effect ID, block[1..] = effect params p0..p9.
+pub fn encode_led_block(l: &MouseZoneLighting) -> [u8; 11] {
+    let mut b = [0u8; 11];
+    b[0] = (l.effect.id() & 0xFF) as u8;
+    match l.effect {
+        MouseZoneEffect::Off => {}
+        MouseZoneEffect::Static => {
+            b[1] = l.color[0];
+            b[2] = l.color[1];
+            b[3] = l.color[2];
+            b[4] = 0; // default ramp
+        }
+        MouseZoneEffect::Breathing => {
+            b[1] = l.color[0];
+            b[2] = l.color[1];
+            b[3] = l.color[2];
+            let p = l.period_ms.clamp(100, 20_000);
+            b[4] = (p >> 8) as u8;
+            b[5] = p as u8;
+            b[6] = 0; // waveform
+            b[7] = l.intensity.clamp(1, 100);
+        }
+        MouseZoneEffect::Cycle => {
+            let p = l.period_ms.clamp(100, 20_000);
+            b[6] = (p >> 8) as u8;
+            b[7] = p as u8;
+            b[8] = l.intensity.clamp(1, 100);
+        }
+    }
+    b
+}
+
+/// Parse an 11-byte 0x8070 LED block into a lighting state.
+pub fn parse_led_block(b: &[u8]) -> MouseZoneLighting {
+    let mut out = MouseZoneLighting::default();
+    if b.len() < 11 {
+        return out;
+    }
+    out.effect = match b[0] {
+        0x01 => MouseZoneEffect::Static,
+        0x0A => MouseZoneEffect::Breathing,
+        0x03 => MouseZoneEffect::Cycle,
+        _ => MouseZoneEffect::Off,
+    };
+    out.color = [b[1], b[2], b[3]];
+    out.period_ms = match out.effect {
+        MouseZoneEffect::Breathing => u16::from_be_bytes([b[4], b[5]]).clamp(100, 20_000),
+        MouseZoneEffect::Cycle => u16::from_be_bytes([b[6], b[7]]).clamp(100, 20_000),
+        _ => out.period_ms,
+    };
+    out.intensity = match out.effect {
+        MouseZoneEffect::Breathing => b[7].clamp(1, 100),
+        MouseZoneEffect::Cycle => b[8].clamp(1, 100),
+        _ => out.intensity,
+    };
+    out
+}
+
+/// Read the sections of COLOR_LED_EFFECTS 0x8070 that this app controls: zone list, effect IDs
+/// per zone and the live effect/colour of each zone. Only real answers are stored.
+fn probe_logitech_lighting(path: &str, device_index: u8, idx: u8, out: &mut LogitechDevice) {
+    let zeros = [0u8; 16];
+    let Ok(info) = hidpp_call(path, device_index, idx, 0, &zeros) else { return };
+    let zones = info[0].min(8);
+    for z in 0..zones {
+        let mut p = [0u8; 16];
+        p[0] = z;
+        let Ok(zi) = hidpp_call(path, device_index, idx, 1, &p) else { continue };
+        let location = u16::from_be_bytes([zi[1], zi[2]]);
+        let count = zi[3].min(12);
+        let mut effects = Vec::new();
+        for e in 0..count {
+            let mut q = [0u8; 16];
+            q[0] = z;
+            q[1] = e;
+            if let Ok(ei) = hidpp_call(path, device_index, idx, 2, &q) {
+                let id = u16::from_be_bytes([ei[2], ei[3]]);
+                if !effects.contains(&id) {
+                    effects.push(id);
+                }
+            }
+        }
+        let mut current = None;
+        let mut q = [0u8; 16];
+        q[0] = z;
+        q[1] = 0; // RAM source
+        if let Ok(cur) = hidpp_call(path, device_index, idx, 14, &q) {
+            let eff_idx = cur[1] as usize;
+            let id = if cur[0] == z { effects.get(eff_idx).copied().unwrap_or(0) } else { 0 };
+            let mut l = match id {
+                0x0001 => {
+                    let mut l = MouseZoneLighting { effect: MouseZoneEffect::Static, color: [cur[2], cur[3], cur[4]], ..MouseZoneLighting::default() };
+                    let mut c = [0u8; 16];
+                    c[0] = z;
+                    if let Ok(col) = hidpp_call(path, device_index, idx, 12, &c) {
+                        l.color = [col[1], col[2], col[3]];
+                    }
+                    l
+                }
+                0x000A => MouseZoneLighting {
+                    effect: MouseZoneEffect::Breathing,
+                    color: [cur[2], cur[3], cur[4]],
+                    period_ms: u16::from_be_bytes([cur[5], cur[6]]).clamp(100, 20_000),
+                    intensity: cur[8].clamp(1, 100),
+                },
+                0x0003 => MouseZoneLighting {
+                    effect: MouseZoneEffect::Cycle,
+                    period_ms: u16::from_be_bytes([cur[7], cur[8]]).clamp(100, 20_000),
+                    intensity: cur[9].clamp(1, 100),
+                    ..MouseZoneLighting::default()
+                },
+                _ => MouseZoneLighting { effect: MouseZoneEffect::Off, ..MouseZoneLighting::default() },
+            };
+            if l.intensity == 0 {
+                l.intensity = 100;
+            }
+            current = Some(l);
+        }
+        out.lighting_zones.push(LogitechLightingZone { index: z, location, effects, current });
+    }
+}
+
+fn onboarding_profile(dev: &LogitechDevice, number: u8) -> Option<&LogitechProfile> {
+    dev.onboard_data.iter().find(|p| p.number == number && p.valid_crc)
+}
+
+/// True when the profile has DPI stages, button entries or LED blocks that can be used.
+pub fn logitech_profile_ready(dev: &LogitechDevice, number: u8) -> bool {
+    onboarding_profile(dev, number).is_some() && dev.onboard_usable
 }
 
 /// Read-only safety check: read the directory and confirm at least one enabled profile sector
@@ -715,19 +1129,130 @@ pub fn logitech_set_onboard_mode(path: &str, dev: &LogitechDevice, onboard: bool
     Ok(if onboard { "Onboard mode is ON: settings stay on the device with Synapsis closed.".into() } else { "Software mode is ON: the device follows Synapsis live settings.".into() })
 }
 
-/// Switch the device to an onboard profile sector (0x8100 SetCurrentProfile).
+/// Switch the device to an onboard profile sector (0x8100 SetCurrentProfile) and read back the
+/// current profile number with GetCurrentProfile.
 pub fn logitech_set_current_profile(path: &str, dev: &LogitechDevice, sector: u16) -> Result<String, String> {
     let idx = onboard_feature(path, dev)?;
     let mut p = [0u8; 16];
     p[0] = (sector >> 8) as u8;
     p[1] = sector as u8;
     hidpp_call(path, dev.device_index, idx, 3, &p).map_err(|e| format!("setCurrentProfile failed: {e}"))?;
+    let dir = logitech_onboard_directory(path, dev)?;
+    if let Some((number, _, _)) = dir.iter().find(|(_, s, _)| *s == sector) {
+        let mut q = [0u8; 16];
+        let cur = hidpp_call(path, dev.device_index, idx, 4, &q).map_err(|e| format!("getCurrentProfile failed: {e}"))?;
+        let read = u16::from_be_bytes([cur[0], cur[1]]);
+        if read as u8 != *number {
+            return Err(format!("Current profile read-back mismatch: read {read}, wanted {number}."));
+        }
+        return Ok(format!("Profile {number} (sector 0x{sector:04X}) is active and read back from the device."));
+    }
     Ok(format!("Profile sector 0x{sector:04X} is active on the device."))
 }
 
-/// Write DPI stages, the active DPI stage and polling rate into one initialized onboard profile.
-/// Buttons and lighting are written only when the device exposes controls for them, which the
-/// current Logitech probe does not report. Reads the sector first and verifies the write-back.
+/// Set the active DPI index inside the current onboard profile (0x8100 fn 12) and read it back
+/// with fn 11.
+pub fn logitech_set_current_dpi_index(path: &str, dev: &LogitechDevice, index: u8) -> Result<String, String> {
+    let idx = onboard_feature(path, dev)?;
+    let mut p = [0u8; 16];
+    p[0] = index.min(4);
+    hidpp_call(path, dev.device_index, idx, 12, &p).map_err(|e| format!("setCurrentDpiIndex failed: {e}"))?;
+    let mut q = [0u8; 16];
+    q[0] = 0;
+    let r = hidpp_call(path, dev.device_index, idx, 11, &q).map_err(|e| format!("getCurrentDpiIndex failed: {e}"))?;
+    if r[0] != index.min(4) {
+        return Err(format!("Current DPI index read-back mismatch: read {}, wanted {}.", r[0], index.min(4)));
+    }
+    Ok(format!("Active DPI index {} set and read back.", r[0]))
+}
+
+/// Enable or disable an onboard profile directory entry (sector 0 byte 2 of the 4-byte entry)
+/// and verify the directory CRC and read-back. Refuses to disable the current profile.
+pub fn logitech_enable_profile(path: &str, dev: &LogitechDevice, number: u8, enable: bool) -> Result<String, String> {
+    let _ = onboard_feature(path, dev)?;
+    if number < 1 || number > dev.onboard_profiles {
+        return Err(format!("Onboard profile {number} does not exist."));
+    }
+    if !enable && dev.current_profile == number {
+        return Err(format!("Profile {number} is the current profile. Switch to another profile before disabling it."));
+    }
+    let mut dir = onboard_read_sector(path, dev, 0)?;
+    let len = dir.len();
+    if len < 16 {
+        return Err("Onboard directory sector is too small.".into());
+    }
+    let stored = u16::from_be_bytes([dir[len - 2], dir[len - 1]]);
+    if stored != onboard_crc16(&dir[..len - 2]) {
+        return Err("Onboard directory CRC is invalid; Synapsis will not change it.".into());
+    }
+    let o = (number as usize - 1) * 4;
+    let sector = u16::from_be_bytes([dir[o], dir[o + 1]]);
+    if sector == 0 || sector == 0xFFFF {
+        return Err(format!("Profile {number} has no sector assigned in the directory."));
+    }
+    dir[o + 2] = if enable { 1 } else { 0 };
+    let crc = onboard_crc16(&dir[..len - 2]);
+    dir[len - 2] = (crc >> 8) as u8;
+    dir[len - 1] = crc as u8;
+    onboard_write_sector(path, dev, 0, &dir)?;
+    let back = onboard_read_sector(path, dev, 0)?;
+    if back != dir {
+        return Err("Onboard directory read-back does not match the written data.".into());
+    }
+    Ok(format!("Onboard profile {number} {} and verified.", if enable { "enabled" } else { "disabled" }))
+}
+
+/// Rename one onboard profile (UTF-16LE name at bytes 160..207 of its sector; up to 24 UTF-16
+/// units, zero padded). Preserves every other byte, updates the CRC and verifies the read-back.
+pub fn logitech_rename_profile(path: &str, dev: &LogitechDevice, number: u8, name: &str) -> Result<String, String> {
+    let _ = onboard_feature(path, dev)?;
+    if number < 1 || number > dev.onboard_profiles {
+        return Err(format!("Onboard profile {number} does not exist."));
+    }
+    let dir = logitech_onboard_directory(path, dev)?;
+    let (_, sector, enabled) = dir
+        .iter()
+        .find(|(n, _, _)| *n == number)
+        .copied()
+        .ok_or_else(|| format!("Onboard profile {number} has no directory entry."))?;
+    if sector == 0 || !enabled {
+        return Err(format!("Onboard profile {number} is disabled or has no sector; enable it first."));
+    }
+    let mut buf = onboard_read_sector(path, dev, sector)?;
+    let len = buf.len();
+    if len < 208 {
+        return Err("Onboard sector is too small for a profile name.".into());
+    }
+    let stored = u16::from_be_bytes([buf[len - 2], buf[len - 1]]);
+    if stored != onboard_crc16(&buf[..len - 2]) {
+        return Err(format!("Onboard profile {number} has an invalid CRC; the name was not changed."));
+    }
+    let mut region = [0u8; 48];
+    let clean: String = name.trim().chars().filter(|c| !c.is_control()).take(23).collect();
+    for (i, u) in clean.encode_utf16().take(24).enumerate() {
+        let b = u.to_le_bytes();
+        region[i * 2] = b[0];
+        region[i * 2 + 1] = b[1];
+    }
+    buf[160..208].copy_from_slice(&region);
+    let crc = onboard_crc16(&buf[..len - 2]);
+    buf[len - 2] = (crc >> 8) as u8;
+    buf[len - 1] = crc as u8;
+    onboard_write_sector(path, dev, sector, &buf)?;
+    let back = onboard_read_sector(path, dev, sector)?;
+    if back != buf {
+        return Err(format!("Onboard profile {number} read-back does not match the renamed data."));
+    }
+    let parsed = parse_logitech_profile(number, sector, enabled, &back).ok_or("renamed profile could not be parsed")?;
+    if !parsed.valid_crc || parsed.name != clean {
+        return Err(format!("Onboard profile {number} name read-back mismatch: got '{}'.", parsed.name));
+    }
+    Ok(format!("Onboard profile {number} renamed to '{}' and read back.", if clean.is_empty() { "(empty)" } else { clean.as_str() }))
+}
+
+/// Write DPI stages, the active stage, DPI-shift stage, polling rate, both button layers and
+/// the two lighting-zone blocks into one initialized onboard profile. Reads the sector first,
+/// keeps all unmodified bytes, updates the CRC and verifies the write-back byte for byte.
 pub fn logitech_write_onboard_profile(path: &str, dev: &LogitechDevice, profile: u8, settings: &crate::core::model::DeviceSettings) -> Result<String, String> {
     let _ = onboard_feature(path, dev)?;
     let dir = logitech_onboard_directory(path, dev)?;
@@ -749,7 +1274,7 @@ pub fn logitech_write_onboard_profile(path: &str, dev: &LogitechDevice, profile:
     if stored != calc {
         return Err(format!("Onboard profile {profile} (sector 0x{sector:04X}) has an invalid CRC (stored 0x{stored:04X}, calculated 0x{calc:04X}). Synapsis will not overwrite it."));
     }
-    // Byte 0: report rate period in ms. Byte 1: default DPI index. Bytes 3..12: five DPI stages LE.
+    // Byte 0: report rate period in ms. Byte 1: default DPI index. Byte 2: DPI-shift index.
     match settings.performance.polling_rate {
         1000 => buf[0] = 1,
         500 => buf[0] = 2,
@@ -757,11 +1282,39 @@ pub fn logitech_write_onboard_profile(path: &str, dev: &LogitechDevice, profile:
         125 => buf[0] = 8,
         _ => {}
     }
-    buf[1] = settings.performance.active_dpi_stage.min(4) as u8;
+    let stage_count = settings.performance.dpi_stages.len().min(5).max(1);
+    buf[1] = settings.performance.active_dpi_stage.min(stage_count - 1) as u8;
+    buf[2] = settings.logitech.dpi_shift_stage.min(stage_count - 1) as u8;
     for i in 0..5usize {
-        let dpi = settings.performance.dpi_stages.get(i).copied().unwrap_or_else(|| *settings.performance.dpi_stages.last().unwrap_or(&1600)).clamp(100, 32000) as u16;
+        let dpi = settings
+            .performance
+            .dpi_stages
+            .get(i)
+            .copied()
+            .map(|v| v.clamp(100, 25_600))
+            .unwrap_or(0) as u16;
         buf[3 + i * 2] = dpi as u8;
         buf[4 + i * 2] = (dpi >> 8) as u8;
+    }
+    // Normal button layer at 32..96, G-Shift layer at 96..160 (11 slots x 4 bytes).
+    let slots = (dev.button_count.max(11) as usize).min(11);
+    for i in 0..slots.min(settings.logitech.buttons.len()) {
+        let b = settings.logitech.buttons[i].encode();
+        buf[32 + i * 4..36 + i * 4].copy_from_slice(&b);
+    }
+    if dev.has_gshift {
+        for i in 0..slots.min(settings.logitech.shifted_buttons.len()) {
+            let b = settings.logitech.shifted_buttons[i].encode();
+            buf[96 + i * 4..100 + i * 4].copy_from_slice(&b);
+        }
+    }
+    // LED block 0 (offset 208) is the logo zone (location 2); block 1 (offset 219) is the
+    // primary / DPI indicator zone (location 1).
+    for (zi, zone) in settings.logitech.zones.iter().enumerate() {
+        let location = dev.lighting_zones.iter().find(|z| z.index as usize == zi).map(|z| z.location).unwrap_or(0);
+        let off = if location == 2 || zi == 1 { 208 } else { 219 };
+        let block = encode_led_block(zone);
+        buf[off..off + 11].copy_from_slice(&block);
     }
     let crc = onboard_crc16(&buf[..len - 2]);
     buf[len - 2] = (crc >> 8) as u8;
@@ -775,12 +1328,93 @@ pub fn logitech_write_onboard_profile(path: &str, dev: &LogitechDevice, profile:
     if back_crc != onboard_crc16(&back[..len - 2]) {
         return Err(format!("Onboard profile {profile} read-back CRC is invalid."));
     }
-    Ok(format!("Onboard profile {profile} written and verified: DPI stages, active stage and polling rate stored in sector 0x{sector:04X}."))
+    Ok(format!("Onboard profile {profile} written and verified: DPI stages, DPI shift, report rate, buttons and lighting stored in sector 0x{sector:04X}."))
+}
+
+/// Apply one lighting state to a 0x8070 zone (live RAM, persistence 0) and read it back with
+/// GetZoneEffect / GetZoneColor. The zone must list the matching firmware effect ID.
+pub fn logitech_apply_zone(path: &str, dev: &LogitechDevice, zone_index: u8, l: &MouseZoneLighting) -> Result<String, String> {
+    let Some(idx) = dev.feature(FEATURE_COLOR_LED_EFFECTS) else {
+        return Err("This device has no COLOR_LED_EFFECTS (0x8070) feature.".into());
+    };
+    let zone = dev
+        .lighting_zones
+        .iter()
+        .find(|z| z.index == zone_index)
+        .ok_or_else(|| format!("Lighting zone {zone_index} was not reported by the device."))?;
+    let effect_idx = zone
+        .effects
+        .iter()
+        .position(|id| *id == l.effect.id())
+        .ok_or_else(|| format!("{} (effect 0x{:04X}) is not available on lighting zone {}.", l.effect.label(), l.effect.id(), zone_index))? as u8;
+    let block = encode_led_block(l);
+    let mut p = [0u8; 16];
+    p[0] = zone_index;
+    p[1] = effect_idx;
+    p[2..12].copy_from_slice(&block[1..11]);
+    p[12] = 0; // volatile RAM only; the onboard profile stores the persistent copy
+    hidpp_call(path, dev.device_index, idx, 3, &p).map_err(|e| format!("setZoneEffect failed on zone {zone_index}: {e}"))?;
+    let mut q = [0u8; 16];
+    q[0] = zone_index;
+    q[1] = 0;
+    let back = hidpp_call(path, dev.device_index, idx, 14, &q).map_err(|e| format!("getZoneEffect failed on zone {zone_index}: {e}"))?;
+    if back[0] != zone_index || back[1] != effect_idx {
+        return Err(format!(
+            "Lighting zone {zone_index} read-back mismatch: effect index {} (wanted {effect_idx}).",
+            back[1]
+        ));
+    }
+    match l.effect {
+        MouseZoneEffect::Off => {}
+        MouseZoneEffect::Static => {
+            let mut c = [0u8; 16];
+            c[0] = zone_index;
+            let col = hidpp_call(path, dev.device_index, idx, 12, &c).map_err(|e| format!("getZoneColor failed on zone {zone_index}: {e}"))?;
+            if col[1..4] != l.color[..] {
+                // Some firmware reports intensity-scaled colours; compare the effect params too.
+                if back[2..5] != l.color[..] {
+                    return Err(format!(
+                        "Lighting zone {zone_index} colour read-back mismatch: got RGB {}, wanted {}.",
+                        format!("{},{},{}", col[1], col[2], col[3]),
+                        format!("{},{},{}", l.color[0], l.color[1], l.color[2])
+                    ));
+                }
+            }
+        }
+        MouseZoneEffect::Breathing => {
+            let period = u16::from_be_bytes([back[5], back[6]]);
+            if period != l.period_ms.clamp(100, 20_000) {
+                return Err(format!("Lighting zone {zone_index} period read-back mismatch: got {period} ms."));
+            }
+            if back[2..5] != l.color[..] {
+                return Err(format!(
+                    "Lighting zone {zone_index} breathing colour read-back mismatch: got RGB {}, wanted {}.",
+                    format!("{},{},{}", back[2], back[3], back[4]),
+                    format!("{},{},{}", l.color[0], l.color[1], l.color[2])
+                ));
+            }
+            let intensity = l.intensity.clamp(1, 100);
+            if back[8] != intensity {
+                return Err(format!("Lighting zone {zone_index} breathing intensity read-back mismatch: got {}, wanted {intensity}.", back[8]));
+            }
+        }
+        MouseZoneEffect::Cycle => {
+            let period = u16::from_be_bytes([back[7], back[8]]);
+            if period != l.period_ms.clamp(100, 20_000) {
+                return Err(format!("Lighting zone {zone_index} cycle period read-back mismatch: got {period} ms."));
+            }
+            let intensity = l.intensity.clamp(1, 100);
+            if back[9] != intensity {
+                return Err(format!("Lighting zone {zone_index} cycle intensity read-back mismatch: got {}, wanted {intensity}.", back[9]));
+            }
+        }
+    }
+    Ok(format!("Lighting zone {zone_index} set to {} and read back.", l.effect.label()))
 }
 
 /// Apply onboard or software mode for a Logitech device. In onboard mode the current settings are
 /// first written into the selected profile (when `write_profile`), then the profile is made
-/// current and onboard mode is enabled and verified.
+/// current, the active DPI index is selected and onboard mode is enabled and verified.
 pub fn logitech_apply_onboard(path: &str, dev: &LogitechDevice, settings: &crate::core::model::DeviceSettings, write_profile: bool) -> Result<String, String> {
     if !settings.onboard_mode {
         return logitech_set_onboard_mode(path, dev, false);
@@ -798,8 +1432,24 @@ pub fn logitech_apply_onboard(path: &str, dev: &LogitechDevice, settings: &crate
     if sector == 0 {
         return Err(format!("Onboard profile {profile} has no sector assigned."));
     }
-    msgs.push(logitech_set_current_profile(path, dev, sector)?);
+    // Onboard mode must be active before SetCurrentProfile: the mouse refuses a profile
+    // switch while it is in software / host mode.
     msgs.push(logitech_set_onboard_mode(path, dev, true)?);
+    msgs.push(logitech_set_current_profile(path, dev, sector)?);
+    let stage_count = settings.performance.dpi_stages.len().min(5).max(1);
+    let dpi_index = settings.performance.active_dpi_stage.min(stage_count - 1) as u8;
+    match logitech_set_current_dpi_index(path, dev, dpi_index) {
+        Ok(m) => msgs.push(m),
+        Err(_) => {
+            let dpi = settings.performance.current_dpi();
+            msgs.push(logitech_set_dpi(path, dev, dpi).map_err(|e| format!("active DPI could not be applied: {e}"))?);
+        }
+    }
+    let want = settings.performance.current_dpi();
+    let read = logitech_dpi_live(path, dev)?;
+    if (read as i64 - want as i64).abs() > 1 {
+        return Err(format!("Active DPI read-back mismatch after selecting the profile: read {read}, wanted {want}."));
+    }
     Ok(msgs.join(" "))
 }
 
@@ -916,6 +1566,15 @@ pub fn logitech_spec(dev: &LogitechDevice, product_hint: &str) -> DeviceSpec {
     if !dev.dpi_supported {
         caps.dpi = false;
     }
+    if !dev.lighting_zones.is_empty() {
+        caps.lighting = true;
+        caps.zones = dev.lighting_zones.len().min(u8::MAX as usize) as u8;
+    }
+    if dev.onboard_usable && dev.button_count > 0 {
+        caps.remap = true;
+        caps.buttons = dev.button_count;
+        caps.hypershift = dev.has_gshift;
+    }
     DeviceSpec {
         pid: 0,
         name: logitech_name(dev, product_hint),
@@ -1001,6 +1660,7 @@ pub fn reddragon_spec(iface: &HidInterface, caps: Option<HidCaps>, product_overr
         protocol: "Standard USB HID".into(),
         connection: "Connected (USB HID)".into(),
         logitech: None,
+        reddragon: None,
         usage_page: page,
         usage,
         input_report_len: in_len,
@@ -1082,6 +1742,7 @@ pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Ve
                             protocol: format!("Logitech HID++ 2.0 · receiver 0x{pid:04X} · device index {idx}"),
                             connection: format!("Connected (Logitech USB receiver 0x{pid:04X}, device {idx})"),
                             logitech: Some(dev.clone()),
+                            reddragon: None,
                             usage_page: iface.usage_page,
                             usage: iface.usage,
                             input_report_len: iface.input_report_len,
@@ -1128,6 +1789,7 @@ pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Ve
                     protocol: "Logitech HID++ 2.0 · device index 0xFF".into(),
                     connection: "Connected (USB cable, Logitech HID++)".into(),
                     logitech: Some(dev.clone()),
+                    reddragon: None,
                     usage_page: iface.usage_page,
                     usage: iface.usage,
                     input_report_len: iface.input_report_len,
@@ -1171,6 +1833,7 @@ pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Ve
                         protocol: "Standard USB HID (HID++ 2.0 not available on this interface)".into(),
                         connection: "Connected (USB HID)".into(),
                         logitech: None,
+                        reddragon: None,
                         usage_page: iface.usage_page,
                         usage: iface.usage,
                         input_report_len: iface.input_report_len,
@@ -1229,7 +1892,7 @@ pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Ve
             .map(|i| i.product.trim())
             .find(|p| p.to_ascii_lowercase().contains("redragon"))
             .or_else(|| group.iter().map(|i| i.product.trim()).find(|p| !p.is_empty() && !p.to_ascii_lowercase().starts_with("hid-compliant") && !p.to_ascii_lowercase().starts_with("usb input")));
-        let (spec, mut data) = reddragon_spec(primary, caps, product_override);
+        let (mut spec, mut data) = reddragon_spec(primary, caps, product_override);
         let lower = format!("{} {}", primary.product, primary.manufacturer).to_ascii_lowercase();
         if spec.category == DeviceCategory::Other && !lower.contains("redragon") {
             continue;
@@ -1245,6 +1908,31 @@ pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Ve
         }
         let paths: Vec<String> = group.iter().map(|i| i.device_path.clone()).collect();
         let selected = paths.iter().position(|p| p == &primary.device_path).unwrap_or(0);
+        // EVision layout 1 vendor collection: usage page 0xFF1C, usage 0x0092, 64-byte reports.
+        // It lives on its own HID path beside the normal keyboard collection.
+        if active_probe {
+            if let Some(vpos) = group.iter().position(|i| is_reddragon_evision_interface(i)) {
+                let vpath = &group[vpos].device_path;
+                match reddragon_read_state(vpath, vpos) {
+                    Ok(rd) => {
+                        spec.capabilities.lighting = true;
+                        spec.capabilities.per_key = true;
+                        spec.capabilities.zones = 1;
+                        spec.capabilities.remap = true;
+                        spec.capabilities.macros = false;
+                        spec.catalog_source = "RedDragon EVision vendor HID probe (usage FF1C/0092)".into();
+                        data.protocol = "RedDragon EVision HID · 64-byte vendor reports (command 0x04)".into();
+                        data.note = "Lighting, per-key colours and single-key remaps use the EVision vendor protocol. Onboard macros and hardware profiles are not documented for this layout and are not shown. The keyboard has no verified polling-rate command.".into();
+                        data.reddragon = Some(rd);
+                    }
+                    Err(e) => {
+                        data.note = format!(
+                            "EVision vendor interface answered but the lighting state read failed ({e}); only standard HID controls are shown."
+                        );
+                    }
+                }
+            }
+        }
         out.push(BrandScanResult {
             key: format!("det-{vid:04X}-{pid:04X}"),
             spec,
@@ -1258,9 +1946,360 @@ pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Ve
     out
 }
 
+// ---------------------------------------------------------------------------
+// RedDragon EVision 64-byte vendor protocol (usage page FF1C, usage 0092)
+// ---------------------------------------------------------------------------
+
+/// Build one EVision 64-byte request. byte 0 = report ID 4, bytes 1..3 = LE16 checksum of
+/// bytes 3..64, byte 3 = command, byte 4 = length (read: requested byte count, write: data
+/// length), bytes 5..7 = LE16 memory offset, byte 7 = status (0 on requests), bytes 8.. data.
+pub fn evision_packet(cmd: u8, param: u8, offset: u16, data: &[u8]) -> [u8; 64] {
+    let mut p = [0u8; 64];
+    p[0] = 0x04;
+    p[3] = cmd;
+    p[4] = if data.is_empty() { param } else { data.len() as u8 };
+    p[5] = (offset & 0xFF) as u8;
+    p[6] = (offset >> 8) as u8;
+    let take = data.len().min(56);
+    p[8..8 + take].copy_from_slice(&data[..take]);
+    let sum: u16 = p[3..64].iter().map(|b| *b as u16).sum();
+    p[1] = (sum & 0xFF) as u8;
+    p[2] = (sum >> 8) as u8;
+    p
+}
+
+fn evision_command(path: &str, cmd: u8, param: u8, offset: u16, data: &[u8]) -> Result<Vec<u8>, String> {
+    let req = evision_packet(cmd, param, offset, data);
+    let reply = platform::reddragon_hid_exchange(path, &req)?;
+    if reply[0] != 0x04 {
+        return Err(format!("EVision reply has report ID 0x{:02X} (wanted 0x04).", reply[0]));
+    }
+    if reply[7] != 0 {
+        return Err(format!("EVision command 0x{cmd:02X} failed with status 0x{:02X}.", reply[7]));
+    }
+    let n = (reply[4] as usize).min(56).min(reply.len().saturating_sub(8));
+    Ok(reply[8..8 + n].to_vec())
+}
+
+fn evision_read(path: &str, cmd: u8, offset: u16, total: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    while out.len() < total {
+        let want = (total - out.len()).min(56);
+        let off = offset.saturating_add(out.len() as u16);
+        let chunk = evision_command(path, cmd, want as u8, off, &[])?;
+        if chunk.is_empty() {
+            return Err(format!("EVision read returned no data at offset 0x{off:04X}."));
+        }
+        out.extend_from_slice(&chunk);
+        if chunk.len() > want {
+            out.truncate(total);
+        }
+    }
+    out.truncate(total);
+    Ok(out)
+}
+
+fn evision_write(path: &str, cmd: u8, offset: u16, data: &[u8]) -> Result<(), String> {
+    if data.len() > 56 {
+        return Err("EVision write packet is longer than 56 data bytes.".into());
+    }
+    evision_command(path, cmd, data.len() as u8, offset, data)?;
+    Ok(())
+}
+
+/// Decode and validate an 8-byte EVision lighting header.
+pub fn parse_evision_header(hdr: &[u8]) -> Result<(u8, u8, u8, u8, u8, Rgb), String> {
+    if hdr.len() < 8 {
+        return Err("EVision lighting header is shorter than 8 bytes.".into());
+    }
+    let mode = hdr[0];
+    if !(REDDRAGON_MODES.iter().any(|(m, _)| *m == mode)) {
+        return Err(format!("Unsupported EVision lighting mode 0x{mode:02X} in the lighting header."));
+    }
+    if hdr[1] > 5 {
+        return Err(format!("EVision brightness {} is outside 0..5.", hdr[1]));
+    }
+    if hdr[2] > 5 {
+        return Err(format!("EVision speed {} is outside 0..5.", hdr[2]));
+    }
+    Ok((mode, hdr[1], hdr[2], hdr[3], hdr[4], [hdr[5], hdr[6], hdr[7]]))
+}
+
+fn evision_header_bytes(s: &RedDragonSettings) -> [u8; 8] {
+    [s.mode, s.brightness.min(5), s.speed.min(5), s.direction, s.multicolor, s.color[0], s.color[1], s.color[2]]
+}
+
+/// Read the lighting header (offset 0, 8 bytes) from an EVision keyboard.
+pub fn reddragon_read_header(path: &str) -> Result<Vec<u8>, String> {
+    evision_read(path, 0x05, 0, 8)
+}
+
+/// Read the 126 per-key colours (378 bytes) with command 0x10.
+pub fn reddragon_read_colors(path: &str) -> Result<Vec<Rgb>, String> {
+    let raw = evision_read(path, 0x10, 0, EVISION_LED_COUNT * 3)?;
+    if raw.len() < EVISION_LED_COUNT * 3 {
+        return Err(format!("EVision per-key colour read returned {} bytes; expected 378.", raw.len()));
+    }
+    Ok(raw.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+}
+
+/// Read the 126-entry key table at offset 0xC0 (378 bytes).
+pub fn reddragon_read_key_table(path: &str) -> Result<Vec<[u8; 3]>, String> {
+    let raw = evision_read(path, 0x05, 0xC0, EVISION_LED_COUNT * 3)?;
+    if raw.len() < EVISION_LED_COUNT * 3 {
+        return Err(format!("EVision key table read returned {} bytes; expected 378.", raw.len()));
+    }
+    Ok(raw.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
+}
+
+/// Read caps (command 0x03) and the full lighting/key state. The caller only gets a result
+/// when the header validates, so a random vendor collection can never turn on controls.
+pub fn reddragon_read_state(path: &str, vendor_interface: usize) -> Result<RedDragonDevice, String> {
+    let caps = evision_command(path, 0x03, 7, 0, &[])?;
+    let hdr = reddragon_read_header(path)?;
+    let (mode, brightness, speed, direction, multicolor, color) = parse_evision_header(&hdr)?;
+    let table = reddragon_read_key_table(path)?;
+    let keys = reddragon_read_colors(path)?;
+    Ok(RedDragonDevice {
+        evision: true,
+        vendor_interface,
+        caps,
+        mode,
+        brightness,
+        speed,
+        direction,
+        multicolor,
+        color,
+        keys,
+        keys_table: table,
+    })
+}
+
+/// Write the lighting header between begin (0x01) and end (0x02) commands, then read it back.
+pub fn reddragon_write_header(path: &str, s: &RedDragonSettings) -> Result<String, String> {
+    let hdr = evision_header_bytes(s);
+    evision_command(path, 0x01, 0, 0, &[]).map_err(|e| format!("EVision begin failed: {e}"))?;
+    let res = evision_write(path, 0x06, 0, &hdr);
+    let end = evision_command(path, 0x02, 0, 0, &[]);
+    res.map_err(|e| format!("EVision header write failed: {e}"))?;
+    end.map_err(|e| format!("EVision end failed: {e}"))?;
+    let back = reddragon_read_header(path)?;
+    if back.len() < 8 || back[..8] != hdr {
+        return Err(format!("Lighting header read-back mismatch: read {:02X?}, wrote {:02X?}.", &back[..back.len().min(8)], hdr));
+    }
+    let name = REDDRAGON_MODES.iter().find(|(m, _)| *m == s.mode).map(|(_, n)| *n).unwrap_or("mode");
+    Ok(format!("Keyboard lighting read back: {name}, brightness {}, speed {}, RGB {},{} ,{}.", s.brightness.min(5), s.speed.min(5), s.color[0], s.color[1], s.color[2]))
+}
+
+/// True for each 54-byte LED packet whose RGB bytes differ between two colour lists.
+pub fn evision_changed_packets(old: &[Rgb], new: &[Rgb]) -> [bool; 7] {
+    let mut out = [false; 7];
+    for (p, flag) in out.iter_mut().enumerate() {
+        let start = p * 18;
+        let end = (start + 18).min(EVISION_LED_COUNT);
+        for i in start..end {
+            if old.get(i) != new.get(i) {
+                *flag = true;
+            }
+        }
+    }
+    out
+}
+
+/// Write the changed 54-byte per-key colour packets (command 0x11, offsets 0, 54, ... 324)
+/// between begin/end, then read all 126 colours back and compare.
+pub fn reddragon_write_colors(path: &str, keys: &[Rgb], changed: Option<&[bool; 7]>) -> Result<String, String> {
+    reddragon_write_colors_bracket(path, keys, changed, None)
+}
+
+/// Same as `reddragon_write_colors`, optionally writing the lighting header (mode 20 and its
+/// fields) inside the same begin/end bracket as the colour packets, as the EVision layout
+/// expects when switching to per-key colours. Both colours and header are read back.
+pub fn reddragon_write_colors_bracket(path: &str, keys: &[Rgb], changed: Option<&[bool; 7]>, header: Option<&RedDragonSettings>) -> Result<String, String> {
+    if keys.len() != EVISION_LED_COUNT {
+        return Err(format!("Per-key colour list has {} entries; expected 126.", keys.len()));
+    }
+    let mut any = false;
+    let mut flat = Vec::with_capacity(EVISION_LED_COUNT * 3);
+    for c in keys {
+        flat.extend_from_slice(c);
+    }
+    evision_command(path, 0x01, 0, 0, &[]).map_err(|e| format!("EVision begin failed: {e}"))?;
+    let mut write_err = None;
+    for p in 0..7usize {
+        if let Some(ch) = changed {
+            if !ch[p] {
+                continue;
+            }
+        }
+        any = true;
+        let off = (p * 54) as u16;
+        if let Err(e) = evision_write(path, 0x11, off, &flat[p * 54..p * 54 + 54]) {
+            write_err = Some(format!("EVision colour write failed at offset {off}: {e}"));
+            break;
+        }
+    }
+    let mut header_written = false;
+    if write_err.is_none() {
+        if let Some(h) = header {
+            if let Err(e) = evision_write(path, 0x06, 0, &evision_header_bytes(h)) {
+                write_err = Some(format!("EVision header write inside the colour bracket failed: {e}"));
+            } else {
+                header_written = true;
+            }
+        }
+    }
+    let end = evision_command(path, 0x02, 0, 0, &[]);
+    if let Some(e) = write_err {
+        return Err(e);
+    }
+    end.map_err(|e| format!("EVision end failed: {e}"))?;
+    if !any && !header_written {
+        return Ok("No per-key colour packet changed.".into());
+    }
+    if any {
+        let back = reddragon_read_colors(path)?;
+        if back != keys {
+            let bad = back.iter().zip(keys.iter()).position(|(a, b)| a != b).unwrap_or(0);
+            return Err(format!("Per-key colour read-back mismatch at LED {bad}: device has {:?}, wrote {:?}.", back[bad], keys[bad]));
+        }
+    }
+    if let Some(h) = header {
+        let want = evision_header_bytes(h);
+        let back = reddragon_read_header(path)?;
+        if back.len() < 8 || back[..8] != want {
+            return Err(format!("Lighting header read-back mismatch after per-key write: read {:02X?}, wrote {:02X?}.", &back[..back.len().min(8)], want));
+        }
+    }
+    Ok(if any {
+        if header_written { "Per-key colours and lighting mode written and read back from the keyboard.".into() } else { "Per-key colours written and read back from the keyboard.".into() }
+    } else {
+        "Lighting header written and read back from the keyboard.".into()
+    })
+}
+
+/// Write changed key-table entries (3 bytes each) at 0xC0 + index * 3, then read them back.
+pub fn reddragon_write_key_entries(path: &str, changed: &[(usize, [u8; 3])]) -> Result<String, String> {
+    if changed.is_empty() {
+        return Ok("No key-table entry changed.".into());
+    }
+    evision_command(path, 0x01, 0, 0, &[]).map_err(|e| format!("EVision begin failed: {e}"))?;
+    let mut write_err = None;
+    for (idx, entry) in changed {
+        if *idx >= EVISION_LED_COUNT {
+            write_err = Some(format!("Key-table index {idx} is outside 0..126."));
+            break;
+        }
+        let off = 0xC0u16 + (*idx * 3) as u16;
+        if let Err(e) = evision_write(path, 0x06, off, entry) {
+            write_err = Some(format!("Key-table write failed at index {idx}: {e}"));
+            break;
+        }
+    }
+    let end = evision_command(path, 0x02, 0, 0, &[]);
+    if let Some(e) = write_err {
+        return Err(e);
+    }
+    end.map_err(|e| format!("EVision end failed: {e}"))?;
+    let table = reddragon_read_key_table(path)?;
+    for (idx, entry) in changed {
+        if table.get(*idx) != Some(entry) {
+            return Err(format!("Key-table read-back mismatch at index {idx}: device has {:02X?}, wrote {:02X?}.", table.get(*idx), entry));
+        }
+    }
+    Ok(format!("{} key-table {} written and read back.", changed.len(), if changed.len() == 1 { "entry" } else { "entries" }))
+}
+
+/// Human-readable label for a 3-byte EVision key-table entry.
+pub fn reddragon_key_label(e: [u8; 3]) -> String {
+    match e[0] {
+        0x02 => match e[1] {
+            0x02 => {
+                if e[2] == 0 {
+                    "(empty)".into()
+                } else {
+                    hid_key_usage_name(e[2])
+                }
+            }
+            0x01 => {
+                if e[2] == 0 {
+                    "(empty)".into()
+                } else {
+                    let names: Vec<&str> = REDDRAGON_MODIFIER_CHOICES
+                        .iter()
+                        .filter(|(b, _)| e[2] & *b != 0)
+                        .map(|(_, n)| *n)
+                        .collect();
+                    if names.is_empty() {
+                        format!("Modifier 0x{:02X}", e[2])
+                    } else {
+                        format!("{} (modifier)", names.join(" + "))
+                    }
+                }
+            }
+            _ => format!("Key entry {:02X} {:02X} {:02X}", e[0], e[1], e[2]),
+        },
+        0x03 => media_usage_name(((e[1] as u16) << 8) | e[2] as u16),
+        0x05 => format!("Fn 0x{:02X} {:02X}", e[1], e[2]),
+        0xD0 => format!("Special D0 {:02X} {:02X}", e[1], e[2]),
+        _ => format!("Entry {:02X} {:02X} {:02X}", e[0], e[1], e[2]),
+    }
+}
+
+pub const REDDRAGON_MODIFIER_CHOICES: &[(u8, &str)] = &[
+    (0x01, "Left Ctrl"),
+    (0x02, "Left Shift"),
+    (0x04, "Left Alt"),
+    (0x08, "Left Win"),
+    (0x10, "Right Ctrl"),
+    (0x20, "Right Shift"),
+    (0x40, "Right Alt"),
+    (0x80, "Right Win"),
+];
+
+pub const REDDRAGON_MEDIA_CHOICES: &[(u16, &str)] = &[
+    (0x00CD, "Play / Pause"),
+    (0x00B5, "Next track"),
+    (0x00B6, "Previous track"),
+    (0x00B7, "Stop"),
+    (0x00E2, "Mute"),
+    (0x00E9, "Volume up"),
+    (0x00EA, "Volume down"),
+    (0x0183, "Media player"),
+    (0x018A, "E-mail"),
+    (0x0192, "Calculator"),
+    (0x0194, "My computer"),
+    (0x0196, "Browser home"),
+    (0x0221, "Browser search"),
+    (0x0223, "Browser back"),
+    (0x0224, "Browser forward"),
+    (0x0225, "Browser stop"),
+    (0x0226, "Browser refresh"),
+    (0x0227, "Browser favorites"),
+];
+
+/// HID keyboard usages offered in the key-remap list.
+pub fn reddragon_key_usage_choices() -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    v.extend(0x04u8..=0x38);
+    v.push(0x39);
+    v.extend(0x3A..=0x52);
+    v.extend(0x53..=0x67);
+    v.extend(0x68..=0x73);
+    v
+}
+
+pub fn reddragon_entry_is_win(e: [u8; 3]) -> bool {
+    e[0] == 0x02 && e[1] == 0x01 && (e[2] == 0x08 || e[2] == 0x80)
+}
+
+pub fn reddragon_disabled_entry() -> [u8; 3] {
+    [0x02, 0x02, 0x00]
+}
+
 /// Write the standard HID keyboard LED output report (bit 0 Num Lock, bit 1 Caps Lock,
 /// bit 2 Scroll Lock) to a RedDragon keyboard.
-pub fn write_standard_leds(path: &str, vid: u16, led_byte: u8) -> Result<String, String> {
+pub fn write_standard_leds(path: &str, _vid: u16, led_byte: u8) -> Result<String, String> {
     platform::hid_send_output_report(path, REDDRAGON_VENDOR_IDS, &[led_byte & 0x07])?;
     Ok(format!(
         "Standard keyboard LED report 0x{:02X} sent (Num Lock {}, Caps Lock {}, Scroll Lock {}).",
@@ -1448,5 +2487,155 @@ mod tests {
         let kb = results.iter().find(|r| r.key == "det-320F-5000").expect("keyboard entry");
         assert_eq!(kb.interfaces.len(), 2);
         assert!(!results.iter().any(|r| r.key.contains("C231") || r.key.contains("C232")));
+    }
+
+    #[test]
+    fn logitech_button_actions_and_led_blocks_roundtrip() {
+        let actions = vec![
+            ButtonAction::Disabled,
+            ButtonAction::MouseClick(5),
+            ButtonAction::Key { modifiers: 0x05, key: 0x06 },
+            ButtonAction::Media(0x00CD),
+            ButtonAction::DpiShift,
+            ButtonAction::DpiUp,
+            ButtonAction::DpiDown,
+            ButtonAction::DpiCycle,
+            ButtonAction::DpiDefault,
+            ButtonAction::CycleProfile,
+            ButtonAction::GShift,
+            ButtonAction::TiltLeft,
+            ButtonAction::TiltRight,
+            ButtonAction::ScrollUp,
+            ButtonAction::ScrollDown,
+            ButtonAction::Raw([0x90, 0x0C, 0xFF, 0xFF]),
+        ];
+        for a in actions {
+            let bytes = a.encode();
+            assert_eq!(ButtonAction::decode(bytes), a, "round trip {a:?}");
+        }
+        assert_eq!(ButtonAction::decode([0x80, 0x01, 0x00, 0x01]), ButtonAction::MouseClick(1));
+        assert_eq!(ButtonAction::decode([0x90, 0x00, 0x00, 0x00]), ButtonAction::Disabled);
+        assert_eq!(ButtonAction::decode([0x90, 0x07, 0x00, 0x00]), ButtonAction::DpiShift);
+        assert_eq!(ButtonAction::decode([0x90, 0x0A, 0x00, 0x00]), ButtonAction::CycleProfile);
+        assert!(ButtonAction::Key { modifiers: 0x01, key: 0x04 }.label().contains("Ctrl + A"));
+        assert_eq!(ButtonAction::Media(0x00B5).label(), "Next track");
+
+        let static_l = MouseZoneLighting { effect: MouseZoneEffect::Static, color: [1, 2, 3], period_ms: 8000, intensity: 100 };
+        let b = encode_led_block(&static_l);
+        assert_eq!(&b[..5], &[1, 1, 2, 3, 0]);
+        assert_eq!(parse_led_block(&b).effect, MouseZoneEffect::Static);
+        assert_eq!(parse_led_block(&b).color, [1, 2, 3]);
+        let cycle_l = MouseZoneLighting { effect: MouseZoneEffect::Cycle, color: [0, 0, 0], period_ms: 8000, intensity: 100 };
+        let cb = encode_led_block(&cycle_l);
+        assert_eq!(cb, [3, 0, 0, 0, 0, 0, 0x1F, 0x40, 100, 0, 0], "matches the G HUB cycle block read from the mouse");
+        let parsed = parse_led_block(&cb);
+        assert_eq!(parsed.effect, MouseZoneEffect::Cycle);
+        assert_eq!(parsed.period_ms, 8000);
+        assert_eq!(parsed.intensity, 100);
+        let breath = MouseZoneLighting { effect: MouseZoneEffect::Breathing, color: [9, 8, 7], period_ms: 3000, intensity: 50 };
+        let bb = encode_led_block(&breath);
+        let pb = parse_led_block(&bb);
+        assert_eq!((pb.effect, pb.color, pb.period_ms, pb.intensity), (MouseZoneEffect::Breathing, [9, 8, 7], 3000, 50));
+        assert_eq!(parse_led_block(&[0; 11]).effect, MouseZoneEffect::Off);
+    }
+
+    #[test]
+    fn logitech_profile_parser_reads_the_real_sector_layout() {
+        let mut buf = vec![0xFFu8; 255];
+        buf[0] = 2; // 500 Hz
+        buf[1] = 2; // default stage 3
+        buf[2] = 0; // shift stage 1
+        for (i, dpi) in [1200u16, 2400, 3200, 6400, 0].iter().enumerate() {
+            buf[3 + i * 2] = (*dpi & 0xFF) as u8;
+            buf[4 + i * 2] = (*dpi >> 8) as u8;
+        }
+        buf[32..36].copy_from_slice(&[0x80, 0x01, 0x00, 0x01]);
+        buf[32 + 20..32 + 24].copy_from_slice(&[0x90, 0x07, 0x00, 0x00]);
+        buf[32 + 24..32 + 28].copy_from_slice(&[0x90, 0x00, 0x00, 0x00]);
+        buf[32 + 32..32 + 36].copy_from_slice(&[0x90, 0x0A, 0x00, 0x00]);
+        for i in 0..11 {
+            buf[96 + i * 4..100 + i * 4].copy_from_slice(&[0x80, 0x00, 0xFF, 0xFF]);
+        }
+        buf[96 + 20..96 + 24].copy_from_slice(&[0x80, 0x02, 0x05, 0x06]);
+        for (i, ch) in "Test".encode_utf16().enumerate() {
+            buf[160 + i * 2] = (ch & 0xFF) as u8;
+            buf[160 + i * 2 + 1] = (ch >> 8) as u8;
+        }
+        buf[160 + 8] = 0;
+        buf[160 + 9] = 0;
+        buf[208..219].copy_from_slice(&[3, 0, 0, 0, 0, 0, 0x1F, 0x40, 100, 0, 0]);
+        buf[219..230].copy_from_slice(&[1, 0, 108, 255, 0, 0, 0, 0, 0, 0, 0]);
+        let crc = onboard_crc16(&buf[..253]);
+        buf[253] = (crc >> 8) as u8;
+        buf[254] = crc as u8;
+        let p = parse_logitech_profile(1, 1, true, &buf).expect("parse");
+        assert!(p.valid_crc);
+        assert_eq!(p.name, "Test");
+        assert_eq!(p.report_rate_hz, 500);
+        assert_eq!(p.dpi_slots, vec![1200, 2400, 3200, 6400, 0]);
+        assert_eq!(p.default_dpi_index, 2);
+        assert_eq!(p.shift_dpi_index, 0);
+        assert_eq!(p.buttons[0], ButtonAction::MouseClick(1));
+        assert_eq!(p.buttons[5], ButtonAction::DpiShift);
+        assert_eq!(p.buttons[6], ButtonAction::Disabled);
+        assert_eq!(p.buttons[8], ButtonAction::CycleProfile);
+        assert_eq!(p.shifted_buttons[5], ButtonAction::Key { modifiers: 0x05, key: 0x06 });
+        assert_eq!(p.led_blocks[0][0], 3);
+        assert_eq!(p.led_blocks[1], [1, 0, 108, 255, 0, 0, 0, 0, 0, 0, 0]);
+        // Corrupt one data byte: CRC must fail and the parser must mark it invalid.
+        buf[40] ^= 0xFF;
+        assert!(!parse_logitech_profile(1, 1, true, &buf).unwrap().valid_crc);
+    }
+
+    #[test]
+    fn evision_packets_header_and_colour_packets_follow_the_protocol() {
+        let p = evision_packet(0x06, 0, 0xC0, &[0x02, 0x02, 0x04]);
+        assert_eq!(p[0], 0x04);
+        assert_eq!(p[3], 0x06);
+        assert_eq!(p[4], 3);
+        assert_eq!(p[5], 0xC0);
+        assert_eq!(p[6], 0x00);
+        assert_eq!(&p[8..11], &[0x02, 0x02, 0x04]);
+        let sum: u16 = p[3..64].iter().map(|b| *b as u16).sum();
+        assert_eq!(u16::from_le_bytes([p[1], p[2]]), sum, "LE16 checksum covers bytes 3..63");
+        let r = evision_packet(0x10, 56, 0x38, &[]);
+        assert_eq!((r[3], r[4], r[5], r[6]), (0x10, 56, 0x38, 0));
+
+        let hdr = [3u8, 2, 5, 255, 0, 160, 160, 164];
+        let parsed = parse_evision_header(&hdr).unwrap();
+        assert_eq!(parsed, (3, 2, 5, 255, 0, [160, 160, 164]));
+        assert!(parse_evision_header(&[0, 2, 5, 0, 0, 0, 0, 0]).is_err());
+        assert!(parse_evision_header(&[19, 2, 5, 0, 0, 0, 0, 0]).is_err());
+        assert!(parse_evision_header(&[6, 6, 5, 0, 0, 0, 0, 0]).is_err());
+        assert!(parse_evision_header(&[6, 2, 6, 0, 0, 0, 0, 0]).is_err());
+        assert!(parse_evision_header(&[6, 2, 5, 0]).is_err());
+        assert!(parse_evision_header(&[20, 0, 0, 0, 0, 0, 0, 0]).is_ok());
+
+        let old = vec![[0u8, 0, 0]; 126];
+        let mut new = old.clone();
+        new[0] = [1, 0, 0];
+        new[55] = [0, 1, 0];
+        new[125] = [0, 0, 1];
+        assert_eq!(evision_changed_packets(&old, &new), [true, false, false, true, false, false, true]);
+        assert_eq!(evision_changed_packets(&new, &new), [false; 7]);
+    }
+
+    #[test]
+    fn reddragon_key_labels_and_win_detection() {
+        assert_eq!(reddragon_key_label([0x02, 0x02, 0x29]), "Esc");
+        assert_eq!(reddragon_key_label([0x02, 0x02, 0x04]), "A");
+        assert_eq!(reddragon_key_label([0x02, 0x02, 0x00]), "(empty)");
+        assert_eq!(reddragon_key_label([0x03, 0x00, 0xCD]), "Play / Pause");
+        assert_eq!(reddragon_key_label([0x02, 0x01, 0x02]), "Left Shift (modifier)");
+        assert!(reddragon_key_label([0xD0, 0xA2, 0x01]).contains("Special"));
+        assert!(reddragon_entry_is_win([0x02, 0x01, 0x08]));
+        assert!(reddragon_entry_is_win([0x02, 0x01, 0x80]));
+        assert!(!reddragon_entry_is_win([0x02, 0x01, 0x04]));
+        assert_eq!(reddragon_disabled_entry(), [0x02, 0x02, 0x00]);
+        // Real K582RGB V2 base entries observed on this PC.
+        assert_eq!(reddragon_key_label([0x02, 0x02, 0x2B]), "Tab");
+        assert_eq!(reddragon_key_label([0x02, 0x02, 0x1E]), "1");
+        assert_eq!(reddragon_key_label([0x02, 0x02, 0x14]), "Q");
+        assert_eq!(reddragon_key_label([0x02, 0x02, 0x3A]), "F1");
     }
 }

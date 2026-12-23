@@ -1,4 +1,4 @@
-//! Device pages for non-Razer brands (Logitech HID++ 2.0, RedDragon standard USB HID).
+//! Device pages for non-Razer brands (Logitech HID++ 2.0, RedDragon EVision / standard HID).
 //! Every tab, section and control is driven by real capabilities from the brand backend.
 
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Stroke};
@@ -7,6 +7,7 @@ use super::theme::*;
 use super::widgets::*;
 use super::{DeviceDetailTab, RuntimeDevice, SynapsisApp};
 use crate::core::model::*;
+use crate::driver::brands::*;
 
 fn brand_color(brand: Brand) -> Color32 {
     match brand {
@@ -24,13 +25,25 @@ fn cap_chips(caps: &Capabilities) -> Vec<(&'static str, Color32)> {
     if !caps.polling_rates.is_empty() {
         v.push(("REPORT RATE", CYAN));
     }
+    if caps.lighting {
+        v.push(("LIGHTING", MAGENTA));
+    }
+    if caps.per_key {
+        v.push(("PER-KEY", MAGENTA));
+    }
+    if caps.remap {
+        v.push(("BUTTON REMAP", PURPLE));
+    }
+    if caps.hypershift {
+        v.push(("G-SHIFT", PURPLE));
+    }
     if caps.battery {
         v.push(("BATTERY", ACCENT));
     }
     if caps.standard_leds {
         v.push(("KEYBOARD LEDS", CYAN));
     }
-    if caps.buttons > 0 {
+    if caps.buttons > 0 && !caps.remap {
         v.push(("BUTTONS", PURPLE));
     }
     if caps.wireless {
@@ -40,6 +53,14 @@ fn cap_chips(caps: &Capabilities) -> Vec<(&'static str, Color32)> {
         v.push(("ONBOARD MEMORY", ACCENT));
     }
     v
+}
+
+fn rgb_hex(c: Rgb) -> String {
+    format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+}
+
+fn rgb32(c: Rgb) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
 }
 
 /// Compact device card for non-Razer hardware. Shows the real name, brand, connection state,
@@ -66,7 +87,8 @@ pub fn list_card(app: &SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice, card
                     });
                 });
                 ui.horizontal(|ui| {
-                    badge(ui, brand.label().to_ascii_uppercase().as_str(), brand_color(brand));
+                    let bl = brand.label().to_ascii_uppercase();
+                    badge(ui, bl.as_str(), brand_color(brand));
                     tiny_tag(ui, spec.pid_label().as_str(), CYAN);
                     ui.label(RichText::new(format!("· {}", spec.category.label())).size(11.5).color(MUTED));
                 });
@@ -119,10 +141,12 @@ pub fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice) 
         }
         ui.add_space(6.0);
         ui.vertical(|ui| {
-            ui.label(RichText::new(format!("DEVICES / {}", spec.category.label().to_ascii_uppercase())).size(10.0).strong().color(ACCENT));
+            let cat = spec.category.label().to_ascii_uppercase();
+            ui.label(RichText::new(format!("DEVICES / {cat}")).size(10.0).strong().color(ACCENT));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&display_name).size(24.0).strong().color(TEXT));
-                badge(ui, brand.label().to_ascii_uppercase().as_str(), brand_color(brand));
+                let bl = brand.label().to_ascii_uppercase();
+                badge(ui, bl.as_str(), brand_color(brand));
                 badge(ui, spec.category.tag(), CYAN);
             });
             ui.label(body(format!("{} · {} · {}", spec.pid_label(), brand.backend_label(), spec.catalog_source)));
@@ -161,9 +185,13 @@ pub fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice) 
     });
     ui.add_space(10.0);
 
-    match app.device_tab {
-        DeviceDetailTab::Performance => logitech_performance(app, ui, &key, &spec),
-        DeviceDetailTab::Indicators => indicators_tab(app, ui, &key, &spec),
+    match (brand, app.device_tab) {
+        (Brand::Logitech, DeviceDetailTab::Lighting) => logitech_lighting(app, ui, &key, &spec),
+        (Brand::Logitech, DeviceDetailTab::Performance) => logitech_performance(app, ui, &key, &spec),
+        (Brand::Logitech, DeviceDetailTab::Controls) => logitech_controls(app, ui, &key, &spec),
+        (Brand::RedDragon, DeviceDetailTab::Lighting) => reddragon_lighting(app, ui, &key, &spec),
+        (Brand::RedDragon, DeviceDetailTab::Controls) => reddragon_controls(app, ui, &key, &spec),
+        (_, DeviceDetailTab::Indicators) => indicators_tab(app, ui, &key, &spec),
         _ => info_tab_brand(ui, dev),
     }
 }
@@ -196,8 +224,270 @@ fn pill_choice(ui: &mut egui::Ui, text: &str, selected: bool, tip: &str) -> bool
     ui.add(btn).on_hover_text(tip).clicked()
 }
 
+fn logitech_zones_from_profile(ld: &LogitechDevice, prof: &LogitechProfile) -> Vec<MouseZoneLighting> {
+    let mut zones = Vec::new();
+    for (zi, z) in ld.lighting_zones.iter().enumerate() {
+        let block = if z.location == 2 || zi == 1 { prof.led_blocks.first() } else { prof.led_blocks.get(1) };
+        let fallback = block.map(|b| parse_led_block(b)).unwrap_or_default();
+        zones.push(z.current.clone().unwrap_or(fallback));
+    }
+    zones
+}
+
+fn load_logitech_profile_into_settings(s: &mut DeviceSettings, ld: &LogitechDevice, prof: &LogitechProfile) {
+    s.onboard_profile = prof.number;
+    s.onboard_mode = true;
+    let stages: Vec<u32> = prof.dpi_slots.iter().copied().filter(|d| *d > 0).collect();
+    if !stages.is_empty() {
+        let before_default = prof.dpi_slots.iter().take(prof.default_dpi_index).filter(|d| **d > 0).count();
+        let before_shift = prof.dpi_slots.iter().take(prof.shift_dpi_index).filter(|d| **d > 0).count();
+        s.performance.dpi_stages = stages.clone();
+        s.performance.active_dpi_stage = before_default.min(stages.len() - 1);
+        s.logitech.dpi_shift_stage = before_shift.min(stages.len() - 1);
+    }
+    if prof.report_rate_hz > 0 {
+        s.performance.polling_rate = prof.report_rate_hz;
+    }
+    if !prof.buttons.is_empty() {
+        s.logitech.buttons = prof.buttons.iter().take(11).copied().collect();
+    }
+    if ld.has_gshift && !prof.shifted_buttons.is_empty() {
+        s.logitech.shifted_buttons = prof.shifted_buttons.iter().take(11).copied().collect();
+    }
+    if !ld.lighting_zones.is_empty() && !prof.led_blocks.is_empty() {
+        s.logitech.zones = logitech_zones_from_profile(ld, prof);
+    }
+}
+
+fn zone_title(location: u16, index: u8) -> String {
+    match location {
+        1 => "DPI indicator (primary)".into(),
+        2 => "Logo".into(),
+        _ => format!("Zone {}", index + 1),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Brand colour sync (mouse + keyboard)
+// ---------------------------------------------------------------------------
+
+fn render_brand_sync_card(app: &mut SynapsisApp, ui: &mut egui::Ui) {
+    let devs = app.listed_devices();
+    let has_mouse = devs.iter().any(|d| {
+        d.spec.brand == Brand::Logitech
+            && d.spec.capabilities.lighting
+            && d.brand_data.as_ref().and_then(|b| b.logitech.as_ref()).map(|l| !l.lighting_zones.is_empty()).unwrap_or(false)
+    });
+    let has_kb = devs.iter().any(|d| {
+        d.spec.brand == Brand::RedDragon
+            && d.spec.capabilities.lighting
+            && d.brand_data.as_ref().and_then(|b| b.reddragon.as_ref()).map(|r| r.evision).unwrap_or(false)
+    });
+    if !(has_mouse && has_kb) {
+        return;
+    }
+    let mut enabled = app.data.settings.sync_brand_color;
+    let mut color = app.data.settings.sync_color;
+    let mut apply = false;
+    section_card(
+        ui,
+        "Mouse + keyboard colour sync",
+        "Beyond vendor parity: one solid colour for the Logitech mouse lighting zones and the RedDragon keyboard lighting. The colour picker writes to both devices live; turn the switch off to edit each device separately.",
+        |ui| {
+            if ui.checkbox(&mut enabled, "Use one solid colour on both devices").changed() {
+                apply = enabled;
+            }
+            ui.horizontal(|ui| {
+                ui.label(label("COLOUR"));
+                if ui.color_edit_button_srgb(&mut color).changed() {
+                    apply = enabled;
+                }
+                ui.label(body(rgb_hex(color)));
+            });
+            ui.label(note(ui, "Setting this changes the mouse zones to Solid and the keyboard to Normally on with the same RGB value."));
+        },
+    );
+    ui.add_space(10.0);
+    if enabled != app.data.settings.sync_brand_color || color != app.data.settings.sync_color {
+        app.data.settings.sync_brand_color = enabled;
+        app.data.settings.sync_color = color;
+        app.dirty();
+    }
+    if apply {
+        for d in devs {
+            if d.spec.brand == Brand::Logitech && d.spec.capabilities.lighting {
+                let mut s = app.data.settings_for_device_ref(&d.key, &d.spec);
+                if s.logitech.zones.is_empty() {
+                    let ld = d.brand_data.as_ref().and_then(|b| b.logitech.clone());
+                    if let Some(ld) = ld {
+                        s.logitech.zones = ld.lighting_zones.iter().map(|z| z.current.clone().unwrap_or_default()).collect();
+                    }
+                }
+                for z in &mut s.logitech.zones {
+                    z.effect = MouseZoneEffect::Static;
+                    z.color = color;
+                }
+                if !s.logitech.zones.is_empty() {
+                    let slot = app.data.settings_for_device(&d.key, &d.spec);
+                    *slot = s;
+                }
+            } else if d.spec.brand == Brand::RedDragon && d.spec.capabilities.lighting {
+                let mut s = app.data.settings_for_device_ref(&d.key, &d.spec);
+                if !s.reddragon.keys.is_empty() {
+                    s.reddragon.mode = 6;
+                    s.reddragon.color = color;
+                    let slot = app.data.settings_for_device(&d.key, &d.spec);
+                    *slot = s;
+                }
+            }
+        }
+        app.dirty();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Logitech lighting (0x8070)
+// ---------------------------------------------------------------------------
+
+fn logitech_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
+    let ld = app.device(key).and_then(|d| d.brand_data.as_ref()).and_then(|b| b.logitech.clone());
+    let Some(ld) = ld else {
+        ui.label(body("This device did not answer the Logitech HID++ probe."));
+        return;
+    };
+    if ld.lighting_zones.is_empty() {
+        ui.label(body("Colors and effects are not available on this device."));
+        return;
+    }
+    let mut s = app.data.settings_for_device_ref(key, spec);
+    let mut changed = false;
+    if s.logitech.zones.len() < ld.lighting_zones.len() {
+        for z in &ld.lighting_zones {
+            if s.logitech.zones.get(z.index as usize).is_none() {
+                s.logitech.zones.push(z.current.clone().unwrap_or_default());
+                changed = true;
+            }
+        }
+    }
+    section_card(
+        ui,
+        "Lighting",
+        "Logitech COLOR_LED_EFFECTS 0x8070. Each zone uses the firmware effect IDs the mouse reports (Off, Solid, Breathing, Cycle). Changes go to live RAM at once and, in Onboard mode, to the matching LED block in the active onboard profile.",
+        |ui| {
+            for z in &ld.lighting_zones {
+                let zi = z.index as usize;
+                if zi >= s.logitech.zones.len() {
+                    continue;
+                }
+                ui.push_id(("logi_light_zone", zi), |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(label(zone_title(z.location, z.index).to_ascii_uppercase()));
+                        badge(ui, &format!("ZONE {}", zi + 1), CYAN);
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                        for eff in MouseZoneEffect::all() {
+                            if !z.effects.contains(&eff.id()) {
+                                continue;
+                            }
+                            let selected = s.logitech.zones[zi].effect == eff;
+                            if pill_choice(ui, eff.label(), selected, &format!("Set {} to {}. Uses effect ID 0x{:04X} and reads the zone back.", zone_title(z.location, z.index), eff.label(), eff.id())) && !selected {
+                                s.logitech.zones[zi].effect = eff;
+                                changed = true;
+                            }
+                        }
+                    });
+                    let eff = s.logitech.zones[zi].effect;
+                    match eff {
+                        MouseZoneEffect::Off => {
+                            ui.label(note(ui, "Lighting off on this zone."));
+                        }
+                        MouseZoneEffect::Static => {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(label("COLOUR"));
+                                if ui.color_edit_button_srgb(&mut s.logitech.zones[zi].color).changed() {
+                                    changed = true;
+                                }
+                                ui.label(body(rgb_hex(s.logitech.zones[zi].color)));
+                            });
+                        }
+                        MouseZoneEffect::Breathing => {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(label("COLOUR"));
+                                if ui.color_edit_button_srgb(&mut s.logitech.zones[zi].color).changed() {
+                                    changed = true;
+                                }
+                                ui.label(body(rgb_hex(s.logitech.zones[zi].color)));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(label("PERIOD"));
+                                let mut period = s.logitech.zones[zi].period_ms as u32;
+                                if ui.add(egui::Slider::new(&mut period, 1000..=20000).suffix(" ms")).changed() {
+                                    s.logitech.zones[zi].period_ms = period as u16;
+                                    changed = true;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(label("INTENSITY"));
+                                let mut intensity = s.logitech.zones[zi].intensity as u32;
+                                if ui.add(egui::Slider::new(&mut intensity, 1..=100).suffix(" %")).changed() {
+                                    s.logitech.zones[zi].intensity = intensity as u8;
+                                    changed = true;
+                                }
+                            });
+                        }
+                        MouseZoneEffect::Cycle => {
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(label("CYCLE PERIOD"));
+                                let mut period = s.logitech.zones[zi].period_ms as u32;
+                                if ui.add(egui::Slider::new(&mut period, 500..=20000).suffix(" ms")).changed() {
+                                    s.logitech.zones[zi].period_ms = period as u16;
+                                    changed = true;
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(label("INTENSITY"));
+                                let mut intensity = s.logitech.zones[zi].intensity as u32;
+                                if ui.add(egui::Slider::new(&mut intensity, 1..=100).suffix(" %")).changed() {
+                                    s.logitech.zones[zi].intensity = intensity as u8;
+                                    changed = true;
+                                }
+                            });
+                        }
+                    }
+                    if zi + 1 < ld.lighting_zones.len() {
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                    }
+                });
+            }
+        },
+    );
+    ui.add_space(6.0);
+    ui.label(note(
+        ui,
+        "Zone 1 is the DPI indicator and zone 2 is the logo on the G502 HERO. In Onboard mode Synapsis writes both 11-byte LED blocks into the active onboard profile and also applies the live effect; in Software mode it applies the live effect only.",
+    ));
+    ui.add_space(10.0);
+    if changed {
+        let slot = app.data.settings_for_device(key, spec);
+        *slot = s;
+        app.dirty();
+    }
+    render_brand_sync_card(app, ui);
+}
+
+// ---------------------------------------------------------------------------
+// Logitech performance: DPI, DPI shift, report rate, onboard profiles
+// ---------------------------------------------------------------------------
+
 fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
-    let caps = &spec.capabilities;
+    let caps = spec.capabilities.clone();
     let mut s = app.data.settings_for_device_ref(key, spec);
     let mut changed = false;
     let ld = app
@@ -210,6 +500,8 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
         }
         _ => (100, 32_000, 50),
     };
+    let dpi_max = dpi_max.min(25_600);
+    let onboard_usable = ld.as_ref().map(|l| l.onboard_usable).unwrap_or(false);
 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
@@ -219,13 +511,13 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
         if !caps.polling_rates.is_empty() {
             badge(ui, "REPORT RATE", CYAN);
         }
-        if caps.onboard_profiles > 0 && ld.as_ref().map(|l| l.onboard_usable).unwrap_or(false) {
+        if caps.onboard_profiles > 0 && onboard_usable {
             badge(ui, "ONBOARD MEMORY", ACCENT);
         }
-        ui.label(note(
-            ui,
-            "Changes apply live to the mouse and are read back. Only settings this device reports are shown.",
-        ));
+        if caps.remap {
+            badge(ui, "BUTTONS", PURPLE);
+        }
+        ui.label(note(ui, "Changes apply live to the mouse and are read back. Only settings this device reports are shown."));
     });
     ui.add_space(8.0);
 
@@ -233,12 +525,10 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
         section_card(
             ui,
             "DPI",
-            "ADJUSTABLE_DPI 0x2201. The slider snaps to the step read from the mouse. The EXACT DPI box accepts any value in the device range. Each change sends one setSensorDpi and reads the value back.",
+            "ADJUSTABLE_DPI 0x2201 and the 0x8100 onboard profile. The slider snaps to the step read from the mouse. Up to 5 stages. Each change writes the active profile in Onboard mode (or sends one setSensorDpi in Software mode) and reads the live DPI back.",
             |ui| {
                 if s.performance.dpi_stages.is_empty() {
-                    s.performance
-                        .dpi_stages
-                        .push(ld.as_ref().and_then(|l| l.dpi).unwrap_or(1600));
+                    s.performance.dpi_stages.push(ld.as_ref().and_then(|l| l.dpi).unwrap_or(1600));
                     s.performance.active_dpi_stage = 0;
                     changed = true;
                 }
@@ -254,6 +544,11 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
                 ) {
                     changed = true;
                 }
+                let max_stage = s.performance.dpi_stages.len().saturating_sub(1).min(4);
+                if s.logitech.dpi_shift_stage > max_stage {
+                    s.logitech.dpi_shift_stage = max_stage;
+                    changed = true;
+                }
                 ui.add_space(4.0);
                 ui.label(note(
                     ui,
@@ -266,23 +561,43 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
         ui.add_space(10.0);
     }
 
+    if caps.dpi && onboard_usable && s.performance.dpi_stages.len() > 1 {
+        section_card(
+            ui,
+            "DPI shift",
+            "Sniper / G6 hold stage stored in profile byte 2. Pick the stage the mouse uses while the button bound to DPI shift (action 0x07) is held.",
+            |ui| {
+                let stages = s.performance.dpi_stages.clone();
+                ui.add_enabled_ui(s.onboard_mode, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                        for (i, dpi) in stages.iter().enumerate() {
+                            let selected = s.logitech.dpi_shift_stage == i;
+                            if pill_choice(ui, &format!("Stage {} · {dpi} DPI", i + 1), selected, &format!("Hold DPI shift to use stage {} ({dpi} DPI). Written to the active onboard profile.", i + 1)) && !selected {
+                                s.logitech.dpi_shift_stage = i.min(4);
+                                changed = true;
+                            }
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                ui.label(note(ui, "Works in Onboard mode. Bind a button slot to \"DPI shift (hold)\" on the Controls tab. G HUB uses stage 1 (1200 DPI) on the Sniper button."));
+            },
+        );
+        ui.add_space(10.0);
+    }
+
     if !caps.polling_rates.is_empty() {
         section_card(
             ui,
             "Report rate",
-            "Report period in milliseconds over HID++ 0x8060. Each button sends one setReportRate and reads it back.",
+            "Report period in milliseconds over HID++ 0x8060. In Onboard mode the rate is stored in the active onboard profile; in Software mode one setReportRate is sent and read back.",
             |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                     for hz in &caps.polling_rates {
                         let selected = s.performance.polling_rate == *hz;
-                        if pill_choice(
-                            ui,
-                            &format!("{hz} Hz"),
-                            selected,
-                            &format!("Set the report rate to {hz} Hz. Sends one HID++ report-rate command and reads it back."),
-                        ) && !selected
-                        {
+                        if pill_choice(ui, &format!("{hz} Hz"), selected, &format!("Set the report rate to {hz} Hz.")) && !selected {
                             s.performance.polling_rate = *hz;
                             changed = true;
                         }
@@ -290,114 +605,129 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
                 });
                 ui.add_space(4.0);
                 let rates: Vec<String> = caps.polling_rates.iter().map(|h| format!("{h} Hz")).collect();
-                ui.label(note(
-                    ui,
-                    &format!(
-                        "Active rate: {} Hz. Device lists: {}.",
-                        s.performance.polling_rate,
-                        rates.join(", ")
-                    ),
-                ));
+                ui.label(note(ui, &format!("Active rate: {} Hz. Device lists: {}.", s.performance.polling_rate, rates.join(", "))));
             },
         );
         ui.add_space(10.0);
     }
 
-    let onboard_usable = ld.as_ref().map(|l| l.onboard_usable).unwrap_or(false);
+    let mut enable_profile: Option<u8> = None;
+    let mut disable_profile: Option<u8> = None;
+    let mut rename_profile: Option<(u8, String)> = None;
+    let ld_for_dir = ld.clone().unwrap_or_default();
     if caps.onboard_profiles > 0 && onboard_usable {
+        let ld_ref = ld.clone().unwrap_or_default();
         section_card(
             ui,
             "Onboard memory",
-            "HID++ 0x8100 onboard profiles. Onboard mode writes the active DPI stages, the active stage and the report rate into the selected profile, verifies the CRC and read-back, makes that profile current and switches the mouse to onboard mode. Software mode returns the mouse to live settings from Synapsis.",
+            "HID++ 0x8100 onboard profiles. Onboard mode writes the DPI stages, active stage, DPI-shift stage, report rate, both button layers and both LED blocks into the selected profile, verifies CRC and read-back, selects it and switches the mouse to onboard mode. Software mode returns the mouse to live settings from Synapsis.",
             |ui| {
-                ui.label(note(
-                    ui,
-                    &format!(
-                        "This mouse reports {} onboard profiles. In onboard mode, settings stay on the mouse when Synapsis is closed.",
-                        caps.onboard_profiles
-                    ),
-                ));
+                ui.label(note(ui, &format!("This mouse reports {} onboard profiles. Profiles and buttons stay on the mouse when Synapsis is closed.", caps.onboard_profiles)));
                 ui.add_space(8.0);
                 ui.label(label("MODE"));
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-                    if pill_choice(
-                        ui,
-                        "Software mode",
-                        !s.onboard_mode,
-                        "Software mode: the mouse follows live settings from Synapsis while it runs. No onboard profile is written.",
-                    ) && s.onboard_mode
-                    {
+                    if pill_choice(ui, "Software mode", !s.onboard_mode, "Software mode: the mouse follows live settings from Synapsis while it runs. Button remaps and profile lighting are not written; the live DPI, report rate and lighting controls still work.") && s.onboard_mode {
                         s.onboard_mode = false;
                         changed = true;
                     }
-                    if pill_choice(
-                        ui,
-                        "Onboard mode",
-                        s.onboard_mode,
-                        "Onboard mode: Synapsis writes the current settings into the selected profile on the mouse, makes it active and switches the mouse to onboard mode. Settings stay on the mouse with Synapsis closed.",
-                    ) && !s.onboard_mode
-                    {
+                    if pill_choice(ui, "Onboard mode", s.onboard_mode, "Onboard mode: Synapsis writes the current settings into the selected profile, makes it active and switches the mouse to onboard mode. Settings stay on the mouse with Synapsis closed.") && !s.onboard_mode {
                         s.onboard_mode = true;
                         changed = true;
                     }
                 });
                 ui.add_space(8.0);
-                ui.label(label("PROFILE"));
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-                    for n in 1..=caps.onboard_profiles {
-                        let selected = s.onboard_profile == n;
-                        if pill_choice(
-                            ui,
-                            &format!("Profile {n}"),
-                            selected,
-                            &format!("Use onboard profile {n}. In onboard mode, changing the profile writes the current settings into it and makes it the current profile."),
-                        ) && !selected
-                        {
-                            s.onboard_profile = n;
-                            changed = true;
-                        }
-                    }
-                });
+                ui.label(label("PROFILES"));
+                for p in &ld_ref.onboard_data {
+                    ui.push_id(("logi_prof", p.number), |ui| {
+                        let selected = s.onboard_profile == p.number;
+                        let usable = p.enabled && p.valid_crc;
+                        Frame::new().fill(SURFACE_2).stroke(Stroke::new(1.0_f32, BORDER_SOFT)).corner_radius(CornerRadius::same(5)).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                let selected = s.onboard_profile == p.number;
+                                let active_on_device = ld_ref.current_profile == p.number && ld_ref.onboard_mode == 1;
+                                let usable = p.enabled && p.valid_crc;
+                                let label_txt = format!("Profile {}", p.number);
+                                let tip = if usable {
+                                    format!("Select onboard profile {} and load its stored settings into the controls. Sends the profile to the mouse and makes it current in Onboard mode.", p.number)
+                                } else if !p.enabled {
+                                    format!("Profile {} is initialized in the directory but disabled. Enable it to use it on the mouse.", p.number)
+                                } else {
+                                    format!("Profile {} has no valid data (CRC check failed).", p.number)
+                                };
+                                ui.add_enabled_ui(usable, |ui| {
+                                    if pill_choice(ui, &label_txt, selected, &tip) && !selected {
+                                        load_logitech_profile_into_settings(&mut s, &ld_ref, p);
+                                        changed = true;
+                                    }
+                                });
+                                if active_on_device {
+                                    badge(ui, "ACTIVE ON MOUSE", ACCENT);
+                                }
+                                if !p.enabled && p.sector != 0 && p.valid_crc {
+                                    if ui.small_button("Enable").on_hover_text(format!("Enable profile {} in the onboard directory (sector 0). Synapsis writes the directory entry, fixes the CRC and reads it back.", p.number)).clicked() {
+                                        enable_profile = Some(p.number);
+                                    }
+                                } else if p.enabled && !active_on_device && s.onboard_mode && p.number != s.onboard_profile {
+                                    if ui.small_button("Disable").on_hover_text(format!("Disable profile {} in the onboard directory. The profile data stays in its sector.", p.number)).clicked() {
+                                        disable_profile = Some(p.number);
+                                    }
+                                }
+                            });
+                            let dpi_txt = if p.enabled && p.valid_crc {
+                                let d: Vec<String> = p.dpi_slots.iter().filter(|d| **d > 0).map(|d| d.to_string()).collect();
+                                format!("{} DPI ({}) · {} Hz", d.join(" / "), if p.name.is_empty() { "unnamed" } else { p.name.as_str() }, p.report_rate_hz)
+                            } else if !p.enabled {
+                                "disabled in the directory".into()
+                            } else {
+                                "CRC check failed; profile data hidden".into()
+                            };
+                            ui.label(note(ui, &dpi_txt));
+                            if s.onboard_profile == p.number && p.enabled && p.valid_crc {
+                                let name_id = ui.make_persistent_id(("logi_prof_name_buf", key, p.number));
+                                let mut name_buf: String = ui.data_mut(|d| d.get_temp_mut_or(name_id, p.name.clone()).clone());
+                                ui.horizontal(|ui| {
+                                    ui.label(label("NAME"));
+                                    let resp = ui
+                                        .add(egui::TextEdit::singleline(&mut name_buf).desired_width(200.0).char_limit(23).hint_text("Profile name"))
+                                        .on_hover_text("Type a name (up to 23 characters) and press Enter or click elsewhere. Writes the UTF-16LE name into this profile sector, fixes the CRC and reads it back.");
+                                    let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    if (resp.lost_focus() || enter) && name_buf.trim() != p.name {
+                                        rename_profile = Some((p.number, name_buf.trim().to_string()));
+                                    }
+                                });
+                                ui.data_mut(|d| d.insert_temp(name_id, name_buf));
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    badge(ui, "ACTIVE", ACCENT);
+                    badge(ui, "SELECTED", ACCENT);
                     ui.label(body(format!(
                         "Profile {} of {} · {}",
                         s.onboard_profile.clamp(1, caps.onboard_profiles),
                         caps.onboard_profiles,
-                        if s.onboard_mode {
-                            "onboard mode (settings stay on the mouse)"
-                        } else {
-                            "software mode (live settings)"
-                        }
+                        if s.onboard_mode { "onboard mode (settings stay on the mouse)" } else { "software mode (live settings)" }
                     )));
                 });
                 if let Some((k, ok, msg)) = &app.onboard_status {
                     if k == key {
                         ui.add_space(6.0);
-                        ui.label(
-                            RichText::new(msg)
-                                .size(12.0)
-                                .color(if *ok { ACCENT } else { AMBER }),
-                        );
+                        ui.label(RichText::new(msg).size(12.0).color(if *ok { ACCENT } else { AMBER }));
                     }
                 }
                 ui.add_space(4.0);
-                ui.label(note(
-                    ui,
-                    "Only DPI stages, the active stage and report rate are written to the onboard profile. Button and lighting layouts are not verified for this device, so those controls are not shown.",
-                ));
+                ui.label(note(ui, "Switching to another enabled profile sends its stored settings to the controls and makes it current. Buttons and lighting are written only in Onboard mode."));
             },
         );
         ui.add_space(10.0);
     }
 
     if !caps.dpi && caps.polling_rates.is_empty() && !(caps.onboard_profiles > 0 && onboard_usable) {
-        ui.label(body(
-            "This Logitech device did not report DPI, report rate or usable onboard profile features.",
-        ));
+        ui.label(body("This Logitech device did not report DPI, report rate or usable onboard profile features."));
     }
     if caps.onboard_profiles > 0 && !onboard_usable {
         ui.add_space(6.0);
@@ -409,7 +739,755 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
         *slot = s;
         app.dirty();
     }
+
+    if let Some((n, new_name)) = rename_profile {
+        if let Some(reason) = app.live_write_disable_reason(key, spec) {
+            app.onboard_status = Some((key.to_string(), false, reason.clone()));
+            app.err(reason);
+        } else if let Some(path) = app.device(key).and_then(|d| d.interface_path()).map(|p| p.to_string()) {
+            match logitech_rename_profile(&path, &ld_for_dir, n, &new_name) {
+                Ok(msg) => {
+                    if let Some(d) = app.device_mut(key) {
+                        if let Some(bd) = d.brand_data.as_mut() {
+                            if let Some(l) = bd.logitech.as_mut() {
+                                if let Some(p) = l.onboard_data.iter_mut().find(|p| p.number == n) {
+                                    p.name = new_name.clone();
+                                }
+                            }
+                        }
+                    }
+                    let name_id = ui.make_persistent_id(("logi_prof_name_buf", key, n));
+                    ui.data_mut(|d| d.insert_temp(name_id, new_name.clone()));
+                    app.onboard_status = Some((key.to_string(), true, msg.clone()));
+                    app.engine.log(crate::driver::LogLevel::Info, format!("{}: {msg}", spec.name));
+                    app.dirty();
+                }
+                Err(e) => {
+                    app.onboard_status = Some((key.to_string(), false, e.clone()));
+                    app.err(format!("{}: {e}", spec.name));
+                }
+            }
+        }
+    }
+
+    if let Some(n) = enable_profile.or(disable_profile) {
+        let enable = enable_profile.is_some();
+        if let Some(reason) = app.live_write_disable_reason(key, spec) {
+            app.onboard_status = Some((key.to_string(), false, reason.clone()));
+            app.err(reason);
+        } else if let Some(path) = app.device(key).and_then(|d| d.interface_path()).map(|p| p.to_string()) {
+            let res = if enable {
+                logitech_enable_profile(&path, &ld_for_dir, n, true)
+            } else {
+                logitech_enable_profile(&path, &ld_for_dir, n, false)
+            };
+            match res {
+                Ok(msg) => {
+                    if let Some(d) = app.device_mut(key) {
+                        if let Some(bd) = d.brand_data.as_mut() {
+                            if let Some(l) = bd.logitech.as_mut() {
+                                if let Some(p) = l.onboard_data.iter_mut().find(|p| p.number == n) {
+                                    p.enabled = enable;
+                                }
+                            }
+                        }
+                    }
+                    app.onboard_status = Some((key.to_string(), true, msg.clone()));
+                    app.engine.log(crate::driver::LogLevel::Info, format!("{}: {msg}", spec.name));
+                    app.dirty();
+                }
+                Err(e) => {
+                    app.onboard_status = Some((key.to_string(), false, e.clone()));
+                    app.err(format!("{}: {e}", spec.name));
+                }
+            }
+        }
+    }
 }
+
+// ---------------------------------------------------------------------------
+// Logitech button remaps (0x8100 profile button layers)
+// ---------------------------------------------------------------------------
+
+fn g502_slot_name(slot: usize, is_g502: bool) -> String {
+    if is_g502 {
+        const NAMES: [&str; 11] = [
+            "Left click",
+            "Right click",
+            "Middle click",
+            "Back (G5)",
+            "Forward (G4)",
+            "Sniper / DPI shift (G6)",
+            "G7",
+            "G8",
+            "G9",
+            "Wheel tilt right",
+            "Wheel tilt left",
+        ];
+        if let Some(n) = NAMES.get(slot) {
+            return n.to_string();
+        }
+    }
+    format!("Button {}", slot + 1)
+}
+
+fn key_usage_choices() -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    v.extend(0x04u8..=0x2C); // letters, digits, punctuation, Enter, Esc, Backspace, Tab, Space
+    v.extend(0x2D..=0x38);
+    v.push(0x39);
+    v.extend(0x3A..=0x45); // F1-F12
+    v.extend(0x46..=0x52); // nav + arrows
+    v.extend(0x53..=0x63); // keypad
+    v.extend(0x68..=0x73); // F13-F24
+    v
+}
+
+fn action_choice_label(a: ButtonAction) -> String {
+    match a {
+        ButtonAction::Key { .. } => "Keyboard key...".into(),
+        other => other.label(),
+    }
+}
+
+fn logitech_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
+    let ld = app.device(key).and_then(|d| d.brand_data.as_ref()).and_then(|b| b.logitech.clone());
+    let Some(ld) = ld else {
+        ui.label(body("This device did not answer the Logitech HID++ probe."));
+        return;
+    };
+    if !ld.onboard_usable || ld.button_count == 0 {
+        ui.label(body("Button remaps need usable 0x8100 onboard profiles on this device."));
+        return;
+    }
+    let mut s = app.data.settings_for_device_ref(key, spec);
+    let mut changed = false;
+    let slots = ld.button_count.min(11) as usize;
+    if s.logitech.buttons.len() < slots {
+        let from_prof = ld.onboard_data.iter().find(|p| p.valid_crc && p.enabled).map(|p| p.buttons.clone()).unwrap_or_default();
+        s.logitech.buttons = from_prof.into_iter().take(slots).collect();
+        while s.logitech.buttons.len() < slots {
+            s.logitech.buttons.push(ButtonAction::Disabled);
+        }
+        changed = true;
+    }
+    if ld.has_gshift && s.logitech.shifted_buttons.len() < slots {
+        let from_prof = ld.onboard_data.iter().find(|p| p.valid_crc && p.enabled).map(|p| p.shifted_buttons.clone()).unwrap_or_default();
+        s.logitech.shifted_buttons = from_prof.into_iter().take(slots).collect();
+        while s.logitech.shifted_buttons.len() < slots {
+            s.logitech.shifted_buttons.push(ButtonAction::Disabled);
+        }
+        changed = true;
+    }
+    let is_g502 = spec.name.to_ascii_lowercase().contains("g502");
+
+    let layer_id = ui.make_persistent_id(("logitech_gshift_layer", key));
+    let mut gshift_layer = ui.data_mut(|d| *d.get_temp_mut_or(layer_id, false));
+    if !ld.has_gshift {
+        gshift_layer = false;
+    }
+    let editable = s.onboard_mode;
+
+    section_card(
+        ui,
+        "Buttons",
+        "Logitech 0x8100 onboard profile button layers (11 slots x 4-byte bindings, normal at byte 32 and G-Shift at byte 96). Each change rewrites the active onboard profile, fixes the CRC and reads the profile back.",
+        |ui| {
+            if !editable {
+                ui.label(RichText::new("Button remaps are saved in the onboard profile. Turn Onboard mode ON on the Performance tab to edit and apply them. The current stored bindings are shown below.").size(12.0).color(AMBER));
+                ui.add_space(6.0);
+            }
+            if ld.has_gshift {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                    if pill_choice(ui, "Normal layer", !gshift_layer, "Edit the bindings used in normal use.") && gshift_layer {
+                        gshift_layer = false;
+                    }
+                    if pill_choice(ui, "G-Shift layer", gshift_layer, "Edit the bindings used while a button bound to G-Shift is held.") && !gshift_layer {
+                        gshift_layer = true;
+                    }
+                });
+                ui.add_space(6.0);
+            }
+            ui.add_enabled_ui(editable, |ui| {
+                for slot in 0..slots {
+                    ui.push_id(("logi_btn", slot), |ui| {
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(30.0);
+                            ui.add_sized([190.0, 20.0], egui::Label::new(body(g502_slot_name(slot, is_g502))));
+                            let current = if gshift_layer {
+                                s.logitech.shifted_buttons.get(slot).copied().unwrap_or_default()
+                            } else {
+                                s.logitech.buttons.get(slot).copied().unwrap_or_default()
+                            };
+                            let mut next = current;
+                            egui::ComboBox::from_id_salt(("logi_btn_combo", slot, gshift_layer))
+                                .selected_text(RichText::new(if matches!(current, ButtonAction::Key { .. }) { current.label() } else { action_choice_label(current) }).size(12.0).color(TEXT))
+                                .width(270.0)
+                                .show_ui(ui, |ui| {
+                                    let choices = ButtonAction::choices();
+                                    if matches!(current, ButtonAction::Key { .. }) {
+                                        if ui.selectable_label(true, format!("Keyboard key: {}", current.label())).clicked() {
+                                            next = current;
+                                        }
+                                    } else if matches!(current, ButtonAction::Raw(_)) && !choices.contains(&current) {
+                                        if ui.selectable_label(true, current.label()).clicked() {
+                                            next = current;
+                                        }
+                                    }
+                                    for c in choices {
+                                        let sel = c == current;
+                                        if ui.selectable_label(sel, action_choice_label(c)).clicked() {
+                                            next = c;
+                                        }
+                                    }
+                                    if ui.selectable_label(matches!(current, ButtonAction::Key { .. }), "Keyboard key...").clicked() {
+                                        next = ButtonAction::Key { modifiers: 0, key: 0x04 };
+                                    }
+                                });
+                            if next != current {
+                                if gshift_layer {
+                                    if let Some(v) = s.logitech.shifted_buttons.get_mut(slot) {
+                                        *v = next;
+                                    }
+                                } else if let Some(v) = s.logitech.buttons.get_mut(slot) {
+                                    *v = next;
+                                }
+                                changed = true;
+                            }
+                        });
+                        if let Some(ButtonAction::Key { modifiers, key: usage }) = if gshift_layer {
+                            s.logitech.shifted_buttons.get(slot).copied()
+                        } else {
+                            s.logitech.buttons.get(slot).copied()
+                        } {
+                            let mut mods = modifiers;
+                            let mut key_code = usage;
+                            let mut key_changed = false;
+                            let mut next_action = ButtonAction::Key { modifiers, key: usage };
+                            ui.horizontal(|ui| {
+                                ui.add_space(196.0);
+                                ui.label(label("KEY"));
+                                egui::ComboBox::from_id_salt(("logi_btn_key", slot, gshift_layer))
+                                    .selected_text(RichText::new(hid_key_usage_name(key_code)).size(12.0).color(TEXT))
+                                    .width(150.0)
+                                    .height(280.0)
+                                    .show_ui(ui, |ui| {
+                                        for u in key_usage_choices() {
+                                            if ui.selectable_label(u == key_code, hid_key_usage_name(u)).clicked() && u != key_code {
+                                                key_code = u;
+                                                key_changed = true;
+                                            }
+                                        }
+                                    });
+                                for (bit, name) in [(0x01u8, "Ctrl"), (0x02, "Shift"), (0x04, "Alt"), (0x08, "Win")] {
+                                    let mut on = mods & bit != 0;
+                                    if ui.checkbox(&mut on, name).changed() {
+                                        if on {
+                                            mods |= bit;
+                                        } else {
+                                            mods &= !bit;
+                                        }
+                                        key_changed = true;
+                                    }
+                                }
+                            });
+                            if key_changed {
+                                next_action = ButtonAction::Key { modifiers: mods, key: key_code };
+                            }
+                            if key_changed {
+                                if gshift_layer {
+                                    if let Some(v) = s.logitech.shifted_buttons.get_mut(slot) {
+                                        *v = next_action;
+                                    }
+                                } else if let Some(v) = s.logitech.buttons.get_mut(slot) {
+                                    *v = next_action;
+                                }
+                                changed = true;
+                            }
+                        }
+                        ui.add_space(2.0);
+                    });
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(note(ui, "Normal profile assignments from G HUB are: G6 = DPI shift (hold), G9 = cycle profile, tilt right/left = scroll right/left. G7 and G8 are unassigned in the onboard profile. G-Shift buttons only act while a G-Shift hold button is pressed."));
+            ui.label(note(ui, "Physical button presses cannot be generated by software, so the profile bytes are verified by writing and reading back the mouse profile. Press each remapped button by hand to confirm its action."));
+            ui.label(note(ui, "G HUB software-mode button remaps and macros need a software input hook. Synapsis does not run one, so host-mode remaps and G HUB macros are not available; the onboard bindings above are stored on the mouse."));
+        },
+    );
+    ui.data_mut(|d| d.insert_temp(layer_id, gshift_layer));
+
+    if changed {
+        let slot = app.data.settings_for_device(key, spec);
+        *slot = s;
+        app.dirty();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// RedDragon lighting + per-key colours (EVision)
+// ---------------------------------------------------------------------------
+
+fn reddragon_led_label(idx: usize) -> &'static str {
+    let row = idx / 21;
+    let col = idx % 21;
+    match row {
+        0 => match col {
+            0 => "Esc",
+            2..=13 => ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"][col - 2],
+            15 => "Print Screen",
+            16 => "Scroll Lock",
+            17 => "Pause",
+            _ => "",
+        },
+        1 => match col {
+            0 => "`",
+            1..=10 => ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"][col - 1],
+            11 => "-",
+            12 => "=",
+            13 => "Backspace",
+            15 => "Insert",
+            16 => "Home",
+            17 => "Page Up",
+            18 => "Num Lock",
+            19 => "Keypad /",
+            20 => "Keypad *",
+            _ => "",
+        },
+        2 => match col {
+            0 => "Tab",
+            1..=10 => ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"][col - 1],
+            11 => "[",
+            12 => "]",
+            13 => "\\",
+            15 => "Delete",
+            16 => "End",
+            17 => "Page Down",
+            18 => "Keypad 7",
+            19 => "Keypad 8",
+            20 => "Keypad 9",
+            _ => "",
+        },
+        3 => match col {
+            0 => "Caps Lock",
+            1..=9 => ["A", "S", "D", "F", "G", "H", "J", "K", "L"][col - 1],
+            10 => ";",
+            11 => "'",
+            12 => "Enter",
+            18 => "Keypad 4",
+            19 => "Keypad 5",
+            20 => "Keypad 6",
+            _ => "",
+        },
+        4 => match col {
+            0 => "Left Shift",
+            1..=7 => ["Z", "X", "C", "V", "B", "N", "M"][col - 1],
+            8 => ",",
+            9 => ".",
+            10 => "/",
+            11 => "Right Shift",
+            13 => "Up",
+            18 => "Keypad 1",
+            19 => "Keypad 2",
+            20 => "Keypad 3",
+            _ => "",
+        },
+        5 => match col {
+            0 => "Left Ctrl",
+            1 => "Left Win",
+            2 => "Left Alt",
+            3..=9 => "Space",
+            10 => "Right Alt",
+            11 => "Right Win",
+            12 => "Menu",
+            13 => "Right Ctrl",
+            14 => "Left",
+            15 => "Down",
+            16 => "Right",
+            18 => "Keypad 0",
+            19 => "Keypad .",
+            20 => "Keypad Enter",
+            _ => "",
+        },
+        _ => "",
+    }
+}
+
+fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
+    let rd = app.device(key).and_then(|d| d.brand_data.as_ref()).and_then(|b| b.reddragon.clone());
+    let Some(rd) = rd else {
+        ui.label(body("This RedDragon keyboard did not answer the EVision vendor protocol."));
+        return;
+    };
+    if !rd.evision {
+        ui.label(body("Lighting controls need the EVision vendor interface."));
+        return;
+    }
+    let mut s = app.data.settings_for_device_ref(key, spec);
+    let mut changed = false;
+    let mode = s.reddragon.mode;
+    if s.reddragon.keys.len() != EVISION_LED_COUNT {
+        s.reddragon.keys = rd.keys.clone();
+        changed = true;
+    }
+    if s.reddragon.keys_table.len() != EVISION_LED_COUNT {
+        s.reddragon.keys_table = rd.keys_table.clone();
+        changed = true;
+    }
+    if s.reddragon.base_keys.len() != EVISION_LED_COUNT {
+        s.reddragon.base_keys = rd.keys_table.clone();
+        changed = true;
+    }
+    let uses_color = !matches!(mode, 4 | 11 | 18 | 20);
+    let uses_speed = !matches!(mode, 6 | 16 | 18 | 20);
+    let uses_direction = !matches!(mode, 6 | 20);
+    let uses_multicolor = !matches!(mode, 6 | 20);
+
+    section_card(
+        ui,
+        "Lighting effect",
+        "RedDragon EVision 64-byte vendor reports (command 0x04, report area FF1C). Header bytes at offset 0: mode, brightness, speed, direction, multicolour flag, R, G, B. Changes are written between begin/end commands and the header is read back.",
+        |ui| {
+            ui.label(label("EFFECT"));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 5.0);
+                for (code, name) in REDDRAGON_MODES {
+                    let selected = mode == *code;
+                    let tip = format!("Mode {code}: {name}. Sends lighting mode code {code} to the keyboard.");
+                    if pill_choice(ui, name, selected, &tip) && !selected {
+                        s.reddragon.mode = *code;
+                        changed = true;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(note(ui, "Mode names come from the installed RedDragon language file. Mode 20 uses the 126 per-key colours below."));
+            ui.add_space(8.0);
+
+            ui.label(label("BRIGHTNESS"));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                for (val, txt) in [(0u8, "Off"), (1, "25%"), (2, "50%"), (3, "75%"), (4, "100%")] {
+                    let selected = s.reddragon.brightness == val;
+                    if pill_choice(ui, txt, selected, &format!("Set keyboard brightness to {txt} (byte value {val}).")) && !selected {
+                        s.reddragon.brightness = val;
+                        changed = true;
+                    }
+                }
+            });
+            if s.reddragon.brightness > 4 {
+                ui.label(note(ui, &format!("The keyboard reported brightness {} (kept until a brightness button is clicked).", s.reddragon.brightness)));
+            }
+            ui.add_space(8.0);
+
+            ui.horizontal_wrapped(|ui| {
+                if uses_color {
+                    ui.label(label("COLOUR"));
+                    if ui.color_edit_button_srgb(&mut s.reddragon.color).changed() {
+                        changed = true;
+                    }
+                    ui.label(body(rgb_hex(s.reddragon.color)));
+                } else {
+                    ui.label(note(ui, "This effect does not use the header colour."));
+                }
+            });
+            if uses_speed {
+                ui.horizontal(|ui| {
+                    ui.label(label("SPEED"));
+                    let mut speed = s.reddragon.speed.min(5) as u32;
+                    if ui.add(egui::Slider::new(&mut speed, 0..=5)).changed() {
+                        s.reddragon.speed = speed as u8;
+                        changed = true;
+                    }
+                    ui.label(note(ui, if speed == 0 { "Fastest (0)" } else if speed == 5 { "Slowest (5)" } else { "0 = fastest, 5 = slowest" }));
+                });
+            }
+            if uses_direction {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(label("DIRECTION"));
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                    for dir in 0u8..=3 {
+                        let selected = s.reddragon.direction == dir;
+                        if pill_choice(ui, &format!("{dir}"), selected, &format!("Set direction byte to {dir}. The meaning of the direction depends on the effect.")) && !selected {
+                            s.reddragon.direction = dir;
+                            changed = true;
+                        }
+                    }
+                    if s.reddragon.direction > 3 {
+                        ui.label(note(ui, &format!("Keyboard reports direction {} (kept until a direction button is clicked).", s.reddragon.direction)));
+                    }
+                });
+            }
+            if uses_multicolor {
+                ui.add_space(4.0);
+                let mut multi = s.reddragon.multicolor != 0;
+                if ui.checkbox(&mut multi, "Multicolour / random colour flag").on_hover_text("Sets the multicolour flag byte (offset 4) to 1 or 0. Some effects ignore it.").changed() {
+                    s.reddragon.multicolor = if multi { 1 } else { 0 };
+                    changed = true;
+                }
+                if s.reddragon.multicolor > 1 {
+                    ui.label(note(ui, &format!("Keyboard reports multicolour flag {} (kept until the box is clicked).", s.reddragon.multicolor)));
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(note(ui, &format!("Header read at scan: mode {}, brightness {}, speed {}, direction {}, flag {}, RGB {}.", rd.mode, rd.brightness, rd.speed, rd.direction, rd.multicolor, rgb_hex(rd.color))));
+        },
+    );
+    ui.add_space(10.0);
+
+    let brush_id = ui.make_persistent_id(("rd_brush", key));
+    let mut brush: Rgb = ui.data_mut(|d| *d.get_temp_mut_or(brush_id, s.reddragon.color));
+    let mut fill_action: Option<&'static str> = None;
+    section_card(
+        ui,
+        "Per-key colours",
+        "378 bytes at command 0x10/0x11 (126 LEDs, index = row * 21 + column; labels follow the standard full-size ANSI layout). Only the changed 54-byte packets are sent, then all 126 colours are read back.",
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.label(label("BRUSH"));
+                ui.color_edit_button_srgb(&mut brush);
+                ui.label(body(rgb_hex(brush)));
+                if ui.small_button("Match effect colour").on_hover_text("Use the header colour as the brush colour.").clicked() {
+                    brush = s.reddragon.color;
+                }
+                if ui.small_button("Fill all").on_hover_text("Paint all 126 LEDs with the brush colour and switch to Custom per-key mode.").clicked() {
+                    fill_action = Some("fill");
+                }
+                if ui.small_button("All off").on_hover_text("Set all 126 LEDs to black and switch to Custom per-key mode.").clicked() {
+                    fill_action = Some("off");
+                }
+            });
+            ui.add_space(6.0);
+            let spacing = 4.0;
+            let tile = ((ui.available_width() - spacing * 20.0) / 21.0).clamp(12.0, 34.0);
+            for row in 0..6usize {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(spacing, spacing);
+                    for col in 0..21usize {
+                        let idx = row * 21 + col;
+                        let name = reddragon_led_label(idx);
+                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(tile, tile), if name.is_empty() { egui::Sense::hover() } else { egui::Sense::click() });
+                        let c = s.reddragon.keys.get(idx).copied().unwrap_or([0, 0, 0]);
+                        let painter = ui.painter_at(rect);
+                        if name.is_empty() {
+                            painter.rect_filled(rect.shrink(2.0), CornerRadius::same(4), Color32::from_rgb(24, 24, 26));
+                        } else {
+                            let fill = rgb32(c);
+                            painter.rect_filled(rect, CornerRadius::same(5), fill);
+                            let outline = if fill.r() as u16 + fill.g() as u16 + fill.b() as u16 > 30 {
+                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45))
+                            } else {
+                                Stroke::new(1.0_f32, BORDER)
+                            };
+                            painter.rect_stroke(rect, CornerRadius::same(5), outline, egui::StrokeKind::Inside);
+                            let tip = format!("{name} · LED {idx} · RGB {},{},{} ({})", c[0], c[1], c[2], rgb_hex(c));
+                            let resp = resp.on_hover_text(tip);
+                            if resp.clicked() {
+                                if idx < s.reddragon.keys.len() {
+                                    s.reddragon.keys[idx] = brush;
+                                    s.reddragon.mode = 20;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            let lit = s.reddragon.keys.iter().filter(|c| c.iter().any(|b| *b != 0)).count();
+            ui.label(note(ui, &format!("{lit} of 126 LEDs are lit. Click any key square to paint it with the brush colour; the keyboard switches to Custom per-key (mode 20) automatically.")));
+            ui.add_space(4.0);
+            if ui.small_button("Use brush as effect colour").on_hover_text("Copy the brush colour into the header colour used by the other effects.").clicked() {
+                fill_action = Some("match");
+            }
+            if fill_action == Some("fill") {
+                for c in s.reddragon.keys.iter_mut() {
+                    *c = brush;
+                }
+                s.reddragon.mode = 20;
+                s.reddragon.color = brush;
+                changed = true;
+            } else if fill_action == Some("off") {
+                for c in s.reddragon.keys.iter_mut() {
+                    *c = [0, 0, 0];
+                }
+                s.reddragon.mode = 20;
+                changed = true;
+            } else if fill_action == Some("match") {
+                s.reddragon.color = brush;
+                changed = true;
+            }
+        },
+    );
+    ui.add_space(6.0);
+    ui.label(note(ui, "Per-key colours are stored in the keyboard's custom colour memory (used by mode 20). The header colour for the other effects is the COLOUR control above."));
+    ui.data_mut(|d| d.insert_temp(brush_id, brush));
+    ui.add_space(10.0);
+    if changed {
+        let slot = app.data.settings_for_device(key, spec);
+        *slot = s;
+        app.dirty();
+    }
+    render_brand_sync_card(app, ui);
+}
+
+// ---------------------------------------------------------------------------
+// RedDragon key remaps (EVision key table at 0xC0)
+// ---------------------------------------------------------------------------
+
+fn reddragon_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
+    let rd = app.device(key).and_then(|d| d.brand_data.as_ref()).and_then(|b| b.reddragon.clone());
+    let Some(rd) = rd else {
+        ui.label(body("This RedDragon keyboard did not answer the EVision vendor protocol."));
+        return;
+    };
+    if !rd.evision {
+        return;
+    }
+    let mut s = app.data.settings_for_device_ref(key, spec);
+    let mut changed = false;
+    if s.reddragon.keys_table.len() != EVISION_LED_COUNT {
+        s.reddragon.keys_table = rd.keys_table.clone();
+        changed = true;
+    }
+    if s.reddragon.base_keys.len() != EVISION_LED_COUNT {
+        s.reddragon.base_keys = rd.keys_table.clone();
+        changed = true;
+    }
+    let base = s.reddragon.base_keys.clone();
+    let current = s.reddragon.keys_table.clone();
+
+    let remappable: Vec<usize> = (0..EVISION_LED_COUNT.min(base.len()))
+        .filter(|i| {
+            let e = base[*i];
+            e[0] == 0x02 || e[0] == 0x03 && !(e[1] == 0 && e[2] == 0)
+        })
+        .collect();
+
+    section_card(
+        ui,
+        "Key remap",
+        "RedDragon EVision key table at offset 0xC0 (126 entries x 3 bytes). Each change writes one 3-byte entry, fixes the packet checksum and reads the table back. The keyboard acts on these entries itself.",
+        |ui| {
+            let win_idx: Vec<usize> = remappable.iter().copied().filter(|i| reddragon_entry_is_win(base[*i])).collect();
+            if !win_idx.is_empty() {
+                let locked = win_idx.iter().all(|i| current[*i] == reddragon_disabled_entry());
+                let mut lock = locked;
+                if ui.checkbox(&mut lock, "Lock the Windows key").on_hover_text("Remap the Windows key entries to Disabled, or restore them from the base table. Real key-table writes; no macro or vendor software is involved.").changed() {
+                    for i in &win_idx {
+                        s.reddragon.keys_table[*i] = if lock { reddragon_disabled_entry() } else { base[*i] };
+                    }
+                    changed = true;
+                }
+                ui.add_space(4.0);
+            }
+
+            ui.label(label("SELECT A KEY"));
+            let sel_id = ui.make_persistent_id(("rd_sel_key", key));
+            let mut selected: usize = ui.data_mut(|d| *d.get_temp_mut_or(sel_id, remappable.first().copied().unwrap_or(0)));
+            if !remappable.contains(&selected) {
+                selected = remappable.first().copied().unwrap_or(0);
+            }
+            let mut sorted = remappable.clone();
+            sorted.sort_by_key(|i| reddragon_key_label(base[*i]));
+            egui::ScrollArea::vertical().id_salt(("rd_keys_scroll", key)).max_height(170.0).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                    for i in sorted {
+                        let changed_mark = current.get(i) != base.get(i);
+                        let txt = if changed_mark {
+                            format!("{} -> {}", reddragon_key_label(base[i]), reddragon_key_label(current[i]))
+                        } else {
+                            reddragon_key_label(base[i])
+                        };
+                        let is_sel = i == selected;
+                        let btn = egui::Button::new(RichText::new(txt).size(11.5).color(if is_sel { DARK_TEXT } else if changed_mark { AMBER } else { TEXT_DIM }))
+                            .fill(if is_sel { ACCENT } else if changed_mark { SURFACE_2 } else { Color32::TRANSPARENT })
+                            .stroke(if is_sel { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER_SOFT) })
+                            .corner_radius(10)
+                            .min_size(egui::vec2(0.0, 24.0));
+                        if ui.add(btn).on_hover_text(format!("Entry {i} · base {:02X?} · now {:02X?}", base[i], current.get(i))).clicked() {
+                            selected = i;
+                        }
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            ui.label(label(&format!("EDIT KEY: {}", reddragon_key_label(base.get(selected).copied().unwrap_or([0, 0, 0])).to_ascii_uppercase())));
+            let base_e = base.get(selected).copied().unwrap_or(reddragon_disabled_entry());
+            let cur_e = current.get(selected).copied().unwrap_or(base_e);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(body(format!("Current: {}", reddragon_key_label(cur_e))));
+                if cur_e != base_e && ui.small_button("Restore default key").on_hover_text("Restore the key-table entry read from the keyboard at scan time.").clicked() {
+                    s.reddragon.keys_table[selected] = base_e;
+                    changed = true;
+                }
+                if cur_e != reddragon_disabled_entry() && ui.small_button("Disable this key").on_hover_text("Set this key-table entry to Disabled (02 02 00).").clicked() {
+                    s.reddragon.keys_table[selected] = reddragon_disabled_entry();
+                    changed = true;
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let mut pick: Option<[u8; 3]> = None;
+                egui::ComboBox::from_id_salt(("rd_remap_key", key))
+                    .selected_text(RichText::new("Keyboard key...").size(12.0).color(TEXT))
+                    .width(170.0)
+                    .height(300.0)
+                    .show_ui(ui, |ui| {
+                        for usage in reddragon_key_usage_choices() {
+                            let e = [0x02, 0x02, usage];
+                            if ui.selectable_label(cur_e == e, hid_key_usage_name(usage)).clicked() {
+                                pick = Some(e);
+                            }
+                        }
+                    });
+                egui::ComboBox::from_id_salt(("rd_remap_mod", key))
+                    .selected_text(RichText::new("Modifier...").size(12.0).color(TEXT))
+                    .width(160.0)
+                    .show_ui(ui, |ui| {
+                        for (bit, name) in REDDRAGON_MODIFIER_CHOICES {
+                            let e = [0x02, 0x01, *bit];
+                            if ui.selectable_label(cur_e == e, *name).clicked() {
+                                pick = Some(e);
+                            }
+                        }
+                    });
+                egui::ComboBox::from_id_salt(("rd_remap_media", key))
+                    .selected_text(RichText::new("Media / shortcut...").size(12.0).color(TEXT))
+                    .width(180.0)
+                    .show_ui(ui, |ui| {
+                        for (usage, name) in REDDRAGON_MEDIA_CHOICES {
+                            let e = [0x03, (*usage >> 8) as u8, *usage as u8];
+                            if ui.selectable_label(cur_e == e, *name).clicked() {
+                                pick = Some(e);
+                            }
+                        }
+                    });
+                if let Some(e) = pick {
+                    if e != cur_e {
+                        s.reddragon.keys_table[selected] = e;
+                        changed = true;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.data_mut(|d| d.insert_temp(sel_id, selected));
+            ui.label(note(ui, "A remapped key sends the new key, modifier or media usage from the keyboard hardware. Clicking a key chip does not press it."));
+            ui.label(note(ui, "Macros, onboard hardware profiles, game/scene profiles and USB report rate exist in the RedDragon software only. The EVision layout-1 protocol has no documented command for them here, so Synapsis does not show controls for them."));
+        },
+    );
+    if changed {
+        let slot = app.data.settings_for_device(key, spec);
+        *slot = s;
+        app.dirty();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Standard HID keyboard LED indicators
+// ---------------------------------------------------------------------------
 
 fn indicators_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
     let mut s = app.data.settings_for_device_ref(key, spec);
@@ -439,6 +1517,10 @@ fn indicators_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &De
         app.dirty();
     }
 }
+
+// ---------------------------------------------------------------------------
+// Info tab
+// ---------------------------------------------------------------------------
 
 fn kv(ui: &mut egui::Ui, k: &str, v: &str) {
     ui.horizontal(|ui| {
@@ -475,13 +1557,36 @@ fn info_tab_brand(ui: &mut egui::Ui, dev: &RuntimeDevice) {
                 let feats: Vec<String> = ld.features.iter().map(|(id, idx)| format!("0x{id:04X} (index {idx})")).collect();
                 kv(ui, "HID++ features", &if feats.is_empty() { "none answered".into() } else { feats.join(", ") });
                 kv(ui, "Onboard profile slots", &ld.onboard_profiles.to_string());
-                kv(ui, "Onboard memory verified", if ld.onboard_usable { "yes (read-only CRC check passed)" } else { "no (profile read or CRC check failed; onboard controls hidden)" });
+                kv(ui, "Onboard memory verified", if ld.onboard_usable { "yes (CRC check passed on profile memory)" } else { "no (profile read or CRC check failed; onboard controls hidden)" });
+                if ld.onboard_usable {
+                    kv(ui, "Onboard mode", if ld.onboard_mode == 1 { "onboard (1)" } else if ld.onboard_mode == 2 { "software / host (2)" } else { "unknown" });
+                    kv(ui, "Current profile", &format!("{} (format {})", ld.current_profile, ld.profile_format));
+                    kv(ui, "Button layers", &format!("{} slots · G-Shift {}, DPI shift {}", ld.button_count, if ld.has_gshift { "yes" } else { "no" }, if ld.has_dpi_shift { "yes" } else { "no" }));
+                }
                 if ld.dpi_min >= 50 && ld.dpi_max > ld.dpi_min {
                     kv(ui, "DPI limits", &format!("{}–{} DPI, step {}", ld.dpi_min, ld.dpi_max, ld.dpi_step));
                 }
                 kv(ui, "Buttons reported", &ld.button_count.to_string());
-                if ld.has_lighting_feature {
-                    ui.label(note(ui, "RGB_EFFECTS feature 0x8071 is present on this device. Its effect layout is not verified in this build, so no lighting controls are shown."));
+                if !ld.lighting_zones.is_empty() {
+                    let z: Vec<String> = ld.lighting_zones.iter().map(|z| format!("{}: {} effect(s)", zone_title(z.location, z.index), z.effects.len())).collect();
+                    kv(ui, "Lighting zones (0x8070)", &z.join(", "));
+                } else if ld.has_lighting_feature {
+                    ui.label(note(ui, "The probe saw a lighting feature but it did not answer a usable zone list, so lighting controls are hidden."));
+                }
+                for p in &ld.onboard_data {
+                    if p.valid_crc && p.enabled {
+                        kv(ui, &format!("Profile {}", p.number), &format!("sector 0x{:04X} · {} · {} Hz · DPI {:?} · {}", p.sector, if !p.enabled { "disabled" } else if p.valid_crc { "CRC ok" } else { "CRC bad" }, p.report_rate_hz, p.dpi_slots, if p.name.is_empty() { "(unnamed)" } else { p.name.as_str() }));
+                    }
+                }
+            }
+            if let Some(rd) = &data.reddragon {
+                if rd.evision {
+                    kv(ui, "EVision vendor interface", &format!("path {}, caps {:02X?}", rd.vendor_interface, rd.caps));
+                    kv(ui, "Lighting header", &format!("mode {} · brightness {} · speed {} · direction {} · flag {} · RGB {}", rd.mode, rd.brightness, rd.speed, rd.direction, rd.multicolor, rgb_hex(rd.color)));
+                    let lit = rd.keys.iter().filter(|c| c.iter().any(|b| *b != 0)).count();
+                    kv(ui, "Per-key colours", &format!("{} LEDs read · {} lit", rd.keys.len(), lit));
+                    kv(ui, "Key table", &format!("{} entries read at offset 0xC0", rd.keys_table.len()));
+                    ui.label(note(ui, "EVision layout 1 covers lighting, per-key colours and single-key remaps. Macros, hardware profiles and report rate have no documented layout-1 command here, so they are not shown."));
                 }
             }
             ui.label(note(ui, &format!(

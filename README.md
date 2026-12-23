@@ -9,8 +9,8 @@ This is the public source repository at **https://github.com/fyzenon/synapsis**.
 | Brand | Backend | Shown controls |
 | --- | --- | --- |
 | Razer | Existing Razer HID protocols, THX V3, Windows endpoints | Lighting, performance (DPI, polling, power), button remap, headset audio, microphone, indicators, info. Razer Kraken V4 keeps its merged wired `0x056B` / wireless dongle `0x056C` behavior. |
-| Logitech | HID++ 2.0 over USB receiver or direct connection | Only probed features: DPI (0x2201), report rate (0x8060/0x8061), battery, firmware/name, onboard profiles (0x8100). Lighting controls are not shown unless a verified layout exists. |
-| RedDragon | Standard USB HID | Keyboard LED indicators via the standard HID LED output report, only when the HID descriptor exposes that report. Mice and other devices show info only. No vendor RGB protocol is assumed. |
+| Logitech | HID++ 2.0 over USB receiver or direct connection | Probed features: DPI (0x2201), DPI shift, report rate (0x8060/0x8061), onboard profiles (0x8100) with button remaps (normal and G-Shift layers), two lighting zones (0x8070), battery, firmware/name. Lighting and button controls appear only when the device answers the real feature probe. |
+| RedDragon | Standard USB HID + EVision vendor HID (usage FF1C/0092) | EVision layout-1 keyboards: 19 lighting modes, colour, brightness, speed, direction, multicolour flag, 126-LED per-key colour grid, single-key / modifier / media remaps and Windows-key lock. Other RedDragon devices keep standard HID keyboard LED indicators (when the descriptor exposes the 1-byte LED report) or info only. |
 
 Every device page is capability driven: tabs, cards and controls are hidden when the connected device does not report that capability. Unsupported controls are not drawn and do not pretend to work. Devices are scanned on startup, on rescan and on hot-plug.
 
@@ -33,15 +33,33 @@ There are no Push, Apply or Read buttons. Every setting change goes straight to 
 
 The "mic on" chime used to play because the headset was reinitialized on every push. The THX V3 device is now initialized once per process, and capture/render bindings are set once. Microphone volume and mute write one Windows endpoint value each, with a read-back of only that value, and never reset the default device. The chime never plays for a setting change.
 
-## Logitech onboard memory mode
+## Logitech G502 HERO / G HUB parity (v0.3.0)
 
-For Logitech devices whose probe reports onboard profiles (0x8100), the Performance page shows an Onboard Memory section:
+Tested on a real G502 HERO (`046D:C08B`, HID++ device index 0xFF, report rate 1000 Hz, active DPI 3200):
 
-- **Onboard mode** writes DPI stages, the active DPI stage and the polling rate into the selected initialized onboard profile using HID++ 0x8100 memory writes, recomputes and verifies the sector CRC-16/CCITT, reads the sector back, sets the current profile and switches the device to onboard mode. Settings stay on the device with Synapsis closed.
-- **Software mode** sends the device back to host mode so it follows live Synapsis settings.
-- The active profile number is shown. If a profile is not initialized on the device, Synapsis says so and does not invent a layout. Button assignments and lighting are written only when the capability probe exposes those features; otherwise only DPI and report rate are stored.
+- **Performance tab**: DPI (up to 5 stages, 100–25600 in 50 DPI steps), DPI-shift stage selector (Sniper/G6 hold stage, stored in profile byte 2), report rate (125/250/500/1000 Hz), and onboard memory.
+- **Onboard memory**: 5 profile slots read from HID++ 0x8100, decoded (name, DPI stages, default index, shift index, report rate, 11 normal + 11 G-Shift button bindings, two LED blocks). Profile 1 is active. Onboard mode writes the whole profile with the untouched bytes preserved, fixes CRC-16/CCITT, verifies the read-back, switches to onboard mode, selects the profile, sets the active DPI index and reads live DPI back. Profiles can be renamed (UTF-16LE name at bytes 160..207, CRC checked), enabled or disabled in the directory (sector 0) with CRC verification; the current profile cannot be disabled. Profile 2–5 data stays untouched when disabled.
+- **Lighting tab**: two zones (DPI indicator = zone 1 / location 1, logo = zone 2 / location 2), each with Off, Solid, Breathing (colour, period, intensity) and Cycle (period, intensity). Live changes use 0x8070 `setZoneEffect` and read back with `getZoneEffect` / `getZoneColor`. In Onboard mode the matching 11-byte LED blocks (logo at offset 208, DPI indicator at offset 219) are also stored in the active profile.
+- **Controls tab**: all 11 button slots on two layers (Normal and G-Shift): Disabled, mouse buttons, keyboard key + Ctrl/Shift/Alt/Win, media keys, DPI shift, DPI up/down/cycle/default, profile cycle/next/previous, G-Shift hold, scroll up/down. Bindings are written into the active onboard profile.
+- **Software mode**: DPI and report rate use live HID++ commands (0x2201 `setSensorDpi` / 0x8060) and lighting uses live 0x8070. Button remaps need onboard memory, so the Controls page shows them read-only with a clear message in Software mode.
+- HID++ 0x8071 RGB effects are not used. HID++ macros (0x8100 macro format) are not implemented, and G HUB software-mode button remaps and macros need a software input hook that Synapsis does not run; these are stated on the Controls page. G HUB's `lighting_sleep` idle-lighting setting has no verified device command here and is software-only. This wired mouse has no battery or power-saving controls. G HUB button-card guidance is not needed: the onboard profile bytes are authoritative and match the G HUB configuration read on this PC.
 
-Onboard memory writing is implemented from public HID++ 0x8100 protocol documentation and has not been tested on real Logitech hardware in this build.
+## RedDragon K582RGB V2 / RedDragon software parity (v0.3.0)
+
+Tested on the real keyboard (`320F:5000`, EVision layout 1, vendor HID collection usage page `0xFF1C`, usage `0x0092`, 64-byte reports):
+
+- **Lighting tab**: all 19 effect codes with names from the installed RedDragon language file (Go with the stream, Clouds fly, Winding paths, The trial of light, Breathing, Normally on, Pass without trace, Ripple graff, Fast run without trace, Snow winter jasmine, Flowers blooming, Swift action, Hurricane, Accumulate, Digital Times, Both ways, Surmount, Fast and the Furious, Custom per-key), brightness 0–4, speed 0–5, direction 0–3, multicolour flag, header RGB colour. Header writes use begin/end commands around a config-memory write at offset 0 and read the 8-byte header back.
+- **Per-key colours**: 6 × 21 grid of rounded squares covering 126 LEDs (index = row × 21 + column). Brush colour picker, click-to-paint, Fill all, All off, Match effect colour. Writing sends only the changed 54-byte packets at offsets 0, 54, ... 324 (command 0x11) and reads all 126 colours back with command 0x10. Painting selects Custom per-key (mode 20).
+- **Controls tab**: key-table remaps (126 entries at offset 0xC0) for keyboard keys, modifier keys, media/shortcut usages, Disabled, and restore default, plus a Windows-key lock switch. Writes are one 3-byte entry between begin/end commands and are read back.
+- **Not possible on this hardware / not exposed**: macros, hardware onboard profiles, vendor game/scene profiles and USB report rate have no documented EVision layout-1 command here, so no controls are shown for them. The installed RedDragon software can only do those through undocumented or separate paths. The keyboard stays info-only for those features.
+
+## Beyond vendor parity
+
+- Up to 5 DPI stages and per-stage DPI shift on the mouse (G HUB uses the same 5 slots).
+- Mouse + keyboard colour sync: one colour picker sets a matching solid colour on both the Logitech mouse zones and the RedDragon keyboard in one step.
+- Application profiles now apply saved Logitech and RedDragon settings to the real hardware when a profile is loaded, together with Razer devices. Saved Logitech button, lighting, DPI and report-rate values and RedDragon lighting, per-key and key-table values are pushed with the same read-back checks.
+- Per-key lighting on the keyboard and two independent lighting zones on the mouse.
+- Existing Synapsis macro editor for software macros is unchanged; it does not write hardware macros into either device.
 
 ## Notifications and tooltips
 
@@ -97,3 +115,5 @@ synapsis [OPTIONS]
 - Hardware writes only use documented or publicly captured protocol commands and always read back.
 - Microsoft Defender SmartScreen may warn about the unsigned exe. Compare the SHA-256 of the downloaded `synapsis.exe` with `synapsis.exe.sha256` from the same release.
 - Protocol details, status notes and verification scripts are in `docs/` and `STATUS.md`.
+- v0.3.0 real-hardware verification (set, read back, confirmed, original restored and re-read): Logitech G502 HERO profile 1 save/CRC/read-back with DPI stages 1200/2400/3200/6400, active DPI stage, DPI-shift stage byte, report rate 500 Hz, both lighting zone blocks, normal and G-Shift button entries, live Solid/Breathing/Cycle zone effects (colour, period, intensity), profile 2 enable/select/disable, profile rename, software-mode DPI/report-rate/lighting writes and switching back to onboard mode. RedDragon K582: lighting header static and Custom per-key modes plus the original mode restored, brightness, speed, direction, multicolour flag, RGB colour, 126 per-key colour packets (including mode 20 in the same write bracket), key-table remap and Windows-key disable. Final restore check: mouse profile 1 and directory byte-for-byte, profile 1 active, onboard mode on, live DPI 3200, report rate 1000 Hz, both zones Cycle 8000 ms at 100%; keyboard header `03 02 05 FF 00 A0 A0 A4`, 126 colours and 126 key-table entries byte-for-byte.
+- Not verified: physical button, key, tilt and sniper presses (software cannot generate them, so remaps and DPI shift still need a hand check), actual LED colours by eye (verified by device read-back only), RedDragon macros / hardware profiles / report rate (no documented layout-1 command, controls intentionally not shown), and the GUI layout was not visually reviewed.

@@ -364,6 +364,16 @@ pub struct UserSettings {
     /// Round 20: Linked Games free order (ids). Unknown ids are ignored; missing ids go last.
     #[serde(default)]
     pub linked_order: Vec<String>,
+    /// Sync one solid colour to the Logitech mouse lighting and the RedDragon keyboard lighting.
+    #[serde(default)]
+    pub sync_brand_color: bool,
+    /// Colour used by the cross-brand lighting sync.
+    #[serde(default = "default_sync_color")]
+    pub sync_color: Rgb,
+}
+
+fn default_sync_color() -> Rgb {
+    [68, 240, 138]
 }
 
 /// One extra global shortcut: modifiers + one letter, and the action it runs.
@@ -408,6 +418,8 @@ impl Default for UserSettings {
             language: default_language(),
             dynamic_lighting: false,
             linked_order: Vec::new(),
+            sync_brand_color: false,
+            sync_color: default_sync_color(),
         }
     }
 }

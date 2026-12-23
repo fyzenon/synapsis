@@ -576,6 +576,65 @@ pub fn logitech_hidpp_exchange(device_path: &str, request: &[u8; 20]) -> Result<
     res
 }
 
+/// Send one 64-byte EVision vendor report (report ID 0x04) to a RedDragon keyboard on the
+/// FF1C vendor collection and wait for the matching 64-byte answer (same command and offset).
+/// Only RedDragon vendor IDs and the FF1C vendor collection are accepted.
+pub fn reddragon_hid_exchange(device_path: &str, request: &[u8; 64]) -> Result<[u8; 64], String> {
+    const REDDRAGON_VENDOR_IDS: &[u16] = &[0x04D9, 0x0C45, 0x258A, 0x25A7, 0x320F, 0x3554];
+    let caps = hid_caps(device_path).ok_or_else(|| "Could not read the HID caps of the RedDragon interface.".to_string())?;
+    if caps.usage_page != 0xFF1C {
+        return Err(format!("Refusing to send an EVision report to usage page 0x{:04X} (expected 0xFF1C).", caps.usage_page));
+    }
+    let handle = open_verified_rw(device_path, REDDRAGON_VENDOR_IDS, "RedDragon")?;
+    let res = (|| -> Result<[u8; 64], String> {
+        overlapped_write(handle, request, 500)?;
+        unsafe {
+            for _ in 0..8 {
+                let event = CreateEventW(null(), 0, 0, null());
+                if event.is_null() {
+                    return Err("Could not create HID wait event.".into());
+                }
+                let mut ov: OVERLAPPED = std::mem::zeroed();
+                ov.hEvent = event;
+                let mut buf = [0u8; 64];
+                let mut got = 0u32;
+                let ok = ReadFile(handle, buf.as_mut_ptr(), 64, &mut got, &mut ov);
+                if ok == 0 {
+                    let err = GetLastError();
+                    if err != ERROR_IO_PENDING {
+                        CloseHandle(event);
+                        return Err(format!("RedDragon HID read failed (error {err})."));
+                    }
+                    let wait = WaitForSingleObject(event, 250);
+                    if wait != WAIT_OBJECT_0 {
+                        windows_sys::Win32::System::IO::CancelIoEx(handle, &ov);
+                        WaitForSingleObject(event, 50);
+                        CloseHandle(event);
+                        return Err("No reply from the RedDragon keyboard (EVision timeout).".into());
+                    }
+                    if GetOverlappedResult(handle, &mut ov, &mut got, 0) == 0 {
+                        let err = GetLastError();
+                        CloseHandle(event);
+                        return Err(format!("RedDragon HID read completion failed (error {err})."));
+                    }
+                }
+                CloseHandle(event);
+                if got as usize == 64
+                    && buf[0] == 0x04
+                    && buf[3] == request[3]
+                    && buf[5] == request[5]
+                    && buf[6] == request[6]
+                {
+                    return Ok(buf);
+                }
+            }
+            Err("The RedDragon keyboard did not send a matching EVision reply.".into())
+        }
+    })();
+    unsafe { CloseHandle(handle) };
+    res
+}
+
 /// Write one standard HID output report to a device of an allowed vendor (RedDragon).
 pub fn hid_send_output_report(device_path: &str, allowed_vids: &[u16], data: &[u8]) -> Result<(), String> {
     let handle = open_verified_rw(device_path, allowed_vids, "RedDragon")?;

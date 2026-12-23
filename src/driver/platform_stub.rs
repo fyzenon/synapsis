@@ -95,6 +95,10 @@ pub fn hid_send_output_report(_device_path: &str, _allowed_vids: &[u16], _data: 
     Err("Standard HID output reports are implemented for Windows only.".into())
 }
 
+pub fn reddragon_hid_exchange(_device_path: &str, _request: &[u8; 64]) -> Result<[u8; 64], String> {
+    Err("RedDragon EVision reports are implemented for Windows only.".into())
+}
+
 pub fn hid_caps(_device_path: &str) -> Option<HidCaps> {
     None
 }

@@ -909,15 +909,28 @@ pub fn visible_tabs_for_runtime(dev: &RuntimeDevice) -> Vec<DeviceDetailTab> {
         Brand::Logitech => {
             let c = &dev.spec.capabilities;
             let mut tabs = Vec::new();
+            if c.lighting {
+                tabs.push(DeviceDetailTab::Lighting);
+            }
             if c.dpi || !c.polling_rates.is_empty() {
                 tabs.push(DeviceDetailTab::Performance);
+            }
+            if c.remap {
+                tabs.push(DeviceDetailTab::Controls);
             }
             tabs.push(DeviceDetailTab::Info);
             tabs
         }
         Brand::RedDragon => {
+            let c = &dev.spec.capabilities;
             let mut tabs = Vec::new();
-            if dev.spec.capabilities.standard_leds {
+            if c.lighting {
+                tabs.push(DeviceDetailTab::Lighting);
+            }
+            if c.remap {
+                tabs.push(DeviceDetailTab::Controls);
+            }
+            if c.standard_leds {
                 tabs.push(DeviceDetailTab::Indicators);
             }
             tabs.push(DeviceDetailTab::Info);
@@ -1716,29 +1729,98 @@ impl SynapsisApp {
         let brand_defaults: Vec<(String, DeviceSpec)> = self
             .devices
             .iter()
-            .filter(|d| d.spec.brand == Brand::Logitech)
+            .filter(|d| d.spec.brand == Brand::Logitech || d.spec.brand == Brand::RedDragon)
             .map(|d| (d.key.clone(), d.spec.clone()))
             .collect();
         for (key, spec) in brand_defaults {
-            let Some(ld) = self.device(&key).and_then(|d| d.brand_data.as_ref()).and_then(|b| b.logitech.clone()) else { continue };
-            let slot = self.data.settings_for_device(&key, &spec);
-            if spec.capabilities.dpi {
-                if let Some(dpi) = ld.dpi {
-                    if slot.performance.dpi_stages.is_empty() {
-                        slot.performance.dpi_stages.push(dpi);
-                        slot.performance.active_dpi_stage = 0;
-                    } else {
-                        let idx = slot.performance.active_dpi_stage.min(slot.performance.dpi_stages.len() - 1);
-                        slot.performance.dpi_stages[idx] = dpi;
+            let brand_data = self.device(&key).and_then(|d| d.brand_data.clone());
+            if let Some(rd) = brand_data.as_ref().and_then(|b| b.reddragon.clone()) {
+                if rd.evision {
+                    let slot = self.data.settings_for_device(&key, &spec);
+                    if slot.reddragon.keys.is_empty() || slot.reddragon.keys_table.is_empty() || slot.reddragon.base_keys.is_empty() {
+                        let base = rd.keys_table.clone();
+                        slot.reddragon = RedDragonSettings {
+                            mode: rd.mode,
+                            brightness: rd.brightness,
+                            speed: rd.speed,
+                            direction: rd.direction,
+                            multicolor: rd.multicolor,
+                            color: rd.color,
+                            keys: rd.keys.clone(),
+                            keys_table: rd.keys_table.clone(),
+                            base_keys: base,
+                        };
                     }
                 }
             }
-            if let Some(hz) = ld.polling_hz {
-                if spec.capabilities.polling_rates.contains(&hz) {
-                    slot.performance.polling_rate = hz;
+            let Some(ld) = brand_data.as_ref().and_then(|b| b.logitech.clone()) else { continue };
+            let slot = self.data.settings_for_device(&key, &spec);
+            if ld.onboard_usable {
+                slot.performance.onboard_profiles = spec.capabilities.onboard_profiles.max(1);
+                // Only seed brand controls from the device when this profile has none yet. Saved
+                // values stay untouched so profile switches and rescans do not overwrite them.
+                let brand_empty = slot.logitech.buttons.is_empty() || slot.logitech.zones.is_empty();
+                if brand_empty {
+                if ld.onboard_mode == 1 || ld.onboard_mode == 2 {
+                    slot.onboard_mode = ld.onboard_mode == 1;
                 }
+                let prof = ld
+                    .onboard_data
+                    .iter()
+                    .find(|p| p.number == ld.current_profile.max(1) && p.valid_crc)
+                    .or_else(|| ld.onboard_data.iter().find(|p| p.valid_crc));
+                if let Some(prof) = prof {
+                    slot.onboard_profile = prof.number;
+                    let stages: Vec<u32> = prof.dpi_slots.iter().copied().filter(|d| *d > 0).collect();
+                    if !stages.is_empty() {
+                        let before_default = prof.dpi_slots.iter().take(prof.default_dpi_index).filter(|d| **d > 0).count();
+                        let before_shift = prof.dpi_slots.iter().take(prof.shift_dpi_index).filter(|d| **d > 0).count();
+                        slot.performance.dpi_stages = stages.clone();
+                        slot.performance.active_dpi_stage = before_default.min(stages.len() - 1);
+                        slot.logitech.dpi_shift_stage = before_shift.min(stages.len() - 1);
+                    }
+                    if prof.report_rate_hz > 0 && (spec.capabilities.polling_rates.is_empty() || spec.capabilities.polling_rates.contains(&prof.report_rate_hz)) {
+                        slot.performance.polling_rate = prof.report_rate_hz;
+                    }
+                    let n = ld.button_count.max(11).min(11) as usize;
+                    if slot.logitech.buttons.is_empty() {
+                        slot.logitech.buttons = prof.buttons.iter().take(n).copied().collect();
+                    }
+                    if slot.logitech.shifted_buttons.is_empty() && ld.has_gshift {
+                        slot.logitech.shifted_buttons = prof.shifted_buttons.iter().take(n).copied().collect();
+                    }
+                    if slot.logitech.zones.is_empty() && !ld.lighting_zones.is_empty() {
+                        let mut zones: Vec<MouseZoneLighting> = Vec::new();
+                        for (zi, z) in ld.lighting_zones.iter().enumerate() {
+                            let fallback_block = if z.location == 2 || zi == 1 { prof.led_blocks.first() } else { prof.led_blocks.get(1) };
+                            let fallback = fallback_block.map(|b| crate::driver::brands::parse_led_block(b)).unwrap_or_default();
+                            zones.push(z.current.clone().unwrap_or(fallback));
+                        }
+                        slot.logitech.zones = zones;
+                    }
+                }
+                } else if slot.onboard_profile > slot.performance.onboard_profiles {
+                    slot.onboard_profile = 1;
+                }
+            } else {
+                if spec.capabilities.dpi {
+                    if let Some(dpi) = ld.dpi {
+                        if slot.performance.dpi_stages.is_empty() {
+                            slot.performance.dpi_stages.push(dpi);
+                            slot.performance.active_dpi_stage = 0;
+                        } else {
+                            let idx = slot.performance.active_dpi_stage.min(slot.performance.dpi_stages.len() - 1);
+                            slot.performance.dpi_stages[idx] = dpi;
+                        }
+                    }
+                }
+                if let Some(hz) = ld.polling_hz {
+                    if spec.capabilities.polling_rates.contains(&hz) {
+                        slot.performance.polling_rate = hz;
+                    }
+                }
+                slot.performance.onboard_profiles = spec.capabilities.onboard_profiles.max(1);
             }
-            slot.performance.onboard_profiles = spec.capabilities.onboard_profiles.max(1);
         }
 
         // Repair selections.
@@ -1837,6 +1919,77 @@ impl SynapsisApp {
         }
     }
 
+    /// Keep the cached Logitech / RedDragon device state in step with accepted writes for the
+    /// Info, profile and lighting cards. Shared by auto-apply and profile loading.
+    fn update_brand_cache_after_apply(&mut self, key: &str, spec: &DeviceSpec, new: &DeviceSettings) {
+        let Some(d) = self.device_mut(key) else { return };
+        let Some(bd) = d.brand_data.as_mut() else { return };
+        match spec.brand {
+            Brand::Logitech => {
+                if let Some(l) = bd.logitech.as_mut() {
+                    l.current_profile = new.onboard_profile.clamp(1, l.onboard_profiles.max(1));
+                    l.onboard_mode = if new.onboard_mode { 1 } else { 2 };
+                    let mut slots = new.performance.dpi_stages.clone();
+                    slots.resize(5, 0);
+                    let blocks: Vec<(usize, [u8; 11])> = new
+                        .logitech
+                        .zones
+                        .iter()
+                        .enumerate()
+                        .map(|(zi, z)| {
+                            let loc = l.lighting_zones.iter().find(|lz| lz.index as usize == zi).map(|lz| lz.location).unwrap_or(0);
+                            (if loc == 2 || zi == 1 { 0 } else { 1 }, crate::driver::brands::encode_led_block(z))
+                        })
+                        .collect();
+                    for p in l.onboard_data.iter_mut() {
+                        if new.onboard_mode && p.number == new.onboard_profile {
+                            p.dpi_slots = slots.clone();
+                            p.default_dpi_index = new.performance.active_dpi_stage.min(4);
+                            p.shift_dpi_index = new.logitech.dpi_shift_stage.min(4);
+                            p.report_rate_hz = new.performance.polling_rate;
+                            if !new.logitech.buttons.is_empty() {
+                                p.buttons = new.logitech.buttons.iter().take(11).copied().collect();
+                            }
+                            if !new.logitech.shifted_buttons.is_empty() {
+                                p.shifted_buttons = new.logitech.shifted_buttons.iter().take(11).copied().collect();
+                            }
+                            if p.led_blocks.len() < 2 {
+                                p.led_blocks.resize(2, [0u8; 11]);
+                            }
+                            for (bi, block) in &blocks {
+                                if let Some(b) = p.led_blocks.get_mut(*bi) {
+                                    *b = *block;
+                                }
+                            }
+                        }
+                    }
+                    for (zi, z) in new.logitech.zones.iter().enumerate() {
+                        if let Some(lz) = l.lighting_zones.get_mut(zi) {
+                            lz.current = Some(z.clone());
+                        }
+                    }
+                }
+            }
+            Brand::RedDragon => {
+                if let Some(r) = bd.reddragon.as_mut() {
+                    r.mode = new.reddragon.mode;
+                    r.brightness = new.reddragon.brightness;
+                    r.speed = new.reddragon.speed;
+                    r.direction = new.reddragon.direction;
+                    r.multicolor = new.reddragon.multicolor;
+                    r.color = new.reddragon.color;
+                    if new.reddragon.keys.len() == crate::driver::brands::EVISION_LED_COUNT {
+                        r.keys = new.reddragon.keys.clone();
+                    }
+                    if new.reddragon.keys_table.len() == crate::driver::brands::EVISION_LED_COUNT {
+                        r.keys_table = new.reddragon.keys_table.clone();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Coalesced auto-apply. Changed settings are sent at most once per 140 ms per device; the
     /// final value always arrives because a pending trailing write is scheduled at the end of
     /// the interval. Each changed field uses its own single-setting write.
@@ -1869,24 +2022,41 @@ impl SynapsisApp {
             self.auto_due.remove(&key);
             self.auto_last_send.insert(key.clone(), now);
             let results = self.auto_send_diff(&dev, &old, &new);
-            // If a Logitech DPI write is refused by the mouse (read-back mismatch), roll the
-            // DPI stages back to the last accepted values so the UI never shows a value the
-            // mouse rejected. The error is still reported below.
+            // If a brand write is refused by the device (read-back mismatch, missing feature or
+            // invalid profile), roll that device's brand settings back to the last accepted values
+            // so the UI never shows a value the device rejected. The error is still reported below.
+            let any_err = results.iter().any(|r| r.is_err());
             let dpi_failed = spec.brand == Brand::Logitech
                 && results.iter().any(|r| match r {
                     Err(e) => e.contains("DPI") || e.contains("setSensorDpi") || e.contains("ADJUSTABLE_DPI"),
                     Ok(_) => false,
                 });
-            if dpi_failed {
+            if any_err && matches!(spec.brand, Brand::Logitech | Brand::RedDragon) || dpi_failed {
                 let slot = self.data.settings_for_device(&key, &spec);
-                slot.performance.dpi_stages = old.performance.dpi_stages.clone();
-                slot.performance.active_dpi_stage = old.performance.active_dpi_stage;
-                let mut snap = new.clone();
-                snap.performance.dpi_stages = old.performance.dpi_stages.clone();
-                snap.performance.active_dpi_stage = old.performance.active_dpi_stage;
+                match spec.brand {
+                    Brand::Logitech => {
+                        slot.performance.dpi_stages = old.performance.dpi_stages.clone();
+                        slot.performance.active_dpi_stage = old.performance.active_dpi_stage;
+                        slot.performance.polling_rate = old.performance.polling_rate;
+                        slot.onboard_mode = old.onboard_mode;
+                        slot.onboard_profile = old.onboard_profile;
+                        slot.logitech = old.logitech.clone();
+                    }
+                    Brand::RedDragon => {
+                        slot.reddragon = old.reddragon.clone();
+                        slot.keyboard_leds = old.keyboard_leds;
+                    }
+                    _ => {
+                        slot.performance.dpi_stages = old.performance.dpi_stages.clone();
+                        slot.performance.active_dpi_stage = old.performance.active_dpi_stage;
+                    }
+                }
+                let mut snap = old.clone();
+                snap.performance.onboard_profiles = new.performance.onboard_profiles;
                 self.auto_snapshots.insert(key.clone(), snap);
                 self.dirty();
             } else {
+                self.update_brand_cache_after_apply(&key, &spec, &new);
                 self.auto_snapshots.insert(key.clone(), new);
             }
             for res in results {
@@ -1914,7 +2084,7 @@ impl SynapsisApp {
         let mut out: Vec<Result<String, String>> = Vec::new();
         let payload = self.data.clone();
 
-        // RedDragon standard HID keyboard LEDs.
+        // RedDragon: standard HID keyboard LEDs plus EVision lighting, per-key colours and key table.
         if spec.brand == Brand::RedDragon {
             if old.keyboard_leds != new.keyboard_leds && spec.capabilities.standard_leds {
                 let Some(path) = dev.interface_path().map(|s| s.to_string()) else {
@@ -1927,10 +2097,59 @@ impl SynapsisApp {
                     out.push(crate::driver::brands::write_standard_leds(&path, spec.vendor_id, new.keyboard_leds));
                 }
             }
+            if old.reddragon != new.reddragon {
+                let rd = dev.brand_data.as_ref().and_then(|b| b.reddragon.clone());
+                let Some(rd) = rd else {
+                    out.push(Err("This RedDragon keyboard did not answer the EVision vendor protocol.".into()));
+                    return out;
+                };
+                let Some(path) = dev.interfaces.get(rd.vendor_interface).cloned() else {
+                    out.push(Err("The EVision vendor interface path is not available.".into()));
+                    return out;
+                };
+                if let Some(reason) = self.live_write_disable_reason(&key, &spec) {
+                    out.push(Err(reason));
+                    return out;
+                }
+                let o = &old.reddragon;
+                let n = &new.reddragon;
+                if o.keys_table != n.keys_table && n.keys_table.len() == crate::driver::brands::EVISION_LED_COUNT {
+                    let changed: Vec<(usize, [u8; 3])> = n
+                        .keys_table
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, e)| o.keys_table.get(*i) != Some(*e))
+                        .map(|(i, e)| (i, *e))
+                        .collect();
+                    out.push(crate::driver::brands::reddragon_write_key_entries(&path, &changed));
+                }
+                let header_changed = o.mode != n.mode
+                    || o.brightness != n.brightness
+                    || o.speed != n.speed
+                    || o.direction != n.direction
+                    || o.multicolor != n.multicolor
+                    || o.color != n.color;
+                let mut header_done = false;
+                if o.keys != n.keys && n.keys.len() == crate::driver::brands::EVISION_LED_COUNT {
+                    let changed = if o.keys.len() == crate::driver::brands::EVISION_LED_COUNT {
+                        Some(crate::driver::brands::evision_changed_packets(&o.keys, &n.keys))
+                    } else {
+                        None
+                    };
+                    // Switching to Custom per-key mode (20) goes in the same begin/end bracket as
+                    // the colour packets so the keyboard shows the new colours immediately.
+                    let bracket_header = if header_changed && n.mode == 20 { Some(n) } else { None };
+                    out.push(crate::driver::brands::reddragon_write_colors_bracket(&path, &n.keys, changed.as_ref(), bracket_header));
+                    header_done = bracket_header.is_some();
+                }
+                if header_changed && !header_done {
+                    out.push(crate::driver::brands::reddragon_write_header(&path, n));
+                }
+            }
             return out;
         }
 
-        // Logitech HID++ live DPI and report rate (onboard mode is handled below when present).
+        // Logitech HID++: DPI, report rate, onboard profiles, buttons and lighting zones.
         if spec.brand == Brand::Logitech {
             let ld = dev.brand_data.as_ref().and_then(|b| b.logitech.clone());
             let Some(ld) = ld else {
@@ -1941,50 +2160,86 @@ impl SynapsisApp {
             };
             let old_dpi = old.performance.current_dpi();
             let new_dpi = new.performance.current_dpi();
-            let dpi_changed = old.performance.dpi_stages != new.performance.dpi_stages || old_dpi != new_dpi;
+            let stages_changed = old.performance.dpi_stages != new.performance.dpi_stages;
+            let active_changed = old_dpi != new_dpi;
+            let dpi_changed = stages_changed || active_changed;
             let rate_changed = old.performance.polling_rate != new.performance.polling_rate;
-            if let Some(reason) = self.live_write_disable_reason(&key, &spec) {
-                if dpi_changed || rate_changed {
-                    out.push(Err(reason));
-                }
-                return out;
-            }
+            let buttons_changed = old.logitech.buttons != new.logitech.buttons || old.logitech.shifted_buttons != new.logitech.shifted_buttons;
+            let shift_changed = old.logitech.dpi_shift_stage != new.logitech.dpi_shift_stage;
+            let zones_changed = old.logitech.zones != new.logitech.zones;
             let mode_changed = old.onboard_mode != new.onboard_mode;
             let prof_changed = old.onboard_profile != new.onboard_profile;
+            if !(dpi_changed || rate_changed || buttons_changed || shift_changed || zones_changed || mode_changed || prof_changed) {
+                return out;
+            }
+            if let Some(reason) = self.live_write_disable_reason(&key, &spec) {
+                out.push(Err(reason));
+                return out;
+            }
+            let apply_zones = |out: &mut Vec<Result<String, String>>, only_changed: bool, force_all: bool| {
+                if !spec.capabilities.lighting {
+                    return;
+                }
+                for (zi, zone) in new.logitech.zones.iter().enumerate() {
+                    let changed = old.logitech.zones.get(zi) != Some(zone);
+                    if force_all || (only_changed && changed) {
+                        out.push(crate::driver::brands::logitech_apply_zone(&path, &ld, zi as u8, zone));
+                    }
+                }
+            };
             if ld.onboard_profiles > 0 && ld.onboard_usable {
                 if new.onboard_mode {
-                    let write_profile = mode_changed || prof_changed || dpi_changed || rate_changed;
-                    if write_profile || prof_changed || mode_changed {
-                        let res = crate::driver::brands::logitech_apply_onboard(&path, &ld, new, write_profile);
-                        if new.onboard_mode {
-                            let ok = res.as_ref().is_ok();
-                            let text = match &res {
-                                Ok(m) => m.clone(),
-                                Err(e) => format!("Onboard mode failed: {e}"),
-                            };
-                            self.onboard_status = Some((key.clone(), ok, text));
+                    let write_profile = mode_changed || prof_changed || stages_changed || active_changed || rate_changed || shift_changed || buttons_changed || zones_changed;
+                    if write_profile {
+                        let res = crate::driver::brands::logitech_apply_onboard(&path, &ld, new, true);
+                        let ok = res.as_ref().is_ok();
+                        let text = match &res {
+                            Ok(m) => m.clone(),
+                            Err(e) => format!("Onboard mode failed: {e}"),
+                        };
+                        self.onboard_status = Some((key.clone(), ok, text));
+                        out.push(res);
+                        if ok && spec.capabilities.lighting {
+                            apply_zones(&mut out, true, prof_changed || mode_changed || stages_changed || active_changed || rate_changed || shift_changed || buttons_changed);
                         }
+                    }
+                } else {
+                    if mode_changed {
+                        let res = crate::driver::brands::logitech_set_onboard_mode(&path, &ld, false);
+                        let ok = res.as_ref().is_ok();
+                        let text = match &res {
+                            Ok(m) => m.clone(),
+                            Err(e) => format!("Software mode failed: {e}"),
+                        };
+                        self.onboard_status = Some((key.clone(), ok, text));
                         out.push(res);
                     }
-                } else if mode_changed {
-                    let res = crate::driver::brands::logitech_set_onboard_mode(&path, &ld, false);
-                    let ok = res.as_ref().is_ok();
-                    let text = match &res {
-                        Ok(m) => m.clone(),
-                        Err(e) => format!("Software mode failed: {e}"),
-                    };
-                    self.onboard_status = Some((key.clone(), ok, text));
-                    out.push(res);
+                    if (stages_changed || active_changed) && spec.capabilities.dpi {
+                        out.push(crate::driver::brands::logitech_set_dpi(&path, &ld, new_dpi));
+                    }
+                    if rate_changed && !spec.capabilities.polling_rates.is_empty() {
+                        out.push(crate::driver::brands::logitech_set_polling(&path, &ld, new.performance.polling_rate));
+                    }
+                    if buttons_changed {
+                        out.push(Err("Button remaps are saved in the onboard profile. Turn Onboard mode ON to write them.".into()));
+                    }
+                    if zones_changed {
+                        apply_zones(&mut out, true, false);
+                    }
                 }
-                if new.onboard_mode {
-                    return out;
+            } else {
+                if dpi_changed && spec.capabilities.dpi {
+                    out.push(crate::driver::brands::logitech_set_dpi(&path, &ld, new_dpi));
                 }
-            }
-            if dpi_changed && spec.capabilities.dpi {
-                out.push(crate::driver::brands::logitech_set_dpi(&path, &ld, new_dpi));
-            }
-            if rate_changed && !spec.capabilities.polling_rates.is_empty() {
-                out.push(crate::driver::brands::logitech_set_polling(&path, &ld, new.performance.polling_rate));
+                if rate_changed && !spec.capabilities.polling_rates.is_empty() {
+                    out.push(crate::driver::brands::logitech_set_polling(&path, &ld, new.performance.polling_rate));
+                }
+                if zones_changed && spec.capabilities.lighting {
+                    apply_zones(&mut out, true, false);
+                }
+                if buttons_changed || shift_changed || mode_changed || prof_changed {
+                    out.push(Err("Onboard profile memory is not usable on this device, so button, DPI-shift and profile changes were not written.".into()));
+                }
             }
             return out;
         }
@@ -3491,6 +3746,133 @@ impl SynapsisApp {
                 ));
                 continue;
             };
+
+            // --- Brand devices: apply the saved Logitech / RedDragon settings to real hardware ---
+            if spec.brand == Brand::Logitech {
+                let rt = self.listed_devices().into_iter().find(|d| d.key == *key);
+                let ld = rt.as_ref().and_then(|d| d.brand_data.as_ref()).and_then(|b| b.logitech.clone());
+                let path = rt.as_ref().and_then(|d| d.interface_path().map(|s| s.to_string()));
+                let disabled = self.live_write_disable_reason(key, spec);
+                let res: Result<(String, Vec<String>), String> = (|| {
+                    if let Some(reason) = disabled {
+                        return Err(reason);
+                    }
+                    let ld = ld.ok_or_else(|| "the mouse did not answer HID++ 2.0 feature discovery".to_string())?;
+                    let path = path.ok_or_else(|| "no HID interface path for the mouse".to_string())?;
+                    if saved.onboard_mode {
+                        if !ld.onboard_usable {
+                            return Err("onboard memory did not pass the read-only CRC check".into());
+                        }
+                        let msg = crate::driver::brands::logitech_apply_onboard(&path, &ld, saved, true)?;
+                        let mut extra = Vec::new();
+                        for (zi, z) in saved.logitech.zones.iter().enumerate() {
+                            extra.push(crate::driver::brands::logitech_apply_zone(&path, &ld, zi as u8, z)?);
+                        }
+                        Ok((msg, extra))
+                    } else {
+                        let mut msgs = Vec::new();
+                        msgs.push(crate::driver::brands::logitech_set_onboard_mode(&path, &ld, false)?);
+                        if spec.capabilities.dpi {
+                            msgs.push(crate::driver::brands::logitech_set_dpi(&path, &ld, saved.performance.current_dpi())?);
+                        }
+                        if !spec.capabilities.polling_rates.is_empty() {
+                            msgs.push(crate::driver::brands::logitech_set_polling(&path, &ld, saved.performance.polling_rate)?);
+                        }
+                        for (zi, z) in saved.logitech.zones.iter().enumerate() {
+                            msgs.push(crate::driver::brands::logitech_apply_zone(&path, &ld, zi as u8, z)?);
+                        }
+                        msgs.push("Software mode: button remaps stay in onboard profiles and were not written.".into());
+                        Ok((msgs.join(" "), Vec::new()))
+                    }
+                })();
+                match res {
+                    Ok((msg, extra)) => {
+                        self.update_brand_cache_after_apply(key, spec, saved);
+                        lines.push(ApplyLine::new(&spec.name, "Logitech profile", ApplyStatus::Sent, msg));
+                        for e in extra {
+                            lines.push(ApplyLine::new(&spec.name, "Lighting zone", ApplyStatus::Sent, e));
+                        }
+                    }
+                    Err(e) => lines.push(ApplyLine::new(&spec.name, "Logitech profile", ApplyStatus::Failed, e)),
+                }
+                continue;
+            }
+            if spec.brand == Brand::RedDragon {
+                let rt = self.listed_devices().into_iter().find(|d| d.key == *key);
+                let rd = rt.as_ref().and_then(|d| d.brand_data.as_ref()).and_then(|b| b.reddragon.clone());
+                let vpath = rd.as_ref().and_then(|r| rt.as_ref().and_then(|d| d.interfaces.get(r.vendor_interface).cloned()));
+                let led_path = rt.as_ref().and_then(|d| d.interface_path().map(|s| s.to_string()));
+                let disabled = self.live_write_disable_reason(key, spec);
+                let res: Result<String, String> = (|| {
+                    if let Some(reason) = disabled {
+                        return Err(reason);
+                    }
+                    let rd = rd.ok_or_else(|| "the keyboard did not answer the EVision vendor protocol".to_string())?;
+                    let vpath = vpath.ok_or_else(|| "the EVision vendor interface path is not available".to_string())?;
+                    let mut msgs = Vec::new();
+                    let mut hs = saved.reddragon.clone();
+                    if hs.keys.len() != crate::driver::brands::EVISION_LED_COUNT {
+                        hs.keys = rd.keys.clone();
+                    }
+                    if hs.keys_table.len() != crate::driver::brands::EVISION_LED_COUNT {
+                        hs.keys_table = rd.keys_table.clone();
+                    }
+                    if hs.base_keys.len() != crate::driver::brands::EVISION_LED_COUNT {
+                        hs.base_keys = rd.keys_table.clone();
+                    }
+                    let curhdr = crate::driver::brands::reddragon_read_header(&vpath)?;
+                    let want = [hs.mode, hs.brightness.min(5), hs.speed.min(5), hs.direction, hs.multicolor, hs.color[0], hs.color[1], hs.color[2]];
+                    let header_changed = curhdr.len() < 8 || curhdr[..8] != want;
+                    let mut header_done = false;
+                    let keys = hs.keys.clone();
+                    if keys.len() == crate::driver::brands::EVISION_LED_COUNT {
+                        let cur = crate::driver::brands::reddragon_read_colors(&vpath)?;
+                        if cur != keys {
+                            let ch = crate::driver::brands::evision_changed_packets(&cur, &keys);
+                            let bracket_header = if header_changed && hs.mode == 20 { Some(&hs) } else { None };
+                            msgs.push(crate::driver::brands::reddragon_write_colors_bracket(&vpath, &keys, Some(&ch), bracket_header)?);
+                            header_done = bracket_header.is_some();
+                        }
+                    }
+                    let mut table = saved.reddragon.keys_table.clone();
+                    if table.len() != crate::driver::brands::EVISION_LED_COUNT {
+                        table = rd.keys_table.clone();
+                    }
+                    if table.len() == crate::driver::brands::EVISION_LED_COUNT {
+                        let cur = crate::driver::brands::reddragon_read_key_table(&vpath)?;
+                        let changed: Vec<(usize, [u8; 3])> = table
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, e)| cur.get(*i) != Some(*e))
+                            .map(|(i, e)| (i, *e))
+                            .collect();
+                        if !changed.is_empty() {
+                            msgs.push(crate::driver::brands::reddragon_write_key_entries(&vpath, &changed)?);
+                        }
+                    }
+                    if header_changed && !header_done {
+                        msgs.push(crate::driver::brands::reddragon_write_header(&vpath, &hs)?);
+                    }
+                    if spec.capabilities.standard_leds && saved.keyboard_leds != 0 {
+                        if let Some(lp) = &led_path {
+                            msgs.push(crate::driver::brands::write_standard_leds(lp, spec.vendor_id, saved.keyboard_leds)?);
+                        }
+                    }
+                    Ok(if msgs.is_empty() {
+                        format!("{} already matches the saved profile settings.", spec.name)
+                    } else {
+                        msgs.join(" ")
+                    })
+                })();
+                match res {
+                    Ok(msg) => {
+                        self.update_brand_cache_after_apply(key, spec, saved);
+                        lines.push(ApplyLine::new(&spec.name, "RedDragon profile", ApplyStatus::Sent, msg));
+                    }
+                    Err(e) => lines.push(ApplyLine::new(&spec.name, "RedDragon profile", ApplyStatus::Failed, e)),
+                }
+                continue;
+            }
 
             // --- Lighting: effect and brightness ---
             let light = &saved.lighting;
