@@ -254,6 +254,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         if let Some(reason) = &viz_reason {
             ui.label(RichText::new(if selected.is_some() { format!("Visualizer is off: {reason}") } else { reason.clone() }).size(11.5).color(amber()));
         }
+        if wired.is_empty() {
+            ui.label(note(ui, "What still needs the headset: the Kraken V4 must be connected with its USB-C cable so Windows shows the wired USB device 0x056B. Only that wired link takes live streamed LED frames. The 0x056C wireless dongle carries audio and THX controls only, so this page draws no start control and no target list for it."));
+        }
         if let Some(lb) = app.viz_loop.as_ref() {
             let info = lb.info();
             ui.label(note(ui, &format!("Audio source: {} ({} Hz, {} channels, 32-bit float loopback).", info.endpoint, info.rate, info.channels)));

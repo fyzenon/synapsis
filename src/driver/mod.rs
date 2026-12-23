@@ -515,6 +515,21 @@ impl DriverEngine {
         }
     }
 
+    /// Keep the report-collection capabilities already read for interfaces that are still
+    /// present. A fresh SetupAPI scan has no caps (usage page and report lengths are zero), so
+    /// a device-change event that changes no interface path must not wipe them.
+    pub fn preserve_interface_caps(&mut self, prior: &[HidInterface]) {
+        for iface in &mut self.interfaces {
+            if let Some(old) = prior.iter().find(|p| p.device_path == iface.device_path) {
+                iface.usage_page = old.usage_page;
+                iface.usage = old.usage;
+                iface.input_report_len = old.input_report_len;
+                iface.output_report_len = old.output_report_len;
+                iface.feature_report_len = old.feature_report_len;
+            }
+        }
+    }
+
     /// Query HID report caps for every supported brand through a zero-access metadata
     /// handle. No report is read or written. Used to pick the right collection. For non-Razer
     /// brands the real HID product string replaces a generic Windows friendly name.
@@ -4896,5 +4911,37 @@ mod k64_audio_engine_tests {
         assert!(mismatch.contains("wireless dongle"), "{mismatch}");
         // Wired frames keep the original wording.
         assert_eq!(k64_transport_error(0x00, timeout.clone()), timeout);
+    }
+
+    #[test]
+    fn interface_caps_survive_a_scan_that_changes_no_path() {
+        let mut engine = DriverEngine::new();
+        let mut prior = HidInterface::default();
+        prior.device_path = "path-056c".into();
+        prior.vendor_id = 0x1532;
+        prior.product_id = 0x056C;
+        prior.usage_page = K64_VENDOR_USAGE_PAGE;
+        prior.usage = K64_VENDOR_USAGE;
+        prior.input_report_len = 64;
+        prior.output_report_len = 64;
+        prior.feature_report_len = 9;
+        engine.interfaces = vec![prior.clone()];
+        // A fresh scan result has zero caps until describe_interfaces reads them.
+        let mut scanned = prior.clone();
+        scanned.usage_page = 0;
+        scanned.usage = 0;
+        scanned.input_report_len = 0;
+        scanned.output_report_len = 0;
+        scanned.feature_report_len = 0;
+        let keep = engine.interfaces.clone();
+        engine.interfaces = vec![scanned];
+        engine.preserve_interface_caps(&keep);
+        let got = &engine.interfaces[0];
+        assert_eq!(got.usage_page, K64_VENDOR_USAGE_PAGE);
+        assert_eq!(got.usage, K64_VENDOR_USAGE);
+        assert_eq!(got.feature_report_len, 9);
+        // The preserved interface passes the Kraken collection check.
+        let spec = crate::core::catalog::spec_for_pid(0x056C).expect("kraken dongle");
+        assert!(DriverEngine::k64_check_interface(&spec, Some(got)).is_ok());
     }
 }

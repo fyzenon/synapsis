@@ -1859,7 +1859,7 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
             });
             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                 let tip = if thx_ok {
-                    "THX Spatial Audio uses the THX V3 native API with HID 0x9E/0x1E firmware speaker EQ status sync. The switch saves the profile value; press Apply to write it, or use the DEMO tab to apply it directly."
+                    "THX Spatial Audio uses the THX V3 native API with HID 0x9E/0x1E firmware speaker EQ status sync. The switch writes the profile value and reads it back with the THX V3 getter immediately; the DEMO tab can preview it directly."
                 } else if crate::driver::thx::thx_supported_pid(spec.pid) {
                     "The THX V3 container was not found on this PC, so the THX controls are hidden. This headset supports THX Spatial Audio; start Razer THX Spatial Audio (or its service) and rescan HID."
                 } else {
@@ -1987,7 +1987,7 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
             ui.add_space(12.0);
             card_frame().show(ui, |ui| {
                 ui.set_width(col_w - 40.0);
-                card_heading_row(ui, "GAME/CHAT BALANCE", "Move between game audio and chat audio: 0 = full chat, 10 = middle, 20 = full game. Read GET 0xE5; Apply SET 0xE4 with read-back.");
+                card_heading_row(ui, "GAME/CHAT BALANCE", "Move between game audio and chat audio: 0 = full chat, 10 = middle, 20 = full game. A change writes SET 0xE4 and reads the same value back with GET 0xE5.");
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("MORE CHAT").size(9.5).strong().color(muted_fg()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2066,7 +2066,7 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
         }
         a.eq_preset = EqPreset::Custom;
         changed = true;
-        app.info("EQ reset to flat (Custom). Press Apply to write it.");
+        app.info("EQ reset to flat (Custom). The change is written and read back now.");
     }
     if changed {
         settings.audio.clamp();
@@ -2122,7 +2122,7 @@ fn enhancement_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
             ui.set_width(col_w);
             card_frame().show(ui, |ui| {
                 ui.set_width(col_w - 40.0);
-                card_heading_row(ui, "AUDIO ENHANCEMENT", "THX V3 render enhancers: Bass Boost, Sound Normalization and Voice Clarity. Read fills from the headset; Apply writes and reads back.");
+                card_heading_row(ui, "AUDIO ENHANCEMENT", "THX V3 render enhancers: Bass Boost, Sound Normalization and Voice Clarity. Each change writes its own setter and reads back with the getter.");
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                     for (idx, text) in [(0u8, "SOUND NORMALIZATION"), (1, "BASS BOOST"), (2, "VOICE CLARITY")] {
@@ -2148,7 +2148,7 @@ fn enhancement_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
                     changed = true;
                 }
                 ui.label(note(ui, desc));
-                ui.label(note(ui, "THX V3 render API: Get/SetRenderBassBoost, Get/SetRenderNormalization and Get/SetRenderVocalClarity with their level getters/setters (0..100). Apply checks each getter read-back."));
+                ui.label(note(ui, "THX V3 render API: Get/SetRenderBassBoost, Get/SetRenderNormalization and Get/SetRenderVocalClarity with their level getters/setters (0..100). Each change reads the same value back with the getter."));
                 ui.add_space(8.0);
                 let _ = (apply, read_hid, audio_guard_on);
                 ui.label(note(ui, "Changes apply automatically as soon as you change them. Each THX control uses its own setter and read-back. Microphone voice clarity, high-pass filter, mic preview, noise cancellation, sensitivity and volume normalization are on the MIC tab."));
@@ -2249,7 +2249,7 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                 if let Some(why) = &block_text {
                     ui.label(RichText::new(why).size(11.5).color(amber()));
                 }
-                ui.label(note(ui, "0 = off, or 15 to 60 minutes. A change is sent when you release the slider or click the toggle: SET 0xAC must be accepted (status 0x02) and the value must match the GET 0x2C read-back. The same command is sent to the wired 0x056B headset and through the 0x056C dongle. Other Apply buttons and profile loads never write this value."));
+                ui.label(note(ui, "0 = off, or 15 to 60 minutes. A change is sent when you release the slider or click the toggle: SET 0xAC must be accepted (status 0x02) and the value must match the GET 0x2C read-back. The same command is sent to the wired 0x056B headset and through the 0x056C dongle. Other controls and profile loads never write this value."));
                 let _ = (read_hid, audio_guard_on);
                 ui.label(note(ui, "Changes apply automatically when you release the slider or click the toggle. If a write is refused, the control is reset to the value read back from the headset."));
                 audio_status_box(app, ui, key);
@@ -2419,7 +2419,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
             ui.set_width(col_w);
             card_frame().show(ui, |ui| {
                 ui.set_width(col_w - 40.0);
-                card_heading_row(ui, "MICROPHONE", "Microphone input volume and mute. Volume and Windows mute use the Kraken V4 Chat capture endpoint in Windows; the headset mute uses HID 0x55/0xE9 with GET read-back.");
+                card_heading_row(ui, "MICROPHONE", "Microphone input volume and mute. The Kraken V4 has no HID gain command, so mic volume and Windows mute use the real Kraken V4 Chat capture endpoint (USB Audio Class) and are set and read back; the headset mute uses HID 0x55/0xE9 with GET read-back.");
                 if endpoint_map {
                     if endpoints_paused {
                         ui.label(RichText::new(format!("Microphone volume and the Windows mute toggle are disabled now: {}. They do not save or send a new value until the endpoint is available.", endpoint_block.as_deref().unwrap_or("Windows audio endpoints are paused"))).size(11.5).color(amber()));
@@ -2440,7 +2440,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                     if let Some(reason) = &endpoint_block {
                         mic_ui.response.on_disabled_hover_text(reason);
                     }
-                    ui.label(note(ui, "This slider and mute toggle write the capture endpoint only. Other settings never change Windows volume or mute. They are disabled under Audio Guard or while a game or fullscreen app is detected."));
+                    ui.label(note(ui, "This slider and mute toggle write the capture endpoint only and read the value back. Other settings never change Windows volume or mute. They are disabled under Audio Guard or while a game or fullscreen app is detected."));
                     ui.add_space(4.0);
                 } else {
                     ui.label(note(ui, "Microphone volume and mute are not mapped for this model in this build. No controls are shown."));
@@ -2482,14 +2482,14 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
             ui.set_width(col_w);
             card_frame().show(ui, |ui| {
                 ui.set_width(col_w - 40.0);
-                card_heading_row(ui, "MIC ENHANCEMENTS", "THX V3 capture enhancements: SetCaptureNormalization, SetCaptureVocalClarity, SetCaptureNoiseReduction and SetCaptureVoiceGate with their level setters. Apply reads each back with the getter.");
+                card_heading_row(ui, "MIC ENHANCEMENTS", "THX V3 capture controls: volume normalization, vocal clarity, mic noise cancellation and mic sensitivity. Each change calls only its own setter and reads the same value back with the getter.");
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                     for (idx, text) in [
                         (0u8, "VOLUME NORMALIZATION"),
                         (1, "VOCAL CLARITY"),
                         (2, "MIC NOISE CANCELLATION"),
-                        (3, "VOICE GATE"),
+                        (3, "MIC SENSITIVITY"),
                     ] {
                         if razer_outline_pill(ui, text, enh == idx, 0.0).clicked() && enh != idx {
                             enh = idx;
@@ -2511,7 +2511,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                                 a.mic_volume_normalization_level = v.round().clamp(10.0, 100.0) as u8;
                                 changed = true;
                             }
-                            ui.label(note(ui, "Keeps the microphone level even (THX 10..100)."));
+                            ui.label(note(ui, "Keeps the microphone level even (THX 10..100). THX V3 SetCaptureNormalization and SetCaptureNormalizationLevel, read back with the getters."));
                         }
                         1 => {
                             if razer_toggle(ui, &mut a.mic_voice_clarity, "Vocal Clarity") {
@@ -2522,7 +2522,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                                 a.mic_voice_clarity_level = v.round().clamp(0.0, 100.0) as u8;
                                 changed = true;
                             }
-                            ui.label(note(ui, "Improves speech clarity (0..100)."));
+                            ui.label(note(ui, "Improves speech clarity (0..100). THX V3 SetCaptureVocalClarity and SetCaptureVocalClarityLevel, read back with the getters."));
                         }
                         2 => {
                             if razer_toggle(ui, &mut a.mic_ambient_noise_reduction, "Mic Noise Cancellation") {
@@ -2533,10 +2533,10 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                                 a.mic_anr_level = v.round().clamp(10.0, 100.0) as u8;
                                 changed = true;
                             }
-                            ui.label(note(ui, "Cuts background noise. UI 10..100 maps to THX 10..60 (Synapsis scaling)."));
+                            ui.label(note(ui, "Cuts background noise. UI 10..100 maps to THX 10..60 (Synapsis scaling). THX V3 SetCaptureNoiseReduction and SetCaptureNoiseReductionLevel, read back with the getters."));
                         }
                         _ => {
-                            if razer_toggle(ui, &mut a.mic_sensitivity_enabled, "Voice Gate") {
+                            if razer_toggle(ui, &mut a.mic_sensitivity_enabled, "Mic Sensitivity") {
                                 changed = true;
                             }
                             let mut v = a.mic_sensitivity as f32;
@@ -2545,7 +2545,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                                 changed = true;
                             }
                             ui.label(note(ui, &format!(
-                                "{} / 5 · {:.0} dB gate threshold. Steps 1..5 map to -60..-20 dB (10*n - 70).",
+                                "{} / 5 · {:.0} dB gate threshold. Steps 1..5 map to -60..-20 dB (10*n - 70). THX V3 SetCaptureVoiceGate and SetCaptureVoiceGateLevel, read back with the getters.",
                                 a.mic_sensitivity,
                                 crate::driver::thx::sensitivity_to_db(a.mic_sensitivity)
                             )));

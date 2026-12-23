@@ -2497,15 +2497,10 @@ impl SynapsisApp {
             };
             if a_old.spatial_audio != a_new.spatial_audio {
                 if a_new.spatial_audio {
+                    // THX Spatial Audio needs the firmware speaker EQ status off first (HID 0x9E).
                     out.push(self.engine.set_kraken64_speaker_eq_status(&spec, false, iface.as_ref(), &payload));
                 }
-                                out.push(driver::thx::apply_kraken_thx_setting(spec.pid, a_new, ThxSetting::Spatial));
-                if a_new.spatial_audio {
-                    out.push(self.engine.set_kraken64_speaker_eq_status(&spec, false, iface.as_ref(), &payload));
-                }
-                } else {
-                // Spatial was not changed, so the firmware speaker EQ status pre-clear is skipped;
-                // all other THX controls are independent single-setting writes.
+                out.push(driver::thx::apply_kraken_thx_setting(spec.pid, a_new, ThxSetting::Spatial));
             }
             thx(a_old.bass_boost != a_new.bass_boost, ThxSetting::BassBoost, &mut out);
             thx(a_old.bass_boost_level != a_new.bass_boost_level, ThxSetting::BassBoostLevel, &mut out);
@@ -2856,6 +2851,9 @@ impl SynapsisApp {
                 .collect()
         };
         let old_ifaces = brand_ifaces(&self.engine.interfaces);
+        // SetupAPI returns no report-collection caps. Keep the caps already read for interfaces
+        // that stay present, so a device-change event that changes nothing does not wipe them.
+        let prior_ifaces = self.engine.interfaces.clone();
         let had_held_session = self.engine.k64_session_active();
         let before: Vec<(String, String)> = self
             .devices
@@ -2868,6 +2866,7 @@ impl SynapsisApp {
         } else {
             self.engine.rescan_interfaces();
         }
+        self.engine.preserve_interface_caps(&prior_ifaces);
         let new_ifaces = brand_ifaces(&self.engine.interfaces);
         if old_ifaces == new_ifaces {
             if trigger == "USB device event" {
@@ -3314,7 +3313,7 @@ impl SynapsisApp {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
         Ok(format!(
-            "{}: {} Windows volume and mute were not changed: profile load and Driver Lab send the headset HID audio commands and THX V3 controls only (use Devices > Audio > Apply to headset for Windows levels).",
+            "{}: {} Windows volume and mute were not changed: profile load and Driver Lab send the headset HID audio commands and THX V3 controls only (use the volume slider on the Devices Sound tab, or the microphone slider and mute on the Devices Mic tab, to change Windows levels).",
             dev.spec.name, parts.join(" ")
         ))
     }
@@ -3345,7 +3344,7 @@ impl SynapsisApp {
         if let Err(err) = self.apply_kraken_thx_and_speaker_eq(&dev.spec, &audio, iface.as_ref(), true, true, &mut parts) {
             return Err(format!("{}: {} {err}", dev.spec.name, parts.join(" ")));
         }
-        parts.push("Windows playback volume, mute and microphone level were not changed: only Apply writes Windows levels.".into());
+        parts.push("Windows playback volume, mute and microphone level were not changed: only the volume sliders and mute controls on the Sound and Mic tabs write Windows levels.".into());
         Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
     }
 
@@ -3434,7 +3433,7 @@ impl SynapsisApp {
                         self.note_dongle_pending(key, spec, "Audio/THX");
                         let waiting = self.dongle_waiting_settings(key, spec);
                         let msg = if mic_only {
-                            format!("0x056C has no linked headset. Microphone settings stayed saved in the active profile; they are not queued. When the headset links, the queue sends playback Audio/THX ({waiting}); then press Apply on MIC to send the microphone settings.")
+                            format!("0x056C has no linked headset. Microphone settings stayed saved in the active profile; they are not queued. When the headset links, the queue sends playback Audio/THX ({waiting}); then use the MIC tab controls to send the microphone settings.")
                         } else {
                             format!("0x056C has no linked headset. Playback Audio/THX settings are saved in the active profile and waiting for a headset: {waiting}. The queue sends lighting and playback Audio/THX when the headset links; microphone settings and the wireless timeout are not queued.")
                         };
