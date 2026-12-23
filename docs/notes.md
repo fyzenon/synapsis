@@ -308,3 +308,10 @@
 - Capture backend: ddagrab is probed once (2 frames in 5 s); on this PC the desktop session
   is locked (LockApp.exe), so DXGI duplication returns no frame and the GDI fallback is used.
 - Proof: verification/round17-clip-proof.log + verification/clips-test17/.
+
+## Round 30 notes (2026-12-23, v0.9.0)
+
+- Single instance: `src/single_instance.rs` holds only the shared `Local\Synapsis.SingleInstance` mutex; no env override. On a conflict `tray::signal_existing_open()` posts `WM_LBUTTONUP` to the first instance tray window (`SynapsisTrayWindow`, class title `Synapsis Tray`) and retries until it exists.
+- Tray hide/show: `tray::set_main_window_cloaked` (DWMWA_CLOAK = 13, in process, UI thread) replaces Visible(false)/Minimized/SW_HIDE. Cloaked WS_VISIBLE window idles at 0 CPU; SW_HIDE spun one core at 100%. Open: uncloak, Minimized(false), Visible(true), OuterPosition only when a saved or measured place exists, Maximized(true) when saved, Focus.
+- Ghost window cause: old hide set WS_EX_TOOLWINDOW + ITaskbarList::DeleteTab + SW_MINIMIZE; minimized window at (-32000,-32000) 160x28 is the mini title bar seen at the bottom-left corner above the taskbar.
+- RedDragon per-key page: RD_OTHER_* chips and notes removed; canvas draws the 104 keys of `rd_key_layout()`; `RD_UNUSED_LEDS` is test-only.

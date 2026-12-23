@@ -87,9 +87,6 @@ ENVIRONMENT:
                          HID scans read the file instead of SetupAPI, so attach and
                          detach can be exercised on a machine whose devices cannot
                          be unplugged. Leave it unset in normal use.
-    SYNAPSIS_INSTANCE_MUTEX (check only) Use a separate single-instance name so a
-                         check launch can run beside an open Synapsis. Leave it
-                         unset in normal use.
 
 SAFETY:
     Live mode is the normal mode for detected Razer hardware. Device scans are
@@ -292,14 +289,14 @@ fn main() -> ExitCode {
     // without creating a second window or a second HID session. CLI flags returned above.
     if !single_instance::acquire() {
         let line = format!(
-            "Second launch (pid {}) detected the running Synapsis instance and brought the existing window to the front; no second window or HID session was opened.\n",
+            "Second launch (pid {}) detected the running Synapsis instance and asked it to open its window; no second window, tray icon or HID session was opened.\n",
             std::process::id()
         );
         use std::io::Write;
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("synapsis.log")) {
             let _ = f.write_all(line.as_bytes());
         }
-        eprintln!("Synapsis is already running. The existing window was brought to the front; no second HID session was opened.");
+        eprintln!("Synapsis is already running. Its window was opened; no second instance was started.");
         return ExitCode::SUCCESS;
     }
     match run_gui(data_dir) {
@@ -410,34 +407,26 @@ fn desktop_bounds() -> (f32, f32, f32, f32) {
     (0.0, 0.0, 1920.0, 1080.0)
 }
 
-fn native_options(renderer: eframe::Renderer, window: Option<WindowState>, hidden: bool) -> eframe::NativeOptions {
-    // The window is always created visible to the renderer. A --startup hidden launch starts
-    // off screen with no taskbar button, then cloaks the window on its first update (DWM cloak
-    // keeps it paintable). A window created hidden (with_visible(false)) or minimised before
-    // the GPU driver settles spins one core at 100% CPU on Windows.
-    let mut viewport = eframe::egui::ViewportBuilder::default()
+fn native_options(renderer: eframe::Renderer, window: Option<WindowState>) -> eframe::NativeOptions {
+    // The window gets its saved size and on-screen position in every launch. eframe creates the
+    // window hidden and shows it after the first painted frame. A --startup hidden launch sends
+    // ViewportCommand::Visible(false) in its first update, which eframe applies after that
+    // first-frame show, so the window is never on screen. The window is never created off
+    // screen and never minimized to hide: an off-screen or minimized window can be moved by
+    // Windows to the screen corner, and a minimized window without a taskbar button leaves a
+    // small title-bar frame at the bottom-left corner above the taskbar.
+    let viewport = eframe::egui::ViewportBuilder::default()
         .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])
         .with_title("Synapsis")
         .with_app_id("synapsis")
         .with_visible(true);
-    if hidden {
-        viewport = viewport
-            .with_taskbar(false)
-            .with_position([-32000.0, -32000.0])
-            .with_maximized(false)
-            .with_inner_size([
-                window.map(|w| w.width).unwrap_or(DEFAULT_WINDOW_WIDTH),
-                window.map(|w| w.height).unwrap_or(DEFAULT_WINDOW_HEIGHT),
-            ]);
-    } else {
-        viewport = match window {
-            Some(ws) => viewport
-                .with_inner_size([ws.width, ws.height])
-                .with_position([ws.x, ws.y])
-                .with_maximized(ws.maximized),
-            None => viewport.with_inner_size([DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT]),
-        };
-    }
+    let viewport = match window {
+        Some(ws) => viewport
+            .with_inner_size([ws.width, ws.height])
+            .with_position([ws.x, ws.y])
+            .with_maximized(ws.maximized),
+        None => viewport.with_inner_size([DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT]),
+    };
     let mut options = eframe::NativeOptions {
         renderer,
         viewport,
@@ -478,12 +467,11 @@ fn run_gui(data_dir: PathBuf) -> Result<(), String> {
     };
     let mut errors: Vec<String> = Vec::new();
     let window = saved_window_geometry(&data_dir);
-    let hidden = std::env::var("SYNAPSIS_START_HIDDEN").ok().as_deref() == Some("1");
     for renderer in order {
         let dir = data_dir.clone();
         let result = eframe::run_native(
             "Synapsis",
-            native_options(renderer, window, hidden),
+            native_options(renderer, window),
             Box::new(move |cc| Ok(Box::new(synapsis::app::SynapsisApp::new(cc, dir, window)))),
         );
         match result {

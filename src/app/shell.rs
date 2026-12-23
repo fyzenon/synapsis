@@ -83,9 +83,7 @@ pub fn tick_shortcuts(app: &mut SynapsisApp, ctx: &egui::Context, now: Instant) 
                     app.engine.log(LogLevel::Info, format!("Global shortcut {combo}: start/stop recording requested."));
                 }
                 "open_synapsis" => {
-                    app.hidden_in_tray = false;
-                    crate::tray::show_main_window();
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    app.open_main_window(ctx);
                     app.engine.log(LogLevel::Info, format!("Global shortcut {combo}: Synapsis window opened."));
                 }
                 other => {

@@ -990,14 +990,13 @@ struct RdStroke {
 
 /// Board size in key units: 15u main block + gap + 3u nav cluster + gap + 4u numpad.
 const RD_BOARD_W: f32 = 22.5;
-/// Row below the board holding the LED slots that have no key on the 104-key ANSI board.
-const RD_OTHER_Y: f32 = 6.85;
-const RD_OTHER_H: f32 = 0.7;
-/// Total canvas height in key units (board 6.5u + spacing + the other-LED row).
-const RD_BOARD_H: f32 = 7.75;
-/// EVision LED slots (row * 21 + column) with no key in the 104-key full-size ANSI map
-/// (OpenRGB's EVision controller map, which agrees with OpenEVision's map).
-const RD_OTHER_LEDS: [u8; 22] = [13, 17, 18, 19, 20, 75, 77, 78, 79, 83, 85, 96, 98, 100, 112, 114, 115, 116, 117, 118, 122, 125];
+/// Canvas height in key units: six 1u rows and a small bottom margin.
+const RD_BOARD_H: f32 = 6.65;
+/// EVision LED slots (row * 21 + column) that have no key on a 104-key full-size ANSI board.
+/// They are not drawn and not listed anywhere: the page shows only real keys at their real
+/// places. The keyboard's 126-colour buffer still holds all 126 slots.
+#[cfg(test)]
+const RD_UNUSED_LEDS: [u8; 22] = [13, 17, 18, 19, 20, 75, 77, 78, 79, 83, 85, 96, 98, 100, 112, 114, 115, 116, 117, 118, 122, 125];
 
 fn rd_push(v: &mut Vec<RdKey>, led: u8, x: f32, y: f32, w: f32, h: f32, label: &'static str, name: &'static str) {
     v.push(RdKey { led, x, y, w, h, label, name });
@@ -1097,14 +1096,9 @@ fn rd_key_layout() -> Vec<RdKey> {
     v
 }
 
-/// Unit rectangle of the i-th "other LED" chip below the board.
-fn rd_other_led_rect(i: usize) -> (f32, f32, f32, f32) {
-    (0.25 + i as f32 * 1.0, RD_OTHER_Y, 0.9, RD_OTHER_H)
-}
-
 /// LED slots touched by a pointer path from `from` to `to` in board units. The path is sampled
 /// every 0.2u so a fast drag across several keys paints every key it passes over; a single
-/// point paints the one key (or other-LED chip) under it.
+/// point paints the one key under it.
 fn rd_segment_leds(from: (f32, f32), to: (f32, f32)) -> Vec<u8> {
     let keys = rd_key_layout();
     let dx = to.0 - from.0;
@@ -1115,25 +1109,12 @@ fn rd_segment_leds(from: (f32, f32), to: (f32, f32)) -> Vec<u8> {
         let t = s as f32 / steps as f32;
         let px = from.0 + dx * t;
         let py = from.1 + dy * t;
-        let mut hit: Option<u8> = None;
         for k in &keys {
             if px >= k.x && px <= k.x + k.w && py >= k.y && py <= k.y + k.h {
-                hit = Some(k.led);
-                break;
-            }
-        }
-        if hit.is_none() {
-            for (i, led) in RD_OTHER_LEDS.iter().enumerate() {
-                let (x, y, w, h) = rd_other_led_rect(i);
-                if px >= x && px <= x + w && py >= y && py <= y + h {
-                    hit = Some(*led);
-                    break;
+                if !out.contains(&k.led) {
+                    out.push(k.led);
                 }
-            }
-        }
-        if let Some(led) = hit {
-            if !out.contains(&led) {
-                out.push(led);
+                break;
             }
         }
     }
@@ -1309,10 +1290,10 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                 if ui.small_button("Match effect colour").on_hover_text("Use the header colour as the brush colour.").clicked() {
                     brush = s.reddragon.color;
                 }
-                if ui.small_button("Fill all").on_hover_text("Paint all 126 LEDs with the brush colour and switch to Custom per-key mode.").clicked() {
+                if ui.small_button("Fill all").on_hover_text("Paint every key with the brush colour and switch to Custom per-key mode.").clicked() {
                     fill_action = Some("fill");
                 }
-                if ui.small_button("All off").on_hover_text("Set all 126 LEDs to black and switch to Custom per-key mode.").clicked() {
+                if ui.small_button("All off").on_hover_text("Set every key to black and switch to Custom per-key mode.").clicked() {
                     fill_action = Some("off");
                 }
             });
@@ -1406,43 +1387,16 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                 painter.rect_stroke(r, CornerRadius::same(radius), outline, egui::StrokeKind::Inside);
                 rd_draw_key_label(&painter, r, k.label, c, unit);
             }
-            // The remaining EVision LED slots (no key on the 104-key ANSI board: extra or unused).
-            let other_radius = radius.saturating_sub(1).max(3);
-            let other_font = (unit * 0.24).clamp(8.0, 11.0);
-            for (i, led) in RD_OTHER_LEDS.iter().enumerate() {
-                let (x, y, w, h) = rd_other_led_rect(i);
-                let r = egui::Rect::from_min_size(
-                    origin + egui::vec2(x * unit, y * unit),
-                    egui::vec2(w * unit, h * unit),
-                )
-                .shrink(gap * 0.6);
-                let c = s.reddragon.keys.get(*led as usize).copied().unwrap_or([0, 0, 0]);
-                painter.rect_filled(r, CornerRadius::same(other_radius), rgb32(c));
-                let lit = c[0] as u16 + c[1] as u16 + c[2] as u16 > 30;
-                let outline = if hover_led == Some(*led) {
-                    Stroke::new(1.6_f32, accent())
-                } else if lit {
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45))
-                } else {
-                    Stroke::new(1.0_f32, border())
-                };
-                painter.rect_stroke(r, CornerRadius::same(other_radius), outline, egui::StrokeKind::Inside);
-                painter.text(r.center(), egui::Align2::CENTER_CENTER, format!("{led}"), egui::FontId::proportional(other_font), rd_key_text_colour(c));
-            }
             if let Some(led) = hover_led {
-                let name = keys
-                    .iter()
-                    .find(|k| k.led == led)
-                    .map(|k| k.name.to_string())
-                    .unwrap_or_else(|| format!("Other LED {led} (no key on the 104-key board)"));
-                let c = s.reddragon.keys.get(led as usize).copied().unwrap_or([0, 0, 0]);
-                let tip = format!("{name} · LED {led} · RGB {},{},{} ({})", c[0], c[1], c[2], rgb_hex(c));
-                resp.clone().on_hover_text(tip);
+                if let Some(k) = keys.iter().find(|k| k.led == led) {
+                    let c = s.reddragon.keys.get(led as usize).copied().unwrap_or([0, 0, 0]);
+                    let tip = format!("{} · RGB {},{},{} ({})", k.name, c[0], c[1], c[2], rgb_hex(c));
+                    resp.clone().on_hover_text(tip);
+                }
             }
             ui.add_space(6.0);
-            let lit = s.reddragon.keys.iter().filter(|c| c.iter().any(|b| *b != 0)).count();
-            ui.label(note(ui, &format!("{lit} of 126 LEDs are lit. Click a key or press and drag across keys to paint with the brush colour; the keyboard switches to Custom per-key (mode 20) automatically.")));
-            ui.label(note(ui, "The small number chips under the board are the other LED slots of the 126: slots that have no key on the 104-key ANSI board. They can be painted too."));
+            let lit = keys.iter().filter(|k| s.reddragon.keys.get(k.led as usize).map_or(false, |c| c.iter().any(|b| *b != 0))).count();
+            ui.label(note(ui, &format!("{lit} of {} keys are lit. Click a key or press and drag across keys to paint with the brush colour; the keyboard switches to Custom per-key (mode 20) automatically.", keys.len())));
             ui.add_space(4.0);
             if ui.small_button("Use brush as effect colour").on_hover_text("Copy the brush colour into the header colour used by the other effects.").clicked() {
                 fill_action = Some("match");
@@ -1808,16 +1762,21 @@ mod tests {
             let f = format!("F{}", i + 1);
             assert_eq!(by_name(&keys, &f).led, i + 1, "{f} is on LED {}", i + 1);
         }
-        // All 126 LEDs are reachable exactly once: 104 keys plus 22 other-LED chips.
+        // The board shows exactly the 104 real keys, each with a name and its own LED slot.
+        // The 22 EVision slots with no key on the 104-key ANSI board are not drawn or listed.
+        assert_eq!(keys.len(), 104, "104 real keys on the board");
+        for k in &keys {
+            assert!(!k.name.trim().is_empty() && !k.label.trim().is_empty(), "LED {} has a key name", k.led);
+            assert!(!k.name.to_ascii_lowercase().contains("other led"), "no unnamed extra entry (LED {})", k.led);
+            assert!(!RD_UNUSED_LEDS.contains(&k.led), "LED {} has no key", k.led);
+        }
         let mut seen = [0u8; 126];
         for k in &keys {
             seen[k.led as usize] += 1;
         }
-        for led in RD_OTHER_LEDS {
-            seen[led as usize] += 1;
-        }
         for (led, n) in seen.iter().enumerate() {
-            assert_eq!(*n, 1, "LED {led} is reachable exactly once");
+            let unused = RD_UNUSED_LEDS.contains(&(led as u8));
+            assert_eq!(*n, if unused { 0 } else { 1 }, "LED {led} belongs to {} key(s)", n);
         }
     }
 
@@ -1880,10 +1839,7 @@ mod tests {
         assert_eq!(rd_segment_leds((17.75, 2.0), (19.0, 2.0)), vec![37, 38]);
         // No key in the gap between Esc and F1.
         assert!(rd_segment_leds((1.5, 0.5), (1.5, 0.5)).is_empty());
-        // The other-LED chips are paintable too.
-        assert_eq!(rd_segment_leds((0.7, 7.2), (0.7, 7.2)), vec![13]);
-        assert_eq!(rd_segment_leds((21.7, 7.2), (21.7, 7.2)), vec![125]);
-        // A drag across the chip row paints the chips it passes.
-        assert_eq!(rd_segment_leds((0.7, 7.2), (2.7, 7.2)), vec![13, 17, 18]);
+        // The empty strip below the board has no LEDs: the page shows only real keys.
+        assert!(rd_segment_leds((0.7, 7.2), (2.7, 7.2)).is_empty());
     }
 }

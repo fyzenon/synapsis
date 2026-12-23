@@ -856,6 +856,9 @@ pub struct SynapsisApp {
     last_dongle_check: Instant,
     /// Last known window geometry, saved to window.json between runs.
     window_state: WindowState,
+    /// True once a saved or measured window position exists. On a first run (no window.json)
+    /// the window keeps the place Windows gave it when it is reopened from the tray.
+    window_geometry_known: bool,
     window_dirty: bool,
     window_last_save: Instant,
     /// Tray icon events (Open / Exit) from the hidden tray window thread.
@@ -1039,6 +1042,7 @@ impl SynapsisApp {
         theme::apply(&cc.egui_ctx, theme_design, theme_light);
         // `saved_window` is already clamped to the desktop by main.rs, so the startup log line
         // and the restored window geometry always agree.
+        let window_geometry_known = saved_window.is_some();
         let window_state = saved_window.unwrap_or_default();
         let mut engine = DriverEngine::new();
         engine.set_log_file(store.dir.join("synapsis.log"));
@@ -1261,6 +1265,7 @@ impl SynapsisApp {
             update_rx: None,
             startup_update_started: false,
             window_state,
+            window_geometry_known,
             window_dirty: false,
             window_last_save: Instant::now(),
             tray_rx,
@@ -4577,6 +4582,25 @@ impl SynapsisApp {
     // Shell: top bar, sidebar, status bar
     // -----------------------------------------------------------------------
 
+    /// Show, restore and focus the main window from the UI thread. Used by the tray Open
+    /// action, the global shortcut and a second launch. Every command goes through the window
+    /// library on the UI thread: un-minimize if the user minimized the window, show it if it
+    /// is hidden in the tray, put it at its saved place, restore maximized, and focus it.
+    pub(super) fn open_main_window(&mut self, ctx: &egui::Context) {
+        self.hidden_in_tray = false;
+        crate::tray::set_main_window_cloaked(false);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        if self.window_geometry_known {
+            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(self.window_state.x, self.window_state.y)));
+        }
+        if self.window_state.maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
     fn capture_window_geometry(&mut self, ctx: &egui::Context) {
         // While hidden in the tray (cloaked at startup or minimised) the window is not in its
         // normal visible state, so its geometry and maximised flag must not overwrite the saved ones.
@@ -4608,6 +4632,7 @@ impl SynapsisApp {
             || (next.height - self.window_state.height).abs() > 0.5;
         if changed {
             self.window_state = next;
+            self.window_geometry_known = true;
             self.window_dirty = true;
         }
     }
@@ -5732,29 +5757,28 @@ impl eframe::App for SynapsisApp {
                 crate::crash::short(&rec.message)
             ));
         }
-        // Start hidden: the window was created off screen with no taskbar button. Cloak it
-        // with DWM and move it to its saved position while cloaked: it stays paintable for the
-        // warm-up frames, idles at zero CPU, and never appears on screen until tray Open.
-        // (A hidden or early-minimised wgpu window on this driver spins one core at 100%.)
+        // Start hidden: hide the window with the Desktop Window Manager cloak on the first
+        // frame, while eframe's first-frame show is still in the same event loop pass, so it is
+        // never drawn on screen. Nothing is moved off screen or minimized. Tray Open (or a
+        // second launch) uncloaks it.
         if self.start_hidden_startup {
             self.start_hidden_startup = false;
             self.hidden_in_tray = true;
-            if crate::tray::hide_to_tray_startup() {
-                // Cloaked: move to the saved place so it is ready for tray Open.
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(self.window_state.x, self.window_state.y)));
+            if !crate::tray::set_main_window_cloaked(true) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             }
-            // If DWM cloak is not available the window stays off screen with no taskbar
-            // button (the hidden launch is created there); never minimise it this early.
             self.trim_working_set();
         }
         // Close button / Alt+F4: hide to tray instead of exiting. Only the tray menu's
         // Exit Synapsis (or an OS shutdown) sets allow_exit and closes the process for real.
+        // The window is cloaked with DWM: it keeps its normal style, size and place, stays
+        // paintable for the renderer (no 100% CPU spin like a hidden window) and is never
+        // minimized. Minimizing a window with no taskbar button left a small title-bar frame
+        // at the bottom-left corner above the taskbar, so this path never minimizes.
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            // Keep the window minimised with no taskbar tab instead of hiding it: a hidden
-            // wgpu window spins at 100% CPU on this backend, a minimised one idles near zero.
-            if !crate::tray::hide_to_tray() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            if !crate::tray::set_main_window_cloaked(true) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             }
             self.hidden_in_tray = true;
             self.engine.stop_kraken_stream("window hid in the tray");
@@ -5785,19 +5809,24 @@ impl eframe::App for SynapsisApp {
         for ev in tray_events {
             match ev {
                 crate::tray::TrayEvent::Open => {
-                    self.hidden_in_tray = false;
-                    crate::tray::show_main_window();
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(self.window_state.x, self.window_state.y)));
-                    if self.window_state.maximized {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
-                    }
-                    ctx.request_repaint();
+                    self.open_main_window(ctx);
                     // Run fresh scans soon after the window comes back from the tray.
                     self.last_process_scan = now - Duration::from_secs(60);
                     self.last_companion_scan = now - Duration::from_secs(60);
                     self.engine.log(
                         LogLevel::Info,
-                        format!("Tray: Open Synapsis selected (left/double click or menu); window restored to page '{}' ({}x{} at ({}, {}), maximised={}).", self.page.key(), self.window_state.width as i32, self.window_state.height as i32, self.window_state.x as i32, self.window_state.y as i32, self.window_state.maximized),
+                        format!(
+                            "Tray: Open Synapsis selected (left/double click or menu); window restored to page '{}' ({}x{} {}, maximised={}).",
+                            self.page.key(),
+                            self.window_state.width as i32,
+                            self.window_state.height as i32,
+                            if self.window_geometry_known {
+                                format!("at ({}, {})", self.window_state.x as i32, self.window_state.y as i32)
+                            } else {
+                                "at its current place".to_string()
+                            },
+                            self.window_state.maximized
+                        ),
                     );
                 }
                 crate::tray::TrayEvent::CheckUpdates => {
