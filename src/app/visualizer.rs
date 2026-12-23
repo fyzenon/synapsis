@@ -186,31 +186,19 @@ fn start_visualizer(app: &mut SynapsisApp) {
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let targets = app.lighting_devices();
-    if !app.viz_on && !targets.is_empty() && !targets.iter().any(|d| d.key == app.viz_target) {
-        let pick = targets.iter().find(|d| d.spec.pid == 0x056B).or_else(|| targets.first());
-        if let Some(d) = pick {
-            app.viz_target = d.key.clone();
-        }
+    // Only the wired Kraken V4 (USB 0x056B) takes live streamed frames. Other devices and
+    // the wireless dongle are not offered as targets and get no start control.
+    let wired: Vec<crate::app::RuntimeDevice> = targets.iter().filter(|d| d.spec.pid == 0x056B).cloned().collect();
+    if !app.viz_on && !wired.is_empty() && !wired.iter().any(|d| d.key == app.viz_target) {
+        app.viz_target = wired[0].key.clone();
     }
-    let selected = targets
-        .iter()
-        .find(|d| d.key == app.viz_target)
-        .or_else(|| targets.iter().find(|d| d.spec.pid == 0x056B))
-        .or_else(|| targets.first())
-        .cloned();
+    let selected = wired.iter().find(|d| d.key == app.viz_target).cloned();
     let viz_reason = if let Some(t) = &selected {
         app.lighting_push_disable_reason(&t.key, &t.spec, &crate::core::model::EffectSpec::preset(crate::core::model::EffectKind::Static), true)
-            .or_else(|| {
-                if !crate::driver::k64_pid_supported_pub(t.spec.pid) {
-                    Some(format!("{} is not a Kraken V4 model; the visualizer streams only to the wired Kraken V4 (USB 0x056B).", t.spec.name))
-                } else if t.spec.pid == 0x056C {
-                    Some("Only the wired Kraken V4 (USB 0x056B) takes live frames. Connect the USB cable to use the visualizer.".into())
-                } else {
-                    None
-                }
-            })
+    } else if targets.is_empty() {
+        Some("No Razer lighting device is detected. Connect the wired Kraken V4 (USB 0x056B) to use the visualizer.".into())
     } else {
-        Some("No Razer lighting device is detected.".into())
+        Some("Only the wired Kraken V4 (USB 0x056B) takes live frames. The wireless dongle and other devices do not; connect the USB cable to use the visualizer.".into())
     };
 
     page_header(
@@ -226,42 +214,46 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         ui.set_width(ui.available_width());
         card_heading_row(ui, "CHROMA VISUALIZER", "WASAPI loopback audio is split into 9 bands and pushed as real LED frames to the wired Kraken V4.");
         ui.add_space(4.0);
-        let mut on = app.viz_on;
-        let can_toggle = viz_reason.is_none() || app.viz_on;
-        let toggle = ui.add_enabled_ui(can_toggle, |ui| razer_toggle(ui, &mut on, "Chroma Visualizer on"));
-        if toggle.inner {
-            if on {
-                start_visualizer(app);
-            } else {
-                app.stop_visualizer("switched off");
+        if let Some(t) = &selected {
+            let mut on = app.viz_on;
+            let can_toggle = viz_reason.is_none() || app.viz_on;
+            let toggle = ui.add_enabled_ui(can_toggle, |ui| razer_toggle(ui, &mut on, "Chroma Visualizer on"));
+            if toggle.inner {
+                if on {
+                    start_visualizer(app);
+                } else {
+                    app.stop_visualizer("switched off");
+                }
             }
-        }
-        if let Some(reason) = &viz_reason {
-            if !can_toggle {
-                toggle.response.on_disabled_hover_text(reason);
+            if let Some(reason) = &viz_reason {
+                if !can_toggle {
+                    toggle.response.on_disabled_hover_text(reason);
+                }
             }
-            ui.label(RichText::new(format!("Visualizer is off: {reason}")).size(11.5).color(amber()));
-        }
-        ui.add_space(2.0);
-        ui.label(note(ui, "The visualizer follows the default Windows playback endpoint (music, a video or a game). It streams at 25 fps to the wired Kraken V4 (USB 0x056B); the wireless dongle does not take live frames."));
-        ui.add_space(6.0);
-        let names: Vec<(String, String)> = targets.iter().map(|d| (d.key.clone(), app.data.device_display_name(&d.key, &d.spec))).collect();
-        ui.horizontal(|ui| {
-            ui.label(label("TARGET DEVICE"));
-            let sel_name = names.iter().find(|(k, _)| *k == app.viz_target).map(|(_, n)| n.clone()).unwrap_or_else(|| "No device".into());
-            let mut sel = app.viz_target.clone();
-            egui::ComboBox::from_id_salt("viz_target").selected_text(RichText::new(sel_name).size(12.5).color(ink())).width(240.0).show_ui(ui, |ui| {
-                for (key, name) in &names {
-                    ui.selectable_value(&mut sel, key.clone(), name);
+            ui.add_space(2.0);
+            ui.label(note(ui, &format!("The visualizer follows the default Windows playback endpoint (music, a video or a game). It streams at 25 fps to {} (wired Kraken V4, USB 0x056B).", t.spec.name)));
+            ui.add_space(6.0);
+            let names: Vec<(String, String)> = wired.iter().map(|d| (d.key.clone(), app.data.device_display_name(&d.key, &d.spec))).collect();
+            ui.horizontal(|ui| {
+                ui.label(label("TARGET DEVICE"));
+                let sel_name = names.iter().find(|(k, _)| *k == app.viz_target).map(|(_, n)| n.clone()).unwrap_or_else(|| "No wired Kraken V4".into());
+                let mut sel = app.viz_target.clone();
+                egui::ComboBox::from_id_salt("viz_target").selected_text(RichText::new(sel_name).size(12.5).color(ink())).width(240.0).show_ui(ui, |ui| {
+                    for (key, name) in &names {
+                        ui.selectable_value(&mut sel, key.clone(), name);
+                    }
+                });
+                if sel != app.viz_target {
+                    if app.viz_on {
+                        app.stop_visualizer("target device changed");
+                    }
+                    app.viz_target = sel;
                 }
             });
-            if sel != app.viz_target {
-                if app.viz_on {
-                    app.stop_visualizer("target device changed");
-                }
-                app.viz_target = sel;
-            }
-        });
+        }
+        if let Some(reason) = &viz_reason {
+            ui.label(RichText::new(if selected.is_some() { format!("Visualizer is off: {reason}") } else { reason.clone() }).size(11.5).color(amber()));
+        }
         if let Some(lb) = app.viz_loop.as_ref() {
             let info = lb.info();
             ui.label(note(ui, &format!("Audio source: {} ({} Hz, {} channels, 32-bit float loopback).", info.endpoint, info.rate, info.channels)));

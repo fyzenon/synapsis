@@ -1324,7 +1324,9 @@ impl Clipper {
             if since.elapsed() > Duration::from_secs(20) {
                 self.pending_save = None;
                 self.push(NoticeKind::Error, "Clip not saved: the replay buffer did not collect enough video within 20 s. Check the Replay buffer tile and try again.");
-            } else if self.buffer_bytes() >= 64 * 1024 {
+            } else if self.buffer_bytes() >= 64 * 1024 && since.elapsed() >= Duration::from_secs(4) {
+                // Give a freshly started buffer about four seconds of real video before saving,
+                // so Save clip now with the buffer Off produces a usable short clip.
                 if let Some(ff) = ffmpeg {
                     match self.save_clip(cfg, data_dir, ff) {
                         Ok((path, info)) => {
@@ -1749,6 +1751,9 @@ fn mux_ts_to_mp4(ffmpeg: &Path, ts: &Path, out: &Path, trim: Option<u32>, wav: O
             }
         }
         cmd.args(["-movflags", "+faststart"]).arg(&part);
+        // A GUI app may have no usable standard handles; give the remux process null handles
+        // so CreateProcess never fails with "request is not supported".
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         match cmd.status() {
             Ok(s) if s.success() => {
                 let len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);

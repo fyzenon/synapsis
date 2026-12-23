@@ -28,9 +28,9 @@ impl MacroButton {
     }
 }
 
-/// Real global trigger for a macro: a keyboard combination polled with GetAsyncKeyState, a
-/// mouse button, or none. A trigger without any modifier uses the bare key. `key` is one
-/// letter A-Z or digit 0-9, stored upper case.
+/// Real global trigger for a macro: a keyboard combination (Ctrl, Alt and/or Shift plus one
+/// key) polled with GetAsyncKeyState, a mouse button, or none. A bare key is refused so
+/// ordinary typing never fires a macro. `key` is one letter A-Z or digit 0-9, stored upper case.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", content = "value")]
 pub enum MacroTrigger {
@@ -52,7 +52,10 @@ impl MacroTrigger {
 
     pub fn key_valid(&self) -> bool {
         match self {
-            Self::Key { key, .. } => {
+            Self::Key { ctrl, alt, shift, key } => {
+                if !(*ctrl || *alt || *shift) {
+                    return false;
+                }
                 let mut ch = key.chars();
                 matches!((ch.next(), ch.next()), (Some(c), None) if c.is_ascii_alphanumeric())
             }
@@ -441,7 +444,8 @@ mod tests {
         assert!(!MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: String::new() }.key_valid());
         assert!(!MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: "AB".into() }.key_valid());
         assert!(!MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: "!".into() }.key_valid());
-        assert!(MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: "7".into() }.key_valid());
+        assert!(!MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: "7".into() }.key_valid());
+        assert!(MacroTrigger::Key { ctrl: false, alt: true, shift: false, key: "7".into() }.key_valid());
         let mut m = MacroDef::new("b", "B");
         assert_eq!(m.trigger, MacroTrigger::None);
         m.trigger = t.clone();

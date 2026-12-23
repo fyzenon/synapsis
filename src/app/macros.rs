@@ -123,7 +123,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             Some("Hold to repeat and Toggle need a trigger key or mouse button. Set a Trigger, or choose Play once / Repeat N times.".into())
         }
         MacroTrigger::Key { .. } if !m.trigger.key_valid() => {
-            Some("Trigger key must be one letter A-Z or digit 0-9.".into())
+            Some("Trigger key needs at least one of Ctrl, Alt or Shift and one letter A-Z or digit 0-9.".into())
         }
         _ => None,
     };
@@ -254,7 +254,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         if kind != old_kind {
                             m.trigger = match kind {
                                 0 => MacroTrigger::None,
-                                1 => MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: "J".into() },
+                                1 => MacroTrigger::Key { ctrl: true, alt: false, shift: false, key: "J".into() },
                                 _ => MacroTrigger::Mouse { button: MacroButton::Left },
                             };
                             changed = true;

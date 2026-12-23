@@ -4382,6 +4382,7 @@ impl SynapsisApp {
         let mut lines: Vec<ApplyLine> = Vec::new();
         for dev in &devices {
             let confirmed = k64_pid_supported(dev.spec.pid)
+                || (matches!(dev.spec.brand, Brand::Logitech | Brand::RedDragon) && dev.spec.capabilities.lighting)
                 || (is_keyboard_or_mouse(&dev.spec)
                     && device_facts(&dev.spec).map(|f| f.lighting.is_some()).unwrap_or(false));
             if !confirmed {
@@ -5655,6 +5656,10 @@ impl eframe::App for SynapsisApp {
         }
         if self.data.macros.iter().any(|m| m.trigger.is_bound()) {
             need(Duration::from_millis(50).saturating_sub(now.duration_since(self.last_macro_trigger_poll)).max(Duration::from_millis(1)));
+        }
+        if !self.data.settings.global_shortcuts.is_empty() {
+            // Poll shortcuts even while hidden in the tray so "Open Synapsis window" works.
+            need(Duration::from_millis(100).saturating_sub(now.duration_since(self.last_shortcut_poll)).max(Duration::from_millis(1)));
         }
         if self.store.dirty {
             if let Some(last) = self.store.last_saved {

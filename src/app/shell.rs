@@ -31,11 +31,13 @@ fn combo_held(sc: &crate::core::state::GlobalShortcut) -> bool {
     if !sc.ctrl && !sc.alt && !sc.shift {
         return false;
     }
-    let ch = sc.key.trim().chars().next().map(|c| c.to_ascii_uppercase()).unwrap_or('A');
-    if !ch.is_ascii_uppercase() {
+    let key = sc.key.trim();
+    let mut chars = key.chars();
+    let Some(ch) = chars.next() else { return false };
+    if chars.next().is_some() || !ch.is_ascii_alphabetic() {
         return false;
     }
-    key_down(ch as i32)
+    key_down(ch.to_ascii_uppercase() as i32)
 }
 
 /// Poll the extra global shortcuts every 100 ms.
@@ -48,7 +50,18 @@ pub fn tick_shortcuts(app: &mut SynapsisApp, ctx: &egui::Context, now: Instant) 
     if app.shortcut_down.len() != list.len() {
         app.shortcut_down.resize(list.len(), false);
     }
+    let mut seen: Vec<(bool, bool, bool, String)> = Vec::new();
     for (i, sc) in list.iter().enumerate() {
+        let key_ok = sc.key.len() == 1 && sc.key.chars().all(|c| c.is_ascii_uppercase());
+        let any_mod = sc.ctrl || sc.alt || sc.shift;
+        let combo_key = (sc.ctrl, sc.alt, sc.shift, sc.key.to_ascii_uppercase());
+        let duplicate = seen.contains(&combo_key);
+        if !key_ok || !any_mod || duplicate {
+            // Warned shortcuts are not active and never fire.
+            app.shortcut_down[i] = false;
+            continue;
+        }
+        seen.push(combo_key);
         let held = combo_held(sc);
         let was = app.shortcut_down[i];
         app.shortcut_down[i] = held;
@@ -70,6 +83,7 @@ pub fn tick_shortcuts(app: &mut SynapsisApp, ctx: &egui::Context, now: Instant) 
                     app.engine.log(LogLevel::Info, format!("Global shortcut {combo}: start/stop recording requested."));
                 }
                 "open_synapsis" => {
+                    app.hidden_in_tray = false;
                     crate::tray::show_main_window();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     app.engine.log(LogLevel::Info, format!("Global shortcut {combo}: Synapsis window opened."));
