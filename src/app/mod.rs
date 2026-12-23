@@ -1872,6 +1872,37 @@ impl SynapsisApp {
                 }
                 return out;
             }
+            let mode_changed = old.onboard_mode != new.onboard_mode;
+            let prof_changed = old.onboard_profile != new.onboard_profile;
+            if ld.onboard_profiles > 0 {
+                if new.onboard_mode {
+                    let write_profile = mode_changed || prof_changed || dpi_changed || rate_changed;
+                    if write_profile || prof_changed || mode_changed {
+                        let res = crate::driver::brands::logitech_apply_onboard(&path, &ld, new, write_profile);
+                        if new.onboard_mode {
+                            let ok = res.as_ref().is_ok();
+                            let text = match &res {
+                                Ok(m) => m.clone(),
+                                Err(e) => format!("Onboard mode failed: {e}"),
+                            };
+                            self.onboard_status = Some((key.clone(), ok, text));
+                        }
+                        out.push(res);
+                    }
+                } else if mode_changed {
+                    let res = crate::driver::brands::logitech_set_onboard_mode(&path, &ld, false);
+                    let ok = res.as_ref().is_ok();
+                    let text = match &res {
+                        Ok(m) => m.clone(),
+                        Err(e) => format!("Software mode failed: {e}"),
+                    };
+                    self.onboard_status = Some((key.clone(), ok, text));
+                    out.push(res);
+                }
+                if new.onboard_mode {
+                    return out;
+                }
+            }
             if dpi_changed && spec.capabilities.dpi {
                 out.push(crate::driver::brands::logitech_set_dpi(&path, &ld, new_dpi));
             }

@@ -225,6 +225,8 @@ pub struct LogitechDevice {
     pub polling_feature: Option<u16>,
     pub has_lighting_feature: bool,
     pub onboard_profiles: u8,
+    /// Sector size in bytes from 0x8100 GetInfo (usually 255).
+    pub onboard_sector_size: u16,
     pub button_count: u8,
     pub kind: Option<DeviceCategory>,
     pub features: Vec<(u16, u8)>,
@@ -442,6 +444,8 @@ pub fn probe_logitech(path: &str, device_index: u8, receiver: bool, product_hint
         let zeros = [0u8; 16];
         if let Ok(r) = hidpp_call(path, device_index, idx, 0, &zeros) {
             out.onboard_profiles = r[3].min(16);
+            let size = u16::from_be_bytes([r[7], r[8]]);
+            out.onboard_sector_size = if size >= 16 { size } else { 0 };
         }
     }
     if let Some(idx) = reprog {
@@ -475,6 +479,203 @@ pub fn logitech_set_dpi(path: &str, dev: &LogitechDevice, dpi: u32) -> Result<St
         return Err(format!("DPI read-back mismatch: read {read}, wrote {dpi}."));
     }
     Ok(format!("DPI {read} set and read back from the device."))
+}
+
+/// CRC-16/CCITT-FALSE (init 0xFFFF, polynomial 0x1021) used by Logitech onboard memory sectors.
+pub fn onboard_crc16(data: &[u8]) -> u16 {
+    let mut crc: u16 = 0xFFFF;
+    for &b in data {
+        crc ^= (b as u16) << 8;
+        for _ in 0..8 {
+            if crc & 0x8000 != 0 {
+                crc = (crc << 1) ^ 0x1021;
+            } else {
+                crc <<= 1;
+            }
+        }
+    }
+    crc
+}
+
+fn onboard_feature(path: &str, dev: &LogitechDevice) -> Result<u8, String> {
+    if dev.onboard_profiles == 0 {
+        return Err("This Logitech device did not report the onboard profiles feature (0x8100).".into());
+    }
+    let idx = hidpp_get_feature(path, dev.device_index, FEATURE_ONBOARD_PROFILES)
+        .map_err(|e| format!("ONBOARD_PROFILES feature lookup failed: {e}"))?;
+    if idx == 0 {
+        return Err("This Logitech device has no ONBOARD_PROFILES feature.".into());
+    }
+    Ok(idx)
+}
+
+fn onboard_read_sector(path: &str, dev: &LogitechDevice, sector: u16) -> Result<Vec<u8>, String> {
+    let idx = onboard_feature(path, dev)?;
+    let len = if dev.onboard_sector_size >= 16 { dev.onboard_sector_size } else { 255usize as u16 };
+    let mut buf = vec![0u8; len as usize];
+    let mut off: u16 = 0;
+    while off < len {
+        let ask = off.min(len - 16);
+        let mut p = [0u8; 16];
+        p[0] = 0;
+        p[1] = (sector >> 8) as u8;
+        p[2] = sector as u8;
+        p[3] = (ask >> 8) as u8;
+        p[4] = ask as u8;
+        let r = hidpp_call(path, dev.device_index, idx, 5, &p).map_err(|e| format!("onboard memory read failed: {e}"))?;
+        if r.len() < 16 {
+            return Err("onboard memory read returned fewer than 16 bytes.".into());
+        }
+        buf[ask as usize..ask as usize + 16].copy_from_slice(&r[..16]);
+        if ask + 16 >= len {
+            break;
+        }
+        off = off.saturating_add(16);
+    }
+    Ok(buf)
+}
+
+fn onboard_write_sector(path: &str, dev: &LogitechDevice, sector: u16, data: &[u8]) -> Result<(), String> {
+    let idx = onboard_feature(path, dev)?;
+    let len = data.len() as u16;
+    let mut p = [0u8; 16];
+    p[0] = 0;
+    p[1] = (sector >> 8) as u8;
+    p[2] = sector as u8;
+    p[3] = 0;
+    p[4] = 0;
+    p[5] = (len >> 8) as u8;
+    p[6] = len as u8;
+    hidpp_call(path, dev.device_index, idx, 6, &p).map_err(|e| format!("onboard write start failed: {e}"))?;
+    let mut off = 0usize;
+    while off < data.len() {
+        let mut chunk = [0u8; 16];
+        let take = (data.len() - off).min(16);
+        chunk[..take].copy_from_slice(&data[off..off + take]);
+        hidpp_call(path, dev.device_index, idx, 7, &chunk).map_err(|e| format!("onboard write data failed at offset {off}: {e}"))?;
+        off += 16;
+    }
+    let zeros = [0u8; 16];
+    hidpp_call(path, dev.device_index, idx, 8, &zeros).map_err(|e| format!("onboard write end failed: {e}"))?;
+    Ok(())
+}
+
+/// Read the sector directory (sector 0) and return (profile number 1..N, sector, enabled).
+pub fn logitech_onboard_directory(path: &str, dev: &LogitechDevice) -> Result<Vec<(u8, u16, bool)>, String> {
+    let dir = onboard_read_sector(path, dev, 0)?;
+    let mut out = Vec::new();
+    for i in 0..dev.onboard_profiles {
+        let o = (i as usize) * 4;
+        if o + 4 > dir.len() {
+            break;
+        }
+        let sector = u16::from_be_bytes([dir[o], dir[o + 1]]);
+        let enabled = dir[o + 2] != 0;
+        out.push((i + 1, sector, enabled));
+    }
+    Ok(out)
+}
+
+/// Set the onboard mode: true = onboard (1), false = host/software mode (2). Verifies with GetOnboardMode.
+pub fn logitech_set_onboard_mode(path: &str, dev: &LogitechDevice, onboard: bool) -> Result<String, String> {
+    let idx = onboard_feature(path, dev)?;
+    let mut p = [0u8; 16];
+    p[0] = if onboard { 1 } else { 2 };
+    hidpp_call(path, dev.device_index, idx, 1, &p).map_err(|e| format!("setOnboardMode failed: {e}"))?;
+    let mut q = [0u8; 16];
+    q[0] = 0;
+    let r = hidpp_call(path, dev.device_index, idx, 2, &q).map_err(|e| format!("getOnboardMode failed: {e}"))?;
+    let mode = r[0];
+    let want = if onboard { 1 } else { 2 };
+    if mode != want {
+        return Err(format!("onboard mode read-back mismatch: read {mode}, wanted {want}."));
+    }
+    Ok(if onboard { "Onboard mode is ON: settings stay on the device with Synapsis closed.".into() } else { "Software mode is ON: the device follows Synapsis live settings.".into() })
+}
+
+/// Switch the device to an onboard profile sector (0x8100 SetCurrentProfile).
+pub fn logitech_set_current_profile(path: &str, dev: &LogitechDevice, sector: u16) -> Result<String, String> {
+    let idx = onboard_feature(path, dev)?;
+    let mut p = [0u8; 16];
+    p[0] = (sector >> 8) as u8;
+    p[1] = sector as u8;
+    hidpp_call(path, dev.device_index, idx, 3, &p).map_err(|e| format!("setCurrentProfile failed: {e}"))?;
+    Ok(format!("Profile sector 0x{sector:04X} is active on the device."))
+}
+
+/// Write DPI stages, the active DPI stage and polling rate into one initialized onboard profile.
+/// Buttons and lighting are written only when the device exposes controls for them, which the
+/// current Logitech probe does not report. Reads the sector first and verifies the write-back.
+pub fn logitech_write_onboard_profile(path: &str, dev: &LogitechDevice, profile: u8, settings: &crate::core::model::DeviceSettings) -> Result<String, String> {
+    let _ = onboard_feature(path, dev)?;
+    let dir = logitech_onboard_directory(path, dev)?;
+    let (_, sector, enabled) = dir
+        .iter()
+        .find(|(n, _, _)| *n == profile.clamp(1, dev.onboard_profiles.max(1)))
+        .copied()
+        .ok_or_else(|| format!("Onboard profile {profile} does not exist on this device."))?;
+    if sector == 0 || !enabled {
+        return Err(format!("Onboard profile {profile} is not initialized on the device (disabled or empty directory entry). Open Logitech G HUB once to create the onboard profiles, then try again. Synapsis does not invent a profile layout."));
+    }
+    let mut buf = onboard_read_sector(path, dev, sector)?;
+    let len = buf.len();
+    if len < 16 {
+        return Err("Onboard sector is too small.".into());
+    }
+    let stored = u16::from_be_bytes([buf[len - 2], buf[len - 1]]);
+    let calc = onboard_crc16(&buf[..len - 2]);
+    if stored != calc {
+        return Err(format!("Onboard profile {profile} (sector 0x{sector:04X}) has an invalid CRC (stored 0x{stored:04X}, calculated 0x{calc:04X}). Synapsis will not overwrite it."));
+    }
+    // Byte 0: report rate period in ms. Byte 1: default DPI index. Bytes 3..12: five DPI stages LE.
+    match settings.performance.polling_rate {
+        1000 => buf[0] = 1,
+        500 => buf[0] = 2,
+        250 => buf[0] = 4,
+        125 => buf[0] = 8,
+        _ => {}
+    }
+    buf[1] = settings.performance.active_dpi_stage.min(4) as u8;
+    for i in 0..5usize {
+        let dpi = settings.performance.dpi_stages.get(i).copied().unwrap_or_else(|| *settings.performance.dpi_stages.last().unwrap_or(&1600)).clamp(100, 32000) as u16;
+        buf[3 + i * 2] = dpi as u8;
+        buf[4 + i * 2] = (dpi >> 8) as u8;
+    }
+    let crc = onboard_crc16(&buf[..len - 2]);
+    buf[len - 2] = (crc >> 8) as u8;
+    buf[len - 1] = crc as u8;
+    onboard_write_sector(path, dev, sector, &buf)?;
+    let back = onboard_read_sector(path, dev, sector)?;
+    if back.len() != len || back != buf {
+        return Err(format!("Onboard profile {profile} read-back does not match the written data."));
+    }
+    let back_crc = u16::from_be_bytes([back[len - 2], back[len - 1]]);
+    if back_crc != onboard_crc16(&back[..len - 2]) {
+        return Err(format!("Onboard profile {profile} read-back CRC is invalid."));
+    }
+    Ok(format!("Onboard profile {profile} written and verified: DPI stages, active stage and polling rate stored in sector 0x{sector:04X}."))
+}
+
+/// Apply onboard or software mode for a Logitech device. In onboard mode the current settings are
+/// first written into the selected profile (when `write_profile`), then the profile is made
+/// current and onboard mode is enabled and verified.
+pub fn logitech_apply_onboard(path: &str, dev: &LogitechDevice, settings: &crate::core::model::DeviceSettings, write_profile: bool) -> Result<String, String> {
+    if !settings.onboard_mode {
+        return logitech_set_onboard_mode(path, dev, false);
+    }
+    let profile = settings.onboard_profile.clamp(1, dev.onboard_profiles.max(1));
+    let mut msgs: Vec<String> = Vec::new();
+    if write_profile {
+        msgs.push(logitech_write_onboard_profile(path, dev, profile, settings)?);
+    }
+    let dir = logitech_onboard_directory(path, dev)?;
+    let sector = dir.iter().find(|(n, _, _)| *n == profile).map(|(_, s, _)| *s).unwrap_or(profile as u16);
+    if sector == 0 {
+        return Err(format!("Onboard profile {profile} has no sector assigned."));
+    }
+    msgs.push(logitech_set_current_profile(path, dev, sector)?);
+    msgs.push(logitech_set_onboard_mode(path, dev, true)?);
+    Ok(msgs.join(" "))
 }
 
 /// Set report rate in Hz on a Logitech device through 0x8060 or 0x8061.
@@ -575,7 +776,7 @@ pub fn logitech_spec(dev: &LogitechDevice, product_hint: &str) -> DeviceSpec {
         hypershift: false,
         rapid_trigger: false,
         analog: false,
-        onboard_profiles: dev.onboard_profiles.max(1),
+        onboard_profiles: dev.onboard_profiles,
         audio: false,
         spatial_audio: false,
         haptics: false,

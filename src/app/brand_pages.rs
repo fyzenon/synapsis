@@ -213,6 +213,45 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
             ui.label(body("This Logitech device did not report a DPI or report rate feature."));
         }
     });
+    if caps.onboard_profiles > 0 {
+        ui.add_space(10.0);
+        Frame::new().fill(SURFACE).stroke(Stroke::new(1.0_f32, BORDER_SOFT)).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(18)).show(ui, |ui| {
+            ui.label(RichText::new("ONBOARD MEMORY").size(12.0).strong().color(ACCENT));
+            ui.label(note(ui, "This device stores profiles in its own onboard memory over HID++ 0x8100. In onboard mode, DPI stages, the active DPI stage and polling rate are written into the selected onboard profile and stay on the device with Synapsis closed."));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.selectable_label(!s.onboard_mode, "Software mode").on_hover_text("Software mode: the device follows live settings from Synapsis while it runs. No onboard profile is written.").clicked() && s.onboard_mode {
+                    s.onboard_mode = false;
+                    changed = true;
+                }
+                if ui.selectable_label(s.onboard_mode, "Onboard mode").on_hover_text("Onboard mode: Synapsis writes the current settings into the selected profile on the device, makes it active, and switches the device to onboard mode. Settings stay on the device when Synapsis is closed.").clicked() && !s.onboard_mode {
+                    s.onboard_mode = true;
+                    changed = true;
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(label("ONBOARD PROFILE"));
+                ui.add_space(8.0);
+                for n in 1..=caps.onboard_profiles {
+                    let selected = s.onboard_profile == n;
+                    if ui.selectable_label(selected, format!("Profile {n}")).on_hover_text(format!("Use onboard profile {n}. In onboard mode, changing the profile writes the current settings into it and makes it the active profile.")).clicked() && !selected {
+                        s.onboard_profile = n;
+                        changed = true;
+                    }
+                }
+                ui.label(note(ui, &format!("Active profile: {} of {} · {}", s.onboard_profile.clamp(1, caps.onboard_profiles), caps.onboard_profiles, if s.onboard_mode { "Onboard mode (stays on device)" } else { "Software mode" })));
+            });
+            if let Some((k, ok, msg)) = &app.onboard_status {
+                if k == key {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(msg).size(12.0).color(if *ok { ACCENT } else { AMBER }));
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(note(ui, "Button assignments and lighting are written only when the device exposes those features in the capability probe. This device's probe reports DPI and report rate only."));
+        });
+    }
     if changed {
         let slot = app.data.settings_for_device(key, spec);
         *slot = s;

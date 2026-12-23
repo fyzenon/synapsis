@@ -1314,6 +1314,16 @@ pub struct DeviceSettings {
     /// Standard HID keyboard LED bitmap: bit 0 Num Lock, bit 1 Caps Lock, bit 2 Scroll Lock.
     #[serde(default)]
     pub keyboard_leds: u8,
+    /// Logitech onboard mode: true keeps settings on the device with Synapsis closed.
+    #[serde(default)]
+    pub onboard_mode: bool,
+    /// Active Logitech onboard profile number (1..=onboard_profiles).
+    #[serde(default = "default_onboard_profile")]
+    pub onboard_profile: u8,
+}
+
+fn default_onboard_profile() -> u8 {
+    1
 }
 
 impl Default for DeviceSettings {
@@ -1325,6 +1335,8 @@ impl Default for DeviceSettings {
             audio: AudioSettings::default(),
             controls: Vec::new(),
             keyboard_leds: 0,
+            onboard_mode: false,
+            onboard_profile: 1,
         }
     }
 }
