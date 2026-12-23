@@ -1283,42 +1283,14 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
 
         // DPI
         if caps.dpi {
-            ui.label(h3("DPI stages"));
-            let active_dpi = perf.dpi_stages.get(perf.active_dpi_stage).copied().unwrap_or(1600);
-            ui.label(RichText::new(format!("Active sensitivity: {active_dpi} DPI")).size(13.0).strong().color(ACCENT));
-            let mut remove_stage: Option<usize> = None;
-            let mut make_active: Option<usize> = None;
-            let stage_count = perf.dpi_stages.len();
-            for (i, dpi) in perf.dpi_stages.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Stage {}", i + 1)).size(12.0).color(MUTED));
-                    if ui.add(egui::DragValue::new(dpi).range(100..=50_000).speed(10).suffix(" DPI")).changed() {
-                        changed = true;
-                    }
-                    if perf.active_dpi_stage == i {
-                        badge(ui, "ACTIVE", ACCENT);
-                    } else if ui.add(egui::Button::new(RichText::new("Set active").size(11.5).color(TEXT_DIM)).fill(SURFACE_2).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(7)).clicked() {
-                        make_active = Some(i);
-                    }
-                    if stage_count > 1 && ui.add(egui::Button::new(RichText::new("Remove").size(11.5).color(RED)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).clicked() {
-                        remove_stage = Some(i);
-                    }
-                });
-            }
-            if let Some(i) = remove_stage {
-                perf.dpi_stages.remove(i);
-                perf.active_dpi_stage = perf.active_dpi_stage.min(perf.dpi_stages.len().saturating_sub(1));
+            let facts = driver::device_facts(spec);
+            let dpi_max = facts.map(|f| f.dpi_max as u32).filter(|m| *m >= 100).unwrap_or(50_000);
+            let dpi_min = 100u32;
+            if dpi_stage_editor(ui, &mut perf.dpi_stages, &mut perf.active_dpi_stage, dpi_min, dpi_max, 50, 5, true) {
                 changed = true;
             }
-            if let Some(i) = make_active {
-                perf.active_dpi_stage = i;
-                changed = true;
-            }
-            if perf.dpi_stages.len() < 5 && secondary_button(ui, "+ Add stage").clicked() {
-                let last = perf.dpi_stages.last().copied().unwrap_or(1600);
-                perf.dpi_stages.push((last * 2).min(50_000));
-                changed = true;
-            }
+            ui.add_space(4.0);
+            ui.label(note(ui, &format!("Range {dpi_min}–{dpi_max} DPI from the device facts · slider step 50 DPI · type an exact value in the EXACT DPI box. Each change sends only its own DPI report.")));
             ui.add_space(4.0);
         } else {
             ui.label(note(ui, if driver::is_keyboard_or_mouse(spec) { "OpenRazer lists no DPI command for this model." } else { "This device does not list DPI control in the catalog." }));

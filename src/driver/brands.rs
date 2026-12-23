@@ -28,6 +28,22 @@ pub fn is_logitech_receiver(pid: u16) -> bool {
     )
 }
 
+/// Logitech G HUB virtual mouse/keyboard devices (PIDs 0xC231 and 0xC232) are software-
+/// created HID endpoints, not physical hardware. They duplicate the real mouse and keyboard
+/// in the device list, so they are kept out of the interface list.
+pub fn is_logitech_virtual(pid: u16, product: &str, serial: &str) -> bool {
+    if matches!(pid, 0xC231 | 0xC232) {
+        return true;
+    }
+    let p = product.to_ascii_lowercase();
+    p.contains("g hub virtual") || p.contains("logitech g hub") || serial.to_ascii_uppercase().contains("LGHUBDEVICE")
+}
+
+/// Should this HID interface be hidden from scanning and device pages?
+pub fn is_ignored_interface(iface: &HidInterface) -> bool {
+    iface.vendor_id == LOGITECH_VENDOR_ID && is_logitech_virtual(iface.product_id, &iface.product, &iface.serial)
+}
+
 /// Which brand backend handles this HID interface (None = not a supported brand).
 pub fn detect_brand(vid: u16, pid: u16, product: &str, manufacturer: &str) -> Option<Brand> {
     if vid == 0x1532 || vid == 0x068E {
@@ -169,6 +185,59 @@ pub fn parse_dpi_2201(reply: &[u8; 16]) -> Option<u32> {
     if (50..=50_000).contains(&dpi) { Some(dpi) } else { None }
 }
 
+/// DPI limits from ADJUSTABLE_DPI getSensorDpiList (fn 1). Reply: sensor byte, then big-endian
+/// u16 values until 0x0000. A value with top bits 111 (0xE000 | step) marks a range from the
+/// previous value to the next value with that step. Example G502 HERO reply:
+/// 00 0064 E032 6400 -> 100..25600 in 50 DPI steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DpiRange {
+    pub min: u32,
+    pub max: u32,
+    pub step: u32,
+}
+
+pub fn parse_dpi_list_2201(reply: &[u8; 16]) -> Option<DpiRange> {
+    let mut vals: Vec<u16> = Vec::new();
+    let mut i = 1;
+    while i + 1 < 16 {
+        let v = u16::from_be_bytes([reply[i], reply[i + 1]]);
+        i += 2;
+        if v == 0 {
+            break;
+        }
+        vals.push(v);
+    }
+    if vals.is_empty() {
+        return None;
+    }
+    for j in 0..vals.len() {
+        let v = vals[j];
+        if (v & 0xE000) == 0xE000 && j > 0 && j + 1 < vals.len() {
+            let step = (v & 0x1FFF) as u32;
+            let lo = vals[j - 1] as u32;
+            let hi = vals[j + 1] as u32;
+            if step > 0 && hi > lo && (50..=50_000).contains(&lo) && (50..=50_000).contains(&hi) {
+                return Some(DpiRange { min: lo, max: hi, step });
+            }
+        }
+    }
+    let mut disc: Vec<u32> = vals
+        .iter()
+        .filter(|v| (**v & 0xE000) != 0xE000)
+        .map(|v| *v as u32)
+        .filter(|v| (50..=50_000).contains(v))
+        .collect();
+    disc.sort_unstable();
+    disc.dedup();
+    if disc.len() >= 2 {
+        let min = disc[0];
+        let max = *disc.last().unwrap_or(&disc[0]);
+        let step = disc.windows(2).map(|w| w[1].saturating_sub(w[0])).filter(|d| *d > 0).min().unwrap_or(50).max(1);
+        return Some(DpiRange { min, max, step });
+    }
+    None
+}
+
 /// Polling rates in Hz from the ADJUSTABLE_REPORT_RATE (0x8060) millisecond mask (bit n = n+1 ms).
 pub fn parse_report_rate_mask_8060(reply: &[u8; 16]) -> Vec<u16> {
     let mask = reply[0];
@@ -227,6 +296,10 @@ pub struct LogitechDevice {
     pub onboard_profiles: u8,
     /// Sector size in bytes from 0x8100 GetInfo (usually 255).
     pub onboard_sector_size: u16,
+    /// DPI limits read from ADJUSTABLE_DPI getSensorDpiList (0 = not reported).
+    pub dpi_min: u32,
+    pub dpi_max: u32,
+    pub dpi_step: u32,
     pub button_count: u8,
     pub kind: Option<DeviceCategory>,
     pub features: Vec<(u16, u8)>,
@@ -399,6 +472,13 @@ pub fn probe_logitech(path: &str, device_index: u8, receiver: bool, product_hint
                     out.dpi_supported = true;
                 }
             }
+            if let Ok(r) = hidpp_call(path, device_index, idx, 1, &p) {
+                if let Some(range) = parse_dpi_list_2201(&r) {
+                    out.dpi_min = range.min;
+                    out.dpi_max = range.max;
+                    out.dpi_step = range.step;
+                }
+            }
         }
     }
     if let Some(idx) = err {
@@ -460,7 +540,9 @@ pub fn probe_logitech(path: &str, device_index: u8, receiver: bool, product_hint
 
 /// Set DPI on a Logitech device through ADJUSTABLE_DPI setSensorDpi (sensor 0).
 pub fn logitech_set_dpi(path: &str, dev: &LogitechDevice, dpi: u32) -> Result<String, String> {
-    let dpi = dpi.clamp(100, 50_000);
+    let lo = if dev.dpi_min >= 50 { dev.dpi_min } else { 100 };
+    let hi = if dev.dpi_max >= lo { dev.dpi_max } else { 50_000 };
+    let dpi = dpi.clamp(lo, hi);
     let idx = hidpp_get_feature(path, dev.device_index, FEATURE_ADJUSTABLE_DPI)
         .map_err(|e| format!("ADJUSTABLE_DPI feature lookup failed: {e}"))?;
     if idx == 0 {
@@ -919,7 +1001,10 @@ fn logitech_key(pid: u16, receiver: bool, index: u8) -> String {
 /// devices use only their real HID descriptor caps. `active_probe` is false under the HID
 /// snapshot check hook, where device paths are not real handles.
 pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Vec<BrandScanResult> {
+    let filtered: Vec<HidInterface> = interfaces.iter().filter(|i| !is_ignored_interface(i)).cloned().collect();
+    let interfaces: &[HidInterface] = &filtered;
     let mut out: Vec<BrandScanResult> = Vec::new();
+    let group_paths = |group: &[&HidInterface]| -> Vec<String> { group.iter().map(|i| i.device_path.clone()).collect() };
 
     // ---- Logitech HID++ -------------------------------------------------
     let mut logi_pids: Vec<u16> = interfaces
@@ -964,12 +1049,14 @@ pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Ve
                             note: "Controls appear only for features the device answered. Paired device names, battery, DPI and report rate come from HID++ 2.0 replies.".into(),
                         };
                         dev.receiver = true;
+                        let all_paths = group_paths(&group);
+                        let selected = all_paths.iter().position(|p| p == &iface.device_path).unwrap_or(0);
                         out.push(BrandScanResult {
                             key: logitech_key(pid, true, idx),
                             spec,
                             data,
-                            interfaces: vec![iface.device_path.clone()],
-                            selected_interface: 0,
+                            interfaces: all_paths,
+                            selected_interface: selected,
                             battery: dev.battery,
                             firmware: dev.firmware.clone(),
                         });
@@ -1007,12 +1094,14 @@ pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Ve
                     led_output_len: 0,
                     note: "Controls appear only for features the device answered.".into(),
                 };
+                let all_paths = group_paths(&group);
+                let selected = all_paths.iter().position(|p| p == &iface.device_path).unwrap_or(0);
                 out.push(BrandScanResult {
                     key: logitech_key(pid, false, 0xFF),
                     spec,
                     data,
-                    interfaces: vec![iface.device_path.clone()],
-                    selected_interface: 0,
+                    interfaces: all_paths,
+                    selected_interface: selected,
                     battery: dev.battery,
                     firmware: dev.firmware.clone(),
                 });
@@ -1048,12 +1137,14 @@ pub fn scan_brand_devices(interfaces: &[HidInterface], active_probe: bool) -> Ve
                         led_output_len: 0,
                         note: "This interface did not answer HID++ 2.0 feature discovery, so only basic device information is shown.".into(),
                     };
+                    let all_paths = group_paths(&group);
+                    let selected = all_paths.iter().position(|p| p == &iface.device_path).unwrap_or(0);
                     out.push(BrandScanResult {
                         key: logitech_key(pid, false, 0xFF),
                         spec,
                         data,
-                        interfaces: vec![iface.device_path.clone()],
-                        selected_interface: 0,
+                        interfaces: all_paths,
+                        selected_interface: selected,
                         battery: None,
                         firmware: None,
                     });
@@ -1256,5 +1347,63 @@ mod tests {
         assert!(!mouse.capabilities.standard_leds);
         assert!(!mouse.capabilities.lighting && !mouse.capabilities.dpi);
         assert_eq!(mdata.led_output_len, 0);
+    }
+
+    #[test]
+    fn dpi_list_parses_g502_hero_range_from_device_reply() {
+        let mut reply = [0u8; 16];
+        reply[..7].copy_from_slice(&[0x00, 0x00, 0x64, 0xE0, 0x32, 0x64, 0x00]);
+        assert_eq!(
+            parse_dpi_list_2201(&reply),
+            Some(DpiRange { min: 100, max: 25_600, step: 50 })
+        );
+        // Plain discrete list without a range marker.
+        let mut discrete = [0u8; 16];
+        discrete[..7].copy_from_slice(&[0x00, 0x01, 0x90, 0x03, 0x20, 0x06, 0x40]);
+        assert_eq!(
+            parse_dpi_list_2201(&discrete),
+            Some(DpiRange { min: 400, max: 1600, step: 400 })
+        );
+        assert_eq!(parse_dpi_list_2201(&[0u8; 16]), None);
+    }
+
+    #[test]
+    fn logitech_ghub_virtual_endpoints_are_ignored() {
+        assert!(is_logitech_virtual(0xC231, "HID-compliant mouse", ""));
+        assert!(is_logitech_virtual(0xC232, "HID Keyboard Device", ""));
+        assert!(is_logitech_virtual(0xC08B, "Logitech G HUB Virtual Mouse", ""));
+        assert!(is_logitech_virtual(0xC08B, "", "LGHUBDEVICE\\VID_046D&PID_C231"));
+        assert!(!is_logitech_virtual(0xC08B, "G502 HERO Gaming Mouse", "USB\\VID_046D&PID_C08B"));
+        assert!(!is_logitech_virtual(0x5000, "RGB Keyboard", ""));
+    }
+
+    #[test]
+    fn composite_devices_merge_hid_paths_into_one_entry_and_hide_ghub_virtual() {
+        let mk = |vid: u16, pid: u16, product: &str, page: u16, usage: u16, path: &str| {
+            let mut i = HidInterface::default();
+            i.vendor_id = vid;
+            i.product_id = pid;
+            i.product = product.into();
+            i.usage_page = page;
+            i.usage = usage;
+            i.device_path = path.into();
+            i
+        };
+        let ifaces = vec![
+            mk(0x046D, 0xC08B, "G502 HERO Gaming Mouse", 1, 2, "\\\\?\\hid#mouse-col1"),
+            mk(0x046D, 0xC08B, "G502 HERO Gaming Mouse", 1, 6, "\\\\?\\hid#mouse-col2"),
+            mk(0x046D, 0xC08B, "G502 HERO Gaming Mouse", 0xFF00, 1, "\\\\?\\hid#mouse-vendor"),
+            mk(0x046D, 0xC231, "HID-compliant mouse", 1, 2, "\\\\?\\hid#ghub-virtual-mouse"),
+            mk(0x046D, 0xC232, "HID Keyboard Device", 1, 6, "\\\\?\\hid#ghub-virtual-kb"),
+            mk(0x320F, 0x5000, "RGB Keyboard", 1, 6, "\\\\?\\hid#rd-kbd1"),
+            mk(0x320F, 0x5000, "RGB Keyboard", 1, 2, "\\\\?\\hid#rd-kbd2"),
+        ];
+        let results = scan_brand_devices(&ifaces, false);
+        assert_eq!(results.len(), 2, "one entry per physical device");
+        let mouse = results.iter().find(|r| r.key == "det-046D-C08B").expect("mouse entry");
+        assert_eq!(mouse.interfaces.len(), 3, "all mouse HID paths stay internal on one entry");
+        let kb = results.iter().find(|r| r.key == "det-320F-5000").expect("keyboard entry");
+        assert_eq!(kb.interfaces.len(), 2);
+        assert!(!results.iter().any(|r| r.key.contains("C231") || r.key.contains("C232")));
     }
 }

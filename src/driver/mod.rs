@@ -489,6 +489,9 @@ impl DriverEngine {
     pub fn set_interfaces(&mut self, interfaces: Vec<HidInterface>) {
         let razer = interfaces.iter().filter(|i| i.vendor_id == 0x1532).count();
         let total = interfaces.len();
+        // Drop software-created Logitech G HUB virtual endpoints so each physical device is
+        // listed once with its real HID interfaces.
+        let interfaces: Vec<HidInterface> = interfaces.into_iter().filter(|i| !crate::driver::brands::is_ignored_interface(i)).collect();
         self.interfaces = interfaces;
         self.log(
             LogLevel::Info,
@@ -508,7 +511,7 @@ impl DriverEngine {
     /// steady device set does not fill the report log.
     pub fn scan_interfaces_silent(&mut self) {
         if let Ok(list) = platform::scan_hid_interfaces() {
-            self.interfaces = list;
+            self.interfaces = list.into_iter().filter(|i| !crate::driver::brands::is_ignored_interface(i)).collect();
         }
     }
 
@@ -516,6 +519,7 @@ impl DriverEngine {
     /// handle. No report is read or written. Used to pick the right collection. For non-Razer
     /// brands the real HID product string replaces a generic Windows friendly name.
     pub fn describe_interfaces(&mut self) {
+        self.interfaces.retain(|i| !crate::driver::brands::is_ignored_interface(i));
         for iface in &mut self.interfaces {
             if !crate::driver::brands::is_supported_vendor(iface.vendor_id) {
                 continue;

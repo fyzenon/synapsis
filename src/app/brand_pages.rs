@@ -165,93 +165,237 @@ pub fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice) 
     }
 }
 
+fn section_card(ui: &mut egui::Ui, heading: &str, help: &str, add: impl FnOnce(&mut egui::Ui)) {
+    Frame::new()
+        .fill(SURFACE)
+        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(18))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, heading, help);
+            ui.add_space(8.0);
+            add(ui);
+        });
+}
+
+fn pill_choice(ui: &mut egui::Ui, text: &str, selected: bool, tip: &str) -> bool {
+    let btn = egui::Button::new(
+        RichText::new(text)
+            .size(12.5)
+            .strong()
+            .color(if selected { DARK_TEXT } else { TEXT_DIM }),
+    )
+    .fill(if selected { ACCENT } else { SURFACE_2 })
+    .stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
+    .corner_radius(14)
+    .min_size(egui::vec2(0.0, 28.0));
+    ui.add(btn).on_hover_text(tip).clicked()
+}
+
 fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
     let caps = &spec.capabilities;
     let mut s = app.data.settings_for_device_ref(key, spec);
     let mut changed = false;
-    ui.label(note(ui, "Changes apply to the device automatically as soon as you change them. Each control writes only its own setting and reads it back."));
-    ui.add_space(8.0);
-    Frame::new().fill(SURFACE).stroke(Stroke::new(1.0_f32, BORDER_SOFT)).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(18)).show(ui, |ui| {
+    let ld = app
+        .device(key)
+        .and_then(|d| d.brand_data.as_ref())
+        .and_then(|b| b.logitech.clone());
+    let (dpi_min, dpi_max, dpi_step) = match &ld {
+        Some(l) if l.dpi_min >= 50 && l.dpi_max > l.dpi_min => {
+            (l.dpi_min, l.dpi_max, if l.dpi_step > 0 { l.dpi_step } else { 50 })
+        }
+        _ => (100, 32_000, 50),
+    };
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
         if caps.dpi {
-            ui.horizontal(|ui| {
-                ui.label(label("DPI"));
-                ui.add_space(8.0);
+            badge(ui, "DPI", ACCENT);
+        }
+        if !caps.polling_rates.is_empty() {
+            badge(ui, "REPORT RATE", CYAN);
+        }
+        if caps.onboard_profiles > 0 {
+            badge(ui, "ONBOARD MEMORY", ACCENT);
+        }
+        ui.label(note(
+            ui,
+            "Changes apply live to the mouse and are read back. Only settings this device reports are shown.",
+        ));
+    });
+    ui.add_space(8.0);
+
+    if caps.dpi {
+        section_card(
+            ui,
+            "DPI",
+            "ADJUSTABLE_DPI 0x2201. The slider snaps to the step read from the mouse. The EXACT DPI box accepts any value in the device range. Each change sends one setSensorDpi and reads the value back.",
+            |ui| {
                 if s.performance.dpi_stages.is_empty() {
-                    s.performance.dpi_stages.push(1600);
+                    s.performance
+                        .dpi_stages
+                        .push(ld.as_ref().and_then(|l| l.dpi).unwrap_or(1600));
                     s.performance.active_dpi_stage = 0;
                     changed = true;
                 }
-                let idx = s.performance.active_dpi_stage.min(s.performance.dpi_stages.len() - 1);
-                let dv = ui.add(egui::DragValue::new(&mut s.performance.dpi_stages[idx]).range(100..=32000).speed(25).suffix(" DPI"))
-                    .on_hover_text("Current DPI. Drag or type a value; the device receives ADJUSTABLE_DPI setSensorDpi and the value is read back.");
-                if dv.changed() {
-                    s.performance.dpi_stages[idx] = s.performance.dpi_stages[idx].clamp(100, 32000);
+                if dpi_stage_editor(
+                    ui,
+                    &mut s.performance.dpi_stages,
+                    &mut s.performance.active_dpi_stage,
+                    dpi_min,
+                    dpi_max,
+                    dpi_step,
+                    5,
+                    true,
+                ) {
                     changed = true;
                 }
-                ui.label(note(ui, "ADJUSTABLE_DPI feature 0x2201."));
-            });
-            ui.add_space(6.0);
-        }
-        if !caps.polling_rates.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(label("REPORT RATE"));
-                ui.add_space(8.0);
-                for hz in &caps.polling_rates {
-                    let selected = s.performance.polling_rate == *hz;
-                    let btn = egui::Button::new(RichText::new(format!("{hz} Hz")).size(12.0).color(if selected { ACCENT } else { TEXT_DIM }))
-                        .fill(if selected { Color32::from_rgb(17, 45, 34) } else { SURFACE_2 })
-                        .stroke(Stroke::new(1.0_f32, if selected { ACCENT } else { BORDER }))
-                        .corner_radius(7);
-                    if ui.add(btn).on_hover_text(format!("Set the report rate to {hz} Hz. The device receives the HID++ report rate command and the value is read back.")).clicked() && !selected {
-                        s.performance.polling_rate = *hz;
-                        changed = true;
-                    }
-                }
-            });
-        }
-        if !caps.dpi && caps.polling_rates.is_empty() {
-            ui.label(body("This Logitech device did not report a DPI or report rate feature."));
-        }
-    });
-    if caps.onboard_profiles > 0 {
+                ui.add_space(4.0);
+                ui.label(note(
+                    ui,
+                    &format!(
+                        "Device limits from getSensorDpiList: {dpi_min}–{dpi_max} DPI, slider step {dpi_step} DPI. Up to 5 saved stages; the active stage's DPI is the live value."
+                    ),
+                ));
+            },
+        );
         ui.add_space(10.0);
-        Frame::new().fill(SURFACE).stroke(Stroke::new(1.0_f32, BORDER_SOFT)).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(18)).show(ui, |ui| {
-            ui.label(RichText::new("ONBOARD MEMORY").size(12.0).strong().color(ACCENT));
-            ui.label(note(ui, "This device stores profiles in its own onboard memory over HID++ 0x8100. In onboard mode, DPI stages, the active DPI stage and polling rate are written into the selected onboard profile and stay on the device with Synapsis closed."));
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.selectable_label(!s.onboard_mode, "Software mode").on_hover_text("Software mode: the device follows live settings from Synapsis while it runs. No onboard profile is written.").clicked() && s.onboard_mode {
-                    s.onboard_mode = false;
-                    changed = true;
-                }
-                if ui.selectable_label(s.onboard_mode, "Onboard mode").on_hover_text("Onboard mode: Synapsis writes the current settings into the selected profile on the device, makes it active, and switches the device to onboard mode. Settings stay on the device when Synapsis is closed.").clicked() && !s.onboard_mode {
-                    s.onboard_mode = true;
-                    changed = true;
-                }
-            });
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(label("ONBOARD PROFILE"));
+    }
+
+    if !caps.polling_rates.is_empty() {
+        section_card(
+            ui,
+            "Report rate",
+            "Report period in milliseconds over HID++ 0x8060. Each button sends one setReportRate and reads it back.",
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                    for hz in &caps.polling_rates {
+                        let selected = s.performance.polling_rate == *hz;
+                        if pill_choice(
+                            ui,
+                            &format!("{hz} Hz"),
+                            selected,
+                            &format!("Set the report rate to {hz} Hz. Sends one HID++ report-rate command and reads it back."),
+                        ) && !selected
+                        {
+                            s.performance.polling_rate = *hz;
+                            changed = true;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                let rates: Vec<String> = caps.polling_rates.iter().map(|h| format!("{h} Hz")).collect();
+                ui.label(note(
+                    ui,
+                    &format!(
+                        "Active rate: {} Hz. Device lists: {}.",
+                        s.performance.polling_rate,
+                        rates.join(", ")
+                    ),
+                ));
+            },
+        );
+        ui.add_space(10.0);
+    }
+
+    if caps.onboard_profiles > 0 {
+        section_card(
+            ui,
+            "Onboard memory",
+            "HID++ 0x8100 onboard profiles. Onboard mode writes the active DPI stages, the active stage and the report rate into the selected profile, verifies the CRC and read-back, makes that profile current and switches the mouse to onboard mode. Software mode returns the mouse to live settings from Synapsis.",
+            |ui| {
+                ui.label(note(
+                    ui,
+                    &format!(
+                        "This mouse reports {} onboard profiles. In onboard mode, settings stay on the mouse when Synapsis is closed.",
+                        caps.onboard_profiles
+                    ),
+                ));
                 ui.add_space(8.0);
-                for n in 1..=caps.onboard_profiles {
-                    let selected = s.onboard_profile == n;
-                    if ui.selectable_label(selected, format!("Profile {n}")).on_hover_text(format!("Use onboard profile {n}. In onboard mode, changing the profile writes the current settings into it and makes it the active profile.")).clicked() && !selected {
-                        s.onboard_profile = n;
+                ui.label(label("MODE"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                    if pill_choice(
+                        ui,
+                        "Software mode",
+                        !s.onboard_mode,
+                        "Software mode: the mouse follows live settings from Synapsis while it runs. No onboard profile is written.",
+                    ) && s.onboard_mode
+                    {
+                        s.onboard_mode = false;
                         changed = true;
                     }
+                    if pill_choice(
+                        ui,
+                        "Onboard mode",
+                        s.onboard_mode,
+                        "Onboard mode: Synapsis writes the current settings into the selected profile on the mouse, makes it active and switches the mouse to onboard mode. Settings stay on the mouse with Synapsis closed.",
+                    ) && !s.onboard_mode
+                    {
+                        s.onboard_mode = true;
+                        changed = true;
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label(label("PROFILE"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+                    for n in 1..=caps.onboard_profiles {
+                        let selected = s.onboard_profile == n;
+                        if pill_choice(
+                            ui,
+                            &format!("Profile {n}"),
+                            selected,
+                            &format!("Use onboard profile {n}. In onboard mode, changing the profile writes the current settings into it and makes it the current profile."),
+                        ) && !selected
+                        {
+                            s.onboard_profile = n;
+                            changed = true;
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    badge(ui, "ACTIVE", ACCENT);
+                    ui.label(body(format!(
+                        "Profile {} of {} · {}",
+                        s.onboard_profile.clamp(1, caps.onboard_profiles),
+                        caps.onboard_profiles,
+                        if s.onboard_mode {
+                            "onboard mode (settings stay on the mouse)"
+                        } else {
+                            "software mode (live settings)"
+                        }
+                    )));
+                });
+                if let Some((k, ok, msg)) = &app.onboard_status {
+                    if k == key {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(msg)
+                                .size(12.0)
+                                .color(if *ok { ACCENT } else { AMBER }),
+                        );
+                    }
                 }
-                ui.label(note(ui, &format!("Active profile: {} of {} · {}", s.onboard_profile.clamp(1, caps.onboard_profiles), caps.onboard_profiles, if s.onboard_mode { "Onboard mode (stays on device)" } else { "Software mode" })));
-            });
-            if let Some((k, ok, msg)) = &app.onboard_status {
-                if k == key {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(msg).size(12.0).color(if *ok { ACCENT } else { AMBER }));
-                }
-            }
-            ui.add_space(4.0);
-            ui.label(note(ui, "Button assignments and lighting are written only when the device exposes those features in the capability probe. This device's probe reports DPI and report rate only."));
-        });
+                ui.add_space(4.0);
+                ui.label(note(
+                    ui,
+                    "Only DPI stages, the active stage and report rate are written to the onboard profile. Button and lighting layouts are not verified for this device, so those controls are not shown.",
+                ));
+            },
+        );
+        ui.add_space(10.0);
     }
+
+    if !caps.dpi && caps.polling_rates.is_empty() && caps.onboard_profiles == 0 {
+        ui.label(body(
+            "This Logitech device did not report DPI, report rate or onboard profile features.",
+        ));
+    }
+
     if changed {
         let slot = app.data.settings_for_device(key, spec);
         *slot = s;

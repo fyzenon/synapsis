@@ -420,6 +420,138 @@ pub fn razer_slider_i32_commit(ui: &mut Ui, value: &mut i32, min: i32, max: i32,
 }
 
 // ---------------------------------------------------------------------------
+// DPI slider and stage editor
+// ---------------------------------------------------------------------------
+
+/// Snap-to-step DPI slider with a clear value and an exact number box next to it.
+/// Slider drags snap to `step`; the number box accepts any exact DPI in min..=max.
+/// Returns true when the value changed. The caller saves the setting and the
+/// auto-apply scheduler sends it live and coalesced.
+pub fn dpi_slider(ui: &mut Ui, value: &mut u32, min: u32, max: u32, step: u32) -> bool {
+    let min = min.max(1);
+    let max = max.max(min);
+    let step = step.max(1);
+    let original = *value;
+    let mut v = (*value).clamp(min, max);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(10.0, 4.0);
+        let box_w = 128.0;
+        let slider_w = (ui.available_width() - box_w - 12.0).clamp(170.0, 560.0);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(slider_w, 46.0), Sense::click_and_drag());
+        let track_x0 = rect.left() + 8.0;
+        let track_x1 = rect.right() - 8.0;
+        let track_y = rect.top() + 18.0;
+        if ui.is_enabled() && (resp.dragged() || resp.clicked()) {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                let t = ((pos.x - track_x0) / (track_x1 - track_x0)).clamp(0.0, 1.0);
+                let raw = min as f32 + t * (max - min) as f32;
+                let snapped = ((raw / step as f32).round() * step as f32).round() as u32;
+                let nv = snapped.clamp(min, max);
+                if nv != v {
+                    v = nv;
+                }
+            }
+        }
+        let t = ((v - min) as f32 / (max - min).max(1) as f32).clamp(0.0, 1.0);
+        let thumb_x = track_x0 + t * (track_x1 - track_x0);
+        let painter = ui.painter();
+        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 3.0), egui::pos2(track_x1, track_y + 3.0)), 3.0, Color32::from_rgb(62, 62, 62));
+        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 3.0), egui::pos2(thumb_x, track_y + 3.0)), 3.0, ACCENT);
+        for i in 0..=4 {
+            let tx = track_x0 + (i as f32 / 4.0) * (track_x1 - track_x0);
+            painter.line_segment([egui::pos2(tx, track_y + 9.0), egui::pos2(tx, track_y + 13.0)], Stroke::new(1.0_f32, Color32::from_rgb(95, 95, 95)));
+        }
+        let hovered = resp.hovered();
+        painter.circle_filled(egui::pos2(thumb_x, track_y), if hovered { 8.5 } else { 7.0 }, if hovered { Color32::from_rgb(110, 255, 85) } else { ACCENT });
+        painter.circle_stroke(egui::pos2(thumb_x, track_y), if hovered { 8.5 } else { 7.0 }, Stroke::new(1.5_f32, Color32::from_rgb(10, 20, 10)));
+        painter.text(egui::pos2(track_x0, track_y + 24.0), Align2::LEFT_TOP, format!("{min}"), FontId::proportional(10.5), MUTED);
+        painter.text(egui::pos2(track_x1, track_y + 24.0), Align2::RIGHT_TOP, format!("{max}"), FontId::proportional(10.5), MUTED);
+        let _ = resp.on_hover_text(format!("Drag or click to change DPI in {step} DPI steps ({min} to {max}). Applies live."));
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
+            ui.label(label("EXACT DPI"));
+            let r = ui
+                .add(egui::DragValue::new(&mut v).range(min..=max).speed(1.0).suffix(" DPI"))
+                .on_hover_text(format!("Type an exact DPI from {min} to {max}, or drag for small changes. Press Enter or click away to apply. Typed values are not snapped; the device accepts its own DPI step and the read-back reports an error for values it refuses."));
+            if r.changed() {
+                v = v.clamp(min, max);
+            }
+        });
+    });
+    if v != original {
+        *value = v;
+        true
+    } else {
+        false
+    }
+}
+
+/// DPI stages editor: stage chips, active value, snapped slider and exact number box.
+/// `stages` is the saved DPI list; the active stage's DPI is the live value sent to the device.
+pub fn dpi_stage_editor(ui: &mut Ui, stages: &mut Vec<u32>, active: &mut usize, min: u32, max: u32, step: u32, max_stages: usize, allow_add_remove: bool) -> bool {
+    let mut changed = false;
+    if stages.is_empty() {
+        stages.push(1600.clamp(min, max));
+        *active = 0;
+        changed = true;
+    }
+    if *active >= stages.len() {
+        *active = stages.len() - 1;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+        ui.label(label("STAGES"));
+        for i in 0..stages.len() {
+            let selected = *active == i;
+            let text = format!("Stage {} · {} DPI", i + 1, stages[i]);
+            let btn = egui::Button::new(RichText::new(text).size(12.5).strong().color(if selected { DARK_TEXT } else { TEXT_DIM }))
+                .fill(if selected { ACCENT } else { SURFACE_2 })
+                .stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
+                .corner_radius(14)
+                .min_size(Vec2::new(0.0, 28.0));
+            if ui.add(btn).on_hover_text(format!("Make stage {} active. Its DPI ({}) is sent to the device and read back.", i + 1, stages[i])).clicked() && !selected {
+                *active = i;
+                changed = true;
+            }
+        }
+        if allow_add_remove && stages.len() < max_stages {
+            let add = egui::Button::new(RichText::new("+ Add stage").size(12.0).color(TEXT_DIM))
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::new(1.0_f32, BORDER))
+                .corner_radius(14)
+                .min_size(Vec2::new(0.0, 28.0));
+            if ui.add(add).on_hover_text("Add a saved DPI stage (up to the device stage limit).").clicked() {
+                let last = stages.last().copied().unwrap_or(1600);
+                let next = ((last as f32 * 1.5) as u32).clamp(min, max);
+                stages.push(next);
+                changed = true;
+            }
+        }
+    });
+    let idx = (*active).min(stages.len() - 1);
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(format!("{} DPI", stages[idx])).size(24.0).strong().color(ACCENT));
+        ui.label(RichText::new(format!("Stage {} of {} · active", idx + 1, stages.len())).size(12.0).color(TEXT_DIM));
+    });
+    ui.add_space(6.0);
+    let mut val = stages[idx];
+    if dpi_slider(ui, &mut val, min, max, step) {
+        stages[idx] = val;
+        changed = true;
+    }
+    if allow_add_remove && stages.len() > 1 {
+        ui.add_space(4.0);
+        if ghost_button(ui, &format!("Remove stage {}", idx + 1)).on_hover_text("Remove the active saved stage. Another stage becomes active.").clicked() {
+            stages.remove(idx);
+            *active = idx.min(stages.len() - 1);
+            changed = true;
+        }
+    }
+    changed
+}
+
+// ---------------------------------------------------------------------------
 // LED mesh painter
 // ---------------------------------------------------------------------------
 

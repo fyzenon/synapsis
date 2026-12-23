@@ -14,6 +14,12 @@ This is the public source repository at **https://github.com/fyzenon/synapsis**.
 
 Every device page is capability driven: tabs, cards and controls are hidden when the connected device does not report that capability. Unsupported controls are not drawn and do not pretend to work. Devices are scanned on startup, on rescan and on hot-plug.
 
+One row is shown per physical device. All HID interfaces and top-level collections of a composite device (for example the six paths of a Logitech G502 mouse or a RedDragon keyboard) are merged into that row and kept internally for feature detection. Logitech G HUB virtual mouse and keyboard endpoints (PIDs 0xC231 and 0xC232) are software-created HID devices, not hardware, and are hidden so they do not duplicate the real mouse or keyboard in the list.
+
+### Mouse DPI page
+
+The Logitech Performance page has clear DPI, Report rate and Onboard memory sections. DPI limits and the slider step come from the device's own `ADJUSTABLE_DPI` (`0x2201`) `getSensorDpiList` reply (for a G502 HERO: 100–25600 DPI in 50 DPI steps). The slider snaps to that step, an EXACT DPI number box accepts typed values in the device range, and the active value is shown in large text. Saved stages appear as chips; click a chip to make it active and edit its DPI. Changes apply live and coalesced with read-back. Razer mouse pages use the same stage editor with the range from the device facts.
+
 ## Settings apply automatically
 
 There are no Push, Apply or Read buttons. Every setting change goes straight to the device, like Razer Synapse:
