@@ -1358,11 +1358,12 @@ impl SynapsisApp {
         );
     }
 
-    /// Re-read the Windows app theme when the window regains focus and System color is active.
-    fn refresh_system_theme(&mut self, ctx: &egui::Context, focused: bool) {
+    /// Re-read the Windows app theme when System color is active: on a Windows setting-change
+    /// broadcast (even while focused) and when the window regains focus as a fallback.
+    fn refresh_system_theme(&mut self, ctx: &egui::Context, focused: bool, system_changed: bool) {
         let gained = focused && !self.window_focused;
         self.window_focused = focused;
-        if gained && self.theme_applied_color == ThemeColor::System {
+        if (gained || system_changed) && self.theme_applied_color == ThemeColor::System {
             let light = theme::system_prefers_light();
             if light != self.theme_light {
                 self.theme_light = light;
@@ -5158,10 +5159,11 @@ impl eframe::App for SynapsisApp {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame).as_secs_f32().min(2.0);
         self.last_frame = now;
-        // Theme: pick up System color changes when the window regains focus and changes that
-        // came from a backup import or a reset.
+        // Theme: pick up System color changes from a Windows setting-change broadcast (while
+        // focused or not), on focus regain, and changes that came from a backup import or reset.
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
-        self.refresh_system_theme(ctx, focused);
+        let system_changed = self.watcher.take_theme_change();
+        self.refresh_system_theme(ctx, focused, system_changed);
         self.sync_theme_from_data(ctx);
         // Round 21: drain recovery notices queued by guarded background threads (crash guard)
         // and show each one as a short notice. The app keeps running.

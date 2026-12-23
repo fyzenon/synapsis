@@ -187,6 +187,9 @@ impl DeviceWatcher {
     pub fn take_change(&self) -> bool {
         false
     }
+    pub fn take_theme_change(&self) -> bool {
+        false
+    }
 }
 
 pub fn inject_device_event(_event: DeviceEvent) -> Result<(), String> {

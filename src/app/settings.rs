@@ -36,9 +36,13 @@ fn outline_pills<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options:
     changed
 }
 
-/// Short grey explanatory line that wraps inside the card.
+/// Short grey explanatory line that wraps inside the card without stretched word spacing.
 fn card_note(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(note(ui, text)).wrap());
+    // egui columns justify wrapped rows by default; a plain left-aligned layout keeps normal
+    // word spacing when a long path wraps onto the next line.
+    ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
+        ui.add(egui::Label::new(note(ui, text)).wrap());
+    });
 }
 
 fn card_gap(ui: &mut egui::Ui) {
@@ -92,7 +96,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         );
         card_note(ui, &active);
         if app.data.settings.theme_color == ThemeColor::System {
-            card_note(ui, "System follows the Windows app light/dark setting and updates when the window regains focus after a Windows theme change.");
+            card_note(ui, "System follows the Windows app light/dark setting and updates when the Windows theme changes, even while Synapse is focused.");
         }
         card_note(ui, "Theme changes apply at once and are saved between runs.");
     });
@@ -437,6 +441,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             card_heading_row(ui, "RELEASE NOTES", "What changed in recent rounds of this build.");
             ui.add_space(6.0);
             for (tag, text) in [
+                ("v0.5.1", "System color follows a Windows app theme change while the window is already focused; Settings card notes keep normal word spacing when a long line wraps."),
                 ("Round 20", "Chroma Connect bridge (Chroma Broadcast event notifications to the wired Kraken V4), Studio saved effects on the Devices tab, saved strokes fixed, Linked Games search and drag order, Language / Release Notes / Migration / Dynamic Lighting settings, Sound tab links."),
                 ("Round 19", "Chroma Apps page, Chroma Visualizer (WASAPI loopback), Studio Eraser/Line/Rect and playback range, Sensa HD page, Gamer Room, Devices & Modules, Global Shortcuts, Sound tab Volume Mixer and Game Profiles."),
                 ("Round 18", "Clip list actions (open, rename, delete), storage cap cleanup, quick effects list on the Lighting tab."),

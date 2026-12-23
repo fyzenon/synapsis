@@ -24,7 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DEV_BROADCAST_DEVICEINTERFACE_W, FindWindowW, GetForegroundWindow, GetMessageW, GetWindowLongPtrW,
     GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterDeviceNotificationW, SendMessageW, SetWindowLongPtrW, TranslateMessage, UnregisterDeviceNotification,
-    GWLP_USERDATA, MSG, WM_CLOSE, WM_DEVICECHANGE, WM_DESTROY, WNDCLASSW,
+    GWLP_USERDATA, MSG, WM_CLOSE, WM_DEVICECHANGE, WM_DESTROY, WM_SETTINGCHANGE, WNDCLASSW,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
@@ -1199,6 +1199,8 @@ pub struct DeviceWatcher {
 
 /// egui context woken on a device-change event, so hotplug is handled without a polling timer.
 static WATCH_WAKE: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
+/// Set when Windows broadcasts a setting change (for example a Windows app theme change).
+static THEME_CHANGED: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn watch_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
@@ -1217,6 +1219,16 @@ unsafe extern "system" fn watch_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 }
             }
             1
+        }
+        // Windows sends WM_SETTINGCHANGE to top-level windows when the app theme changes.
+        // The UI checks the real System value on its next frame; no polling timer is needed.
+        WM_SETTINGCHANGE => {
+            THEME_CHANGED.store(true, Ordering::Release);
+            let wake = WATCH_WAKE.lock().ok().and_then(|g| g.clone());
+            if let Some(ui) = wake {
+                ui.request_repaint();
+            }
+            0
         }
         WM_CLOSE => {
             DestroyWindow(hwnd);
@@ -1357,6 +1369,11 @@ impl DeviceWatcher {
     /// True once after at least one device-change event arrived since the last call.
     pub fn take_change(&self) -> bool {
         self.changed.swap(false, Ordering::AcqRel)
+    }
+
+    /// True once after a Windows setting-change broadcast arrived since the last call.
+    pub fn take_theme_change(&self) -> bool {
+        THEME_CHANGED.swap(false, Ordering::AcqRel)
     }
 }
 
