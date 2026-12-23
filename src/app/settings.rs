@@ -150,6 +150,20 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     notify.label()
                 ),
             );
+            ui.add_space(8.0);
+            divider(ui);
+            ui.add_space(4.0);
+            let mut notices = app.data.settings.in_app_notices;
+            if ui
+                .checkbox(&mut notices, "Show in-app notifications and debug notices")
+                .on_hover_text("When on, Synapsis shows short success and debug pop-up notices in the window. When off (default), only error messages are shown. The log file still records everything.")
+                .changed()
+            {
+                app.data.settings.in_app_notices = notices;
+                app.engine.log(LogLevel::Info, format!("Settings: in-app notifications set to {notices}."));
+                app.dirty();
+            }
+            card_note(ui, "Off by default. Errors are always shown. The log file still records every action.");
         });
         card_gap(ui);
 

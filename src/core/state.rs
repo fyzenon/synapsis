@@ -341,6 +341,10 @@ pub struct UserSettings {
     /// Settings > Notifications: show short device connection notices for wired, wireless,
     /// both or none.
     pub connection_notifications: ConnectionNotify,
+    /// Show in-app success and debug notices. Off by default so normal users do not see
+    /// pop-up notices; errors are always shown.
+    #[serde(default)]
+    pub in_app_notices: bool,
     /// Last page shown, restored on reopen (Razer-style return to last page).
     pub last_page: String,
     /// Round 16 game clipping settings.
@@ -396,6 +400,7 @@ impl Default for UserSettings {
             start_with_windows: false,
             start_hidden_in_tray: false,
             connection_notifications: ConnectionNotify::Both,
+            in_app_notices: false,
             last_page: "dashboard".into(),
             clips: ClipSettings::default(),
             global_shortcuts: Vec::new(),

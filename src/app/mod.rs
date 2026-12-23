@@ -1197,10 +1197,17 @@ impl SynapsisApp {
     }
 
     pub fn ok(&mut self, text: impl Into<String>) {
+        // In-app success and debug notices are off by default (Settings > Notifications).
+        if !self.data.settings.in_app_notices {
+            return;
+        }
         self.toast(ToastKind::Success, text);
     }
 
     pub fn info(&mut self, text: impl Into<String>) {
+        if !self.data.settings.in_app_notices {
+            return;
+        }
         self.toast(ToastKind::Info, text);
     }
 
