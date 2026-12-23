@@ -53,6 +53,16 @@ fn scan_now(companion: bool) -> ScanResult {
     ScanResult { names, fullscreen, razer, chroma, companion }
 }
 
+/// True when `sig` differs from the last remembered signature (and remembers it).
+fn remembered_changed(last: &mut Option<String>, sig: String) -> bool {
+    if last.as_deref() == Some(sig.as_str()) {
+        false
+    } else {
+        *last = Some(sig);
+        true
+    }
+}
+
 /// One worker thread that runs `scan_now` on request. Dropping the value
 /// closes the request channel and the thread ends.
 pub struct BgScan {
@@ -72,13 +82,32 @@ impl BgScan {
         let spawned = std::thread::Builder::new()
             .name("synapsis-bg-scan".into())
             .spawn(move || {
+                let mut last_names: Option<String> = None;
+                let mut last_comp: Option<String> = None;
                 while let Ok(companion) = req_rx.recv() {
                     let res = std::panic::catch_unwind(|| scan_now(companion))
                         .map_err(|_| "the background scan stopped with an internal error".to_string());
+                    let wake = match &res {
+                        Ok(scan) => {
+                            // Wake the UI only when something changed. An identical result waits
+                            // in the channel until the UI's next scheduled frame polls it, so a
+                            // quiet idle window does not repaint after every scan.
+                            let names = format!("{:?}|{:?}", scan.names, scan.fullscreen);
+                            let mut changed = remembered_changed(&mut last_names, names);
+                            if scan.companion {
+                                let comp = format!("{:?}|{:?}", scan.razer, scan.chroma);
+                                changed |= remembered_changed(&mut last_comp, comp);
+                            }
+                            changed
+                        }
+                        _ => true,
+                    };
                     if res_tx.send(res).is_err() {
                         break;
                     }
-                    ctx.request_repaint();
+                    if wake {
+                        ctx.request_repaint();
+                    }
                 }
             });
         let mut pending = Vec::new();
@@ -209,6 +238,15 @@ mod tests {
         // The worker is ready for the next request.
         bg.request(false);
         assert!(bg.in_flight());
+    }
+
+    #[test]
+    fn identical_results_are_remembered_and_do_not_wake_twice() {
+        let mut last: Option<String> = None;
+        assert!(remembered_changed(&mut last, "a".into()), "first result is new");
+        assert!(!remembered_changed(&mut last, "a".into()), "same result does not wake the UI");
+        assert!(remembered_changed(&mut last, "b".into()), "changed result wakes the UI");
+        assert!(!remembered_changed(&mut last, "b".into()));
     }
 
     #[test]

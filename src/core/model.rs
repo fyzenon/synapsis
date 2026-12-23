@@ -1363,6 +1363,23 @@ pub struct LogitechSettings {
     pub shifted_buttons: Vec<ButtonAction>,
     /// Lighting per 0x8070 zone (index 0 = DPI indicator, 1 = logo on the G502 HERO).
     pub zones: Vec<MouseZoneLighting>,
+    /// Color On Click: Synapsis lights the mouse zones with `click_color` on a mouse button
+    /// press and fades them back to the stored zone lighting over `click_fade_ms`. The mouse
+    /// firmware has no click-triggered effect, so Synapsis reads the click itself.
+    #[serde(default)]
+    pub click_on: bool,
+    #[serde(default = "default_click_color")]
+    pub click_color: Rgb,
+    #[serde(default = "default_click_fade_ms")]
+    pub click_fade_ms: u32,
+}
+
+fn default_click_color() -> Rgb {
+    [255, 255, 255]
+}
+
+fn default_click_fade_ms() -> u32 {
+    500
 }
 
 impl Default for LogitechSettings {
@@ -1372,6 +1389,9 @@ impl Default for LogitechSettings {
             buttons: Vec::new(),
             shifted_buttons: Vec::new(),
             zones: Vec::new(),
+            click_on: false,
+            click_color: default_click_color(),
+            click_fade_ms: default_click_fade_ms(),
         }
     }
 }
@@ -1454,6 +1474,21 @@ pub struct RedDragonSettings {
     pub anim_speed: u8,
     /// Synapsis animation offset 0..=100 percent: phase lag from the left edge to the right edge.
     pub anim_offset: u8,
+    /// Color On Key Press: Synapsis lights only the pressed key in `key_press_color` while it is
+    /// held, then fades it back to its painted colour over `key_press_fade_ms`. The keyboard
+    /// firmware has no key-press reactive effect and sends no key events. Synapsis reads key
+    /// down and key up with Windows raw input (read-only) and draws the highlight with EVision
+    /// live colour frames (command 0x12, RAM only) while Synapsis runs.
+    #[serde(default)]
+    pub key_press_on: bool,
+    #[serde(default = "default_click_color")]
+    pub key_press_color: Rgb,
+    #[serde(default = "default_key_press_fade_ms")]
+    pub key_press_fade_ms: u32,
+}
+
+fn default_key_press_fade_ms() -> u32 {
+    1000
 }
 
 impl Default for RedDragonSettings {
@@ -1471,6 +1506,9 @@ impl Default for RedDragonSettings {
             brush_anim: RdBrushAnim::Static,
             anim_speed: 3,
             anim_offset: 40,
+            key_press_on: false,
+            key_press_color: default_click_color(),
+            key_press_fade_ms: default_key_press_fade_ms(),
         }
     }
 }
@@ -1765,10 +1803,12 @@ impl DeviceSettings {
             z.period_ms = z.period_ms.clamp(100, 20_000);
             z.intensity = z.intensity.clamp(1, 100);
         }
+        self.logitech.click_fade_ms = self.logitech.click_fade_ms.clamp(100, 5000);
         self.reddragon.brightness = self.reddragon.brightness.min(5);
         self.reddragon.speed = self.reddragon.speed.min(5);
         self.reddragon.anim_speed = self.reddragon.anim_speed.clamp(1, 5);
         self.reddragon.anim_offset = self.reddragon.anim_offset.min(100);
+        self.reddragon.key_press_fade_ms = self.reddragon.key_press_fade_ms.clamp(100, 5000);
         if !(self.reddragon.mode == 20 || (1..=18).contains(&self.reddragon.mode)) {
             self.reddragon.mode = 6;
         }

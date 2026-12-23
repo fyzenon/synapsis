@@ -102,10 +102,12 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Resolve the data folder first so stdout/stderr can be routed to synapsis.log. This must
     // run before any printing: a normal launch (no arguments) never attaches a console and
-    // sends stdout/stderr to synapsis.log; a launch with arguments attaches to the parent
-    // terminal console so checks print there.
+    // sends stdout/stderr to synapsis.log only when the Debug log switch is on (otherwise to
+    // NUL, so no log file is created); a launch with arguments attaches to the parent terminal
+    // console so checks print there.
     let data_dir = data_dir_from_args(&args);
-    console::prepare(&args, &data_dir.join("synapsis.log"));
+    let debug_log = synapsis::core::state::debug_log_enabled_in(&data_dir);
+    console::prepare(&args, &data_dir.join("synapsis.log"), debug_log);
     if args.iter().any(|a| a == "--clip-test") {
         let code = synapsis::clipper::clip_test_cli(&args);
         return ExitCode::from(code as u8);
@@ -303,9 +305,11 @@ fn main() -> ExitCode {
                     std::process::id()
                 )
             };
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("synapsis.log")) {
-                let _ = f.write_all(line.as_bytes());
+            if debug_log {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("synapsis.log")) {
+                    let _ = f.write_all(line.as_bytes());
+                }
             }
             if asked {
                 eprintln!("Synapsis is already running. Its window was opened; no second instance was started.");
@@ -463,9 +467,15 @@ fn renderer_label(renderer: eframe::Renderer) -> &'static str {
 /// OpenGL renderer is the fallback. If the first renderer cannot start, the other one is tried
 /// in the same process. Set SYNAPSIS_RENDERER=glow or SYNAPSIS_RENDERER=wgpu to choose first.
 fn run_gui(data_dir: PathBuf) -> Result<(), String> {
-    // Round 21: every panic is written to synapsis.log by the hook, and the guarded steps
-    // (clip engine, Chroma Connect bridge, HID stream/hotplug, helper threads) recover from it.
-    synapsis::crash::install_hook(data_dir.join("synapsis.log"));
+    // Round 21: every panic is written to synapsis.log by the hook when the Debug log switch is
+    // on, and the guarded steps (clip engine, Chroma Connect bridge, HID stream/hotplug, helper
+    // threads) recover from it. With Debug log off the hook writes no file.
+    let crash_log = if synapsis::core::state::debug_log_enabled_in(&data_dir) {
+        Some(data_dir.join("synapsis.log"))
+    } else {
+        None
+    };
+    synapsis::crash::install_hook(crash_log);
     let forced = std::env::var("SYNAPSIS_RENDERER").unwrap_or_default().to_ascii_lowercase();
     let order: Vec<eframe::Renderer> = match forced.as_str() {
         "glow" | "opengl" | "gl" => vec![eframe::Renderer::Glow, eframe::Renderer::Wgpu],

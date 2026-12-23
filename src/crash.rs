@@ -34,7 +34,8 @@ fn pending() -> &'static Mutex<Vec<Recovery>> {
 }
 
 /// Append a line to `synapsis.log` without going through the driver engine (safe to call
-/// from any thread, including inside the panic hook).
+/// from any thread, including inside the panic hook). The file is written only when the
+/// Debug log switch is on (a path is installed); with the switch off nothing is created.
 fn log_line(tag: &str, text: &str) {
     let Some(slot) = LOG_PATH.get() else { return };
     let path = match slot.lock() {
@@ -43,23 +44,35 @@ fn log_line(tag: &str, text: &str) {
     };
     let Some(path) = path else { return };
     let ms = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
-    let line = format!("[{:02}:{:02}.{:03}] {} {}\n", ms / 60_000, (ms / 1000) % 60, ms % 1000, tag, text);
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-        use std::io::Write;
-        let _ = f.write_all(line.as_bytes());
+    let line = format!("[{:02}:{:02}.{:03}] {} {}", ms / 60_000, (ms / 1000) % 60, ms % 1000, tag, text);
+    crate::driver::append_rotated_log_line_with_cap(&path, &line, crate::driver::LOG_FILE_CAP_BYTES);
+}
+
+/// Append one background-worker line (tag INFO, WARN or DBG) to the debug log file at the
+/// moment it happens, with the same timestamp format and size cap as the driver engine. Safe
+/// to call from any worker thread. Does nothing when the Debug log switch is off (no path is
+/// installed): no file is created or appended.
+pub fn worker_log(tag: &str, text: &str) {
+    log_line(tag, text);
+}
+
+/// Switch the log file used by the panic hook and the guards at runtime. `None` (Debug log
+/// off) stops all file writes: no panic or recovery line creates synapsis.log.
+pub fn set_log_file(log_path: Option<PathBuf>) {
+    let slot = LOG_PATH.get_or_init(|| Mutex::new(None));
+    match slot.lock() {
+        Ok(mut g) => *g = log_path,
+        Err(p) => *p.into_inner() = log_path,
     }
 }
 
 /// Install the process-wide panic hook and the log file used by the guards. Call once
-/// before the GUI starts. The hook logs every panic (thread name, place and message);
-/// the guards below then decide whether the app can continue.
-pub fn install_hook(log_path: PathBuf) {
+/// before the GUI starts. `log_path` is `Some` only when the Debug log switch is on; with
+/// `None` the hook prints to stderr and writes no file. The hook logs every panic (thread
+/// name, place and message); the guards below then decide whether the app can continue.
+pub fn install_hook(log_path: Option<PathBuf>) {
     let _ = START.set(Instant::now());
-    let slot = LOG_PATH.get_or_init(|| Mutex::new(None));
-    match slot.lock() {
-        Ok(mut g) => *g = Some(log_path),
-        Err(p) => *p.into_inner() = Some(log_path),
-    }
+    set_log_file(log_path);
     panic::set_hook(Box::new(|info| {
         let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
         let place = info
@@ -69,7 +82,7 @@ pub fn install_hook(log_path: PathBuf) {
         let msg = payload_message(info.payload());
         let line = format!("Internal panic on thread '{thread}' at {place}: {msg}");
         log_line("WARN", &line);
-        // stderr goes to synapsis.log for a GUI launch and to the terminal for checks.
+        // stderr goes to synapsis.log when Debug log is on (GUI launch) or to the terminal for checks.
         eprintln!("Synapsis: {line}");
     }));
 }

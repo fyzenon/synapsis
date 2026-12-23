@@ -197,14 +197,36 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             let mut notices = app.data.settings.in_app_notices;
             if ui
                 .checkbox(&mut notices, "Show in-app notifications and debug notices")
-                .on_hover_text("When on, Synapsis shows short success and debug pop-up notices in the window. When off (default), only error messages are shown. The log file still records everything.")
+                .on_hover_text("When on, Synapsis shows short success and debug pop-up notices in the window. When off (default), only error messages are shown.")
                 .changed()
             {
                 app.data.settings.in_app_notices = notices;
                 app.engine.log(LogLevel::Info, format!("Settings: in-app notifications set to {notices}."));
                 app.dirty();
             }
-            card_note(ui, "Off by default. Errors are always shown. The log file still records every action.");
+            card_note(ui, "Off by default. Errors are always shown. Log lines are written to synapsis.log only when Debug log below is on.");
+        });
+        card_gap(ui);
+
+        // --- DEBUG LOG -----------------------------------------------------------
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(
+                ui,
+                "DEBUG LOG",
+                "synapsis.log is written only when this switch is on. Off by default: Synapsis does not create or append synapsis.log or synapsis-frames.log, and stdout/stderr are not routed to a file. Error pop-ups still work.",
+            );
+            ui.add_space(8.0);
+            let mut debug = app.data.settings.debug_log;
+            if razer_toggle(ui, &mut debug, "Write the debug log file (synapsis.log)") {
+                app.set_debug_log(debug);
+            }
+            ui.add_space(4.0);
+            if app.data.settings.debug_log {
+                card_note(ui, &format!("ON. Synapsis appends its log lines, per-frame stream lines (synapsis-frames.log) and console error output to {}. Turn the switch off to stop all log file writes at once.", app.store.dir.join("synapsis.log").display()));
+            } else {
+                card_note(ui, "OFF (default). No log file is created or appended by the app, the crash hook or stdout/stderr capture. Turn the switch on only for checks and support.");
+            }
         });
         card_gap(ui);
 
@@ -441,6 +463,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             card_heading_row(ui, "RELEASE NOTES", "What changed in recent rounds of this build.");
             ui.add_space(6.0);
             for (tag, text) in [
+                ("v0.9.3", "Debug log switch: synapsis.log and synapsis-frames.log are written only while Settings > Debug Log is ON; off by default, no file is created or appended by the app, the crash hook, stdout/stderr capture or background workers. Color On Key Press (RedDragon per-key page): on/off, colour, fade time. The K582RGB V2 firmware has no key-press effect and sends no key events, so Synapsis reads key down and key up with read-only Windows raw input (RIDEV_INPUTSINK; never blocks, suppresses or injects input), lights only the pressed key in the chosen colour over the per-key layout with EVision live colour frames (command 0x12, RAM only) while it is held, and fades it back over the fade time; command 0x13 ends the live stream when the last fade finishes. It keeps working while the window is hidden in the tray; the Fn key sends no key event. Color On Click (Logitech lighting page): on/off, colour, fade time. The G502 HERO firmware has no click effect, so Synapsis reads the mouse buttons with the same read-only raw input, lights the zones that list Solid in the click colour over HID++ 0x8070 live RAM, fades back at 25 Hz and restores the stored zone lighting with read-back. Both cards state which side does the work. Lower idle use: process scan every 6 s and companion scan every 30 s while idle (3 s / 12 s while a game or Razer Synapse runs; a Chroma SDK app such as a desktop wallpaper alone keeps the slow cadence), the background scan wakes the window only when its result changes, and the auto-apply check no longer clones settings every frame; a replay buffer that is only armed for games (enabled, no game running) no longer repaints the window 8 times a second (120 ms repaint only while the buffer, a recording, a pending save or an extra shortcut is active; otherwise the visible window wakes every 250 ms only to poll the clip hotkeys); scans stay paused in the tray."),
                 ("v0.9.2", "Brush animation on the keyboard per-key page: Static · keyboard keeps the painted colours stored in mode 20 and sends no frames. Breathing, Fade, Wave and Spectrum are drawn by Synapsis and sent to the keyboard as EVision live colour frames (command 0x12, 128 entries, 25 fps, RAM only while Synapsis runs); Animate Speed and Animate Offset control that Synapsis animation. The keyboard firmware has no per-key animation, offset or speed: its stored modes are whole-keyboard effects plus static mode 20. Selecting a Synapsis mode switches the keyboard to Custom per-key; in another mode the page shows that the animation is paused and offers a switch button. If the keyboard reports another mode while the saved mode is already 20, a Send mode 20 to the keyboard button writes the saved look again. Ending the animation, changing mode or closing the app sends command 0x13 so the keyboard shows its stored mode 20 colours again."),
                 ("v0.9.1", "Single instance during exit: a second launch that arrives while the running Synapsis is closing (tray Exit or an update restart) now takes the single-instance slot and starts normally instead of exiting with no app running. A maximized window keeps its maximized state when it is minimized, closed to the tray and reopened from the tray."),
                 ("v0.9.0", "One Synapsis at a time: a named mutex stops a second launch; it opens the running window (also from the tray or a hidden --startup launch) and quits before any window, tray icon or scan is created. No blank ghost window: hide to tray uses the Desktop Window Manager cloak instead of minimize, tool-window style and taskbar removal, so no small title bar is left at the bottom-left corner and restore never blanks the screen. The keyboard per-key page lists only the 104 real keys with their names; the 22 LED slots with no key are no longer shown as numbered entries."),

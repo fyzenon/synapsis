@@ -366,7 +366,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.columns(2, |cols| {
         card_frame().show(&mut cols[0], |ui| {
             ui.set_width(ui.available_width());
-            card_heading_row(ui, "BRIDGE EVENT LOG", "Colour events received from the SDK and the HID frames Synapsis sent. The full log is in synapsis.log.");
+            card_heading_row(ui, "BRIDGE EVENT LOG", "Colour events received from the SDK and the HID frames Synapsis sent. The full log is in synapsis.log when Debug log is on (Settings > Debug Log).");
             ui.add_space(4.0);
             if app.bridge_log.is_empty() {
                 ui.label(note(ui, "Nothing yet. Turn the bridge ON, then start a Chroma SDK app that sets Chroma Link colours."));
