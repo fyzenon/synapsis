@@ -71,6 +71,8 @@ pub fn setup(ctx: &egui::Context) {
     style.spacing.window_margin = Margin::same(14);
     style.spacing.scroll.bar_width = 6.0;
     style.spacing.scroll.floating = true;
+    // Round: control tooltips show when the pointer rests still for about one second.
+    style.interaction.tooltip_delay = 1.0;
     style.text_styles = [
         // Text scale (Round 15): about 15 percent larger across the app for readability.
         (TextStyle::Heading, FontId::new(25.0, FontFamily::Proportional)),

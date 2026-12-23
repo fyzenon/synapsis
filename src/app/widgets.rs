@@ -15,7 +15,7 @@ use crate::core::model::{DeviceSpec, LayoutKind, Rgb};
 
 pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
     let enabled = ui.is_enabled();
-    ui.add(
+    let resp = ui.add(
         Button::new(
             RichText::new(text)
                 .size(15.0)
@@ -26,17 +26,19 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
             .stroke(if enabled { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
             .corner_radius(4)
             .min_size(Vec2::new(0.0, 34.0)),
-    )
+    );
+    resp.on_hover_text(format!("{text}: click to run this action."))
 }
 
 pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
-    ui.add(
+    let resp = ui.add(
         Button::new(RichText::new(text).size(14.0).color(TEXT))
             .fill(SURFACE_2)
             .stroke(Stroke::new(1.0_f32, BORDER))
             .corner_radius(4)
             .min_size(Vec2::new(0.0, 32.0)),
-    )
+    );
+    resp.on_hover_text(format!("{text}: click to run this action."))
 }
 
 /// Primary button that can be disabled. A disabled button is dimmed by egui and shows the plain
@@ -80,12 +82,13 @@ pub fn secondary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &st
 }
 
 pub fn ghost_button(ui: &mut Ui, text: &str) -> Response {
-    ui.add(
+    let resp = ui.add(
         Button::new(RichText::new(text).size(14.0).color(TEXT_DIM))
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::NONE)
             .corner_radius(7),
-    )
+    );
+    resp.on_hover_text(format!("{text}: click to run this action."))
 }
 
 pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
@@ -112,6 +115,7 @@ pub fn toggle_chip(ui: &mut Ui, value: &mut bool, on_text: &str, off_text: &str)
             .corner_radius(20)
             .min_size(Vec2::new(0.0, 28.0)),
     );
+    let resp = resp.on_hover_text(if *value { format!("{on_text}: click to turn this off.") } else { format!("{off_text}: click to turn this on.") });
     if resp.clicked() {
         *value = !*value;
         true
@@ -247,12 +251,28 @@ pub fn card_heading(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text.to_ascii_uppercase()).size(14.0).strong().color(ACCENT));
 }
 
-/// Small circled help mark with a hover tip.
+/// Small circled help mark: hover shows the tip after about one second, click pins the
+/// explanatory text open next to it (click again to close).
 pub fn help_dot(ui: &mut Ui, tip: &str) {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
-    ui.painter().circle_stroke(rect.center(), 6.5, Stroke::new(1.0_f32, Color32::from_rgb(90, 90, 90)));
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "?", FontId::proportional(9.5), MUTED);
-    let _ = resp.on_hover_text(tip);
+    let id = ui.make_persistent_id(("help_dot_pinned", tip));
+    let pinned = ui.memory(|m| m.data.get_temp::<bool>(id).unwrap_or(false));
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::click());
+    let ring = if pinned { ACCENT } else { Color32::from_rgb(90, 90, 90) };
+    ui.painter().circle_stroke(rect.center(), 6.5, Stroke::new(1.0_f32, ring));
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "?", FontId::proportional(9.5), if pinned { ACCENT } else { MUTED });
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+    if resp.clicked() {
+        ui.memory_mut(|m| {
+            let cur = m.data.get_temp::<bool>(id).unwrap_or(false);
+            m.data.insert_temp(id, !cur);
+        });
+    }
+    if ui.memory(|m| m.data.get_temp::<bool>(id).unwrap_or(false)) {
+        Frame::popup(ui.style()).show(ui, |ui| {
+            ui.set_max_width(360.0);
+            ui.label(RichText::new(tip).size(12.5).color(TEXT));
+        });
+    }
 }
 
 /// Card heading row: green heading at the left, help mark at the right.
@@ -285,8 +305,10 @@ pub fn razer_toggle(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
             *value = !on;
             changed = true;
         }
+        let tip = if label.is_empty() { "Click to switch on or off.".to_string() } else { format!("{label}: click to switch on or off.") };
+        let _ = resp.on_hover_text(tip);
         if !label.is_empty() {
-            ui.label(RichText::new(label).size(14.0).color(TEXT));
+            ui.label(RichText::new(label).size(14.0).color(TEXT)).on_hover_text(format!("{label}: click the switch to turn it on or off."));
         }
     });
     changed
@@ -338,6 +360,7 @@ fn razer_slider_ex(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32,
     // interact again with a second id: that path made sliders dead after a toggle.
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 56.0), Sense::click_and_drag());
     let committed = resp.drag_stopped() || resp.clicked();
+    let _ = resp.clone().on_hover_text(format!("Drag or click to set the value ({min_label} to {max_label}). Changes apply to the device automatically."));
     let track_x0 = rect.left() + 8.0;
     let track_x1 = rect.right() - 8.0;
     let track_y = rect.top() + 34.0;
