@@ -2,6 +2,7 @@
 //! overlays, and page dispatch.
 
 mod bg_scan;
+mod brand_pages;
 mod chroma_apps;
 mod clips;
 mod connect;
@@ -272,11 +273,29 @@ pub struct RuntimeDevice {
     pub battery: Option<(u8, bool)>,
     /// Real read-only probe result for this connected device (None when probing was skipped).
     pub probe: Option<driver::DeviceProbe>,
+    /// Non-Razer backend state (Logitech HID++ or RedDragon standard HID). None for Razer.
+    pub brand_data: Option<driver::brands::BrandData>,
 }
 
 impl RuntimeDevice {
     pub fn interface_path(&self) -> Option<&str> {
         self.interfaces.get(self.selected_interface).map(|s| s.as_str())
+    }
+
+    /// Real connection state text for the device page and the device list.
+    pub fn connection_label(&self) -> String {
+        if let Some(data) = &self.brand_data {
+            return data.connection.clone();
+        }
+        match self.spec.pid {
+            0x056C => "Connected (wireless dongle)".into(),
+            _ if self.spec.category.is_audio() => "Connected (USB cable)".into(),
+            _ => "Connected (USB HID)".into(),
+        }
+    }
+
+    pub fn brand(&self) -> Brand {
+        self.spec.brand
     }
 }
 
@@ -323,9 +342,9 @@ pub fn canonical_device_key(pid: u16) -> String {
 pub fn machine_status_line(detected_pids: &[u16], link: &DongleLinkState) -> String {
     let count = detected_pids.len();
     let count_text = match count {
-        0 => "0 Razer devices connected".to_string(),
-        1 => "1 Razer device connected".to_string(),
-        n => format!("{n} Razer devices connected"),
+        0 => "0 devices connected".to_string(),
+        1 => "1 device connected".to_string(),
+        n => format!("{n} devices connected"),
     };
     let base = detected_pids.contains(&0x056B);
     let dongle = detected_pids.contains(&0x056C);
@@ -814,11 +833,12 @@ pub enum DeviceDetailTab {
     Controls,
     Audio,
     Mic,
+    Indicators,
     Info,
 }
 
 impl DeviceDetailTab {
-    pub const ALL: [Self; 6] = [Self::Lighting, Self::Performance, Self::Controls, Self::Audio, Self::Mic, Self::Info];
+    pub const ALL: [Self; 7] = [Self::Lighting, Self::Performance, Self::Controls, Self::Audio, Self::Mic, Self::Indicators, Self::Info];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -827,6 +847,7 @@ impl DeviceDetailTab {
             Self::Controls => "Controls",
             Self::Audio => "Audio",
             Self::Mic => "Mic",
+            Self::Indicators => "Indicators",
             Self::Info => "Info",
         }
     }
@@ -858,8 +879,34 @@ pub fn visible_detail_tabs(spec: &DeviceSpec) -> Vec<DeviceDetailTab> {
             DeviceDetailTab::Controls => controls,
             DeviceDetailTab::Audio => audio,
             DeviceDetailTab::Mic => mic,
+            DeviceDetailTab::Indicators => false,
         })
         .collect()
+}
+
+/// Capability-driven tabs for any brand. A tab is listed only when its controls have a real
+/// backend for this connected device and at least one supported capability.
+pub fn visible_tabs_for_runtime(dev: &RuntimeDevice) -> Vec<DeviceDetailTab> {
+    match dev.spec.brand {
+        Brand::Razer => visible_detail_tabs_with_probe(&dev.spec, dev.probe.as_ref()),
+        Brand::Logitech => {
+            let c = &dev.spec.capabilities;
+            let mut tabs = Vec::new();
+            if c.dpi || !c.polling_rates.is_empty() {
+                tabs.push(DeviceDetailTab::Performance);
+            }
+            tabs.push(DeviceDetailTab::Info);
+            tabs
+        }
+        Brand::RedDragon => {
+            let mut tabs = Vec::new();
+            if dev.spec.capabilities.standard_leds {
+                tabs.push(DeviceDetailTab::Indicators);
+            }
+            tabs.push(DeviceDetailTab::Info);
+            tabs
+        }
+    }
 }
 
 /// Probe-driven tab rule: a tab shows only when the connected device actually answered the
@@ -1455,7 +1502,7 @@ impl SynapsisApp {
             .engine
             .interfaces
             .iter()
-            .filter(|i| i.vendor_id == 0x1532)
+            .filter(|i| driver::brands::is_supported_vendor(i.vendor_id))
             .map(|i| i.device_path.clone())
             .collect();
         self.engine.k64_prune_session(&present);
@@ -1575,6 +1622,36 @@ impl SynapsisApp {
                 device_mode: None,
                 battery: None,
                 probe,
+                brand_data: None,
+            });
+        }
+
+        // Non-Razer brands: Logitech HID++ 2.0 and RedDragon standard USB HID. Real names and
+        // capabilities come from the brand backend; unsupported controls are never listed.
+        let snapshot = std::env::var_os("SYNAPSIS_HID_SNAPSHOT").is_some();
+        let active_probe = !snapshot && driver::platform::live_transport_supported();
+        let brand_results = driver::brands::scan_brand_devices(&self.engine.interfaces, active_probe);
+        for r in brand_results {
+            let brand = r.spec.brand;
+            let protocol = r.data.protocol.clone();
+            let name = r.spec.name.clone();
+            let category = r.spec.category;
+            self.engine.log(
+                LogLevel::Info,
+                format!("Device found: {name} ({} · {protocol} · {category:?}) · key {}.", brand.label(), r.key),
+            );
+            out.push(RuntimeDevice {
+                key: r.key,
+                spec: r.spec,
+                origin: DeviceOrigin::Detected,
+                interfaces: r.interfaces,
+                selected_interface: r.selected_interface,
+                firmware: None,
+                serial: None,
+                device_mode: None,
+                battery: r.battery,
+                probe: None,
+                brand_data: Some(r.data),
             });
         }
 
@@ -1599,6 +1676,35 @@ impl SynapsisApp {
         }
         for (key, spec) in updates {
             self.data.settings_for_device(&key, &spec);
+        }
+        // Start Logitech controls at the values the device really reported. These are saved
+        // before the auto-apply snapshot exists, so they never cause a write on startup.
+        let brand_defaults: Vec<(String, DeviceSpec)> = self
+            .devices
+            .iter()
+            .filter(|d| d.spec.brand == Brand::Logitech)
+            .map(|d| (d.key.clone(), d.spec.clone()))
+            .collect();
+        for (key, spec) in brand_defaults {
+            let Some(ld) = self.device(&key).and_then(|d| d.brand_data.as_ref()).and_then(|b| b.logitech.clone()) else { continue };
+            let slot = self.data.settings_for_device(&key, &spec);
+            if spec.capabilities.dpi {
+                if let Some(dpi) = ld.dpi {
+                    if slot.performance.dpi_stages.is_empty() {
+                        slot.performance.dpi_stages.push(dpi);
+                        slot.performance.active_dpi_stage = 0;
+                    } else {
+                        let idx = slot.performance.active_dpi_stage.min(slot.performance.dpi_stages.len() - 1);
+                        slot.performance.dpi_stages[idx] = dpi;
+                    }
+                }
+            }
+            if let Some(hz) = ld.polling_hz {
+                if spec.capabilities.polling_rates.contains(&hz) {
+                    slot.performance.polling_rate = hz;
+                }
+            }
+            slot.performance.onboard_profiles = spec.capabilities.onboard_profiles.max(1);
         }
 
         // Repair selections.
@@ -1871,8 +1977,8 @@ impl SynapsisApp {
         self.engine.describe_interfaces();
         self.engine.refresh_processes(&self.data);
         self.rebuild_devices();
-        let razer = self.listed_devices().iter().filter(|d| d.origin == DeviceOrigin::Detected).count();
-        self.ok(format!("Scan finished: {razer} Razer device family group(s) detected (read-only)."));
+        let found = self.listed_devices().iter().filter(|d| d.origin == DeviceOrigin::Detected).count();
+        self.engine.log(LogLevel::Info, format!("Scan finished: {found} device(s) detected across Razer, Logitech and RedDragon (read-only)."));
     }
 
     /// Live hotplug handler. Called when the Windows device watch reports a device-interface
@@ -1880,14 +1986,14 @@ impl SynapsisApp {
     /// interfaces read-only, rebuilds the device list without a restart, repairs selections,
     /// and reports which Razer device families arrived or left.
     pub fn hotplug_refresh(&mut self, trigger: &str) {
-        let razer_ifaces = |ifaces: &[HidInterface]| -> Vec<(u16, u16, String)> {
+        let brand_ifaces = |ifaces: &[HidInterface]| -> Vec<(u16, u16, String)> {
             ifaces
                 .iter()
-                .filter(|i| i.vendor_id == 0x1532)
+                .filter(|i| driver::brands::is_supported_vendor(i.vendor_id))
                 .map(|i| (i.vendor_id, i.product_id, i.device_path.clone()))
                 .collect()
         };
-        let old_ifaces = razer_ifaces(&self.engine.interfaces);
+        let old_ifaces = brand_ifaces(&self.engine.interfaces);
         let had_held_session = self.engine.k64_session_active();
         let before: Vec<(String, String)> = self
             .devices
@@ -1900,12 +2006,12 @@ impl SynapsisApp {
         } else {
             self.engine.rescan_interfaces();
         }
-        let new_ifaces = razer_ifaces(&self.engine.interfaces);
+        let new_ifaces = brand_ifaces(&self.engine.interfaces);
         if old_ifaces == new_ifaces {
             if trigger == "USB device event" {
                 self.engine.log(
                     LogLevel::Info,
-                    "Hotplug (USB device event): device-change event handled; no Razer HID interface change.",
+                    "Hotplug (USB device event): device-change event handled; no supported HID interface change.",
                 );
             }
             return;
@@ -4417,14 +4523,14 @@ mod tests {
     fn machine_status_line_reports_real_detected_headset_and_link_state() {
         let both = [0x056B, 0x056C];
         let linked = machine_status_line(&both, &DongleLinkState::Linked);
-        assert!(linked.contains("2 Razer devices connected"), "{linked}");
+        assert!(linked.contains("2 devices connected"), "{linked}");
         assert!(linked.contains("base 0x056B present, dongle 0x056C present"), "{linked}");
         assert!(linked.contains("wireless headset linked to dongle: yes (link check got a reply)"), "{linked}");
         let not_linked = machine_status_line(&both, &DongleLinkState::NotLinked);
         assert!(not_linked.contains("wireless headset linked to dongle: no (link check got no answer)"), "{not_linked}");
         // Base only: no dongle, so no wireless link statement.
         let base_only = machine_status_line(&[0x056B], &DongleLinkState::NoDongle);
-        assert!(base_only.contains("1 Razer device connected"), "{base_only}");
+        assert!(base_only.contains("1 device connected"), "{base_only}");
         assert!(base_only.contains("base 0x056B present, dongle 0x056C not present"), "{base_only}");
         assert!(!base_only.contains("wireless headset"), "{base_only}");
         // Dongle only: the link state names the headset or why it was not checked.
@@ -4437,12 +4543,12 @@ mod tests {
         assert!(checking.contains("wireless headset linked to dongle: checking..."), "{checking}");
         // Empty state.
         let empty = machine_status_line(&[], &DongleLinkState::NoDongle);
-        assert!(empty.contains("0 Razer devices connected"), "{empty}");
+        assert!(empty.contains("0 devices connected"), "{empty}");
         assert!(empty.contains("no Kraken V4 headset (no base 0x056B, no dongle 0x056C)"), "{empty}");
         assert!(!empty.contains("wireless headset"), "{empty}");
         // Another Razer model only: counted, but no Kraken V4 headset.
         let other = machine_status_line(&[0x028D], &DongleLinkState::NoDongle);
-        assert!(other.contains("1 Razer device connected"), "{other}");
+        assert!(other.contains("1 device connected"), "{other}");
         assert!(other.contains("no Kraken V4 headset (no base 0x056B, no dongle 0x056C)"), "{other}");
     }
 

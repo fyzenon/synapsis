@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use super::model::{Capabilities, DeviceCategory, DeviceSpec, LayoutKind};
+use super::model::{Brand, Capabilities, DeviceCategory, DeviceSpec, LayoutKind};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct CatalogEntry {
@@ -111,6 +111,8 @@ fn keyboard_caps(name: &str) -> Capabilities {
         wireless,
         scroll_wheel: false,
         calibration: false,
+        standard_leds: false,
+        buttons: 0,
     }
 }
 
@@ -195,6 +197,8 @@ fn mouse_caps(name: &str) -> Capabilities {
         wireless,
         scroll_wheel: !lower.contains("viper mini"),
         calibration,
+        standard_leds: false,
+        buttons: 0,
     }
 }
 
@@ -242,6 +246,8 @@ fn headset_caps(name: &str) -> Capabilities {
         wireless,
         scroll_wheel: false,
         calibration: false,
+        standard_leds: false,
+        buttons: 0,
     }
 }
 
@@ -345,6 +351,8 @@ pub fn spec_from_entry(entry: &CatalogEntry) -> DeviceSpec {
         layout: layout_for(category),
         capabilities: caps,
         catalog_source: "Built-in catalog".into(),
+        brand: Brand::Razer,
+        vendor_id: 0x1532,
     }
 }
 
@@ -363,6 +371,8 @@ pub fn generic_spec(pid: u16, category: DeviceCategory) -> DeviceSpec {
         layout: layout_for(category),
         capabilities: caps,
         catalog_source: "Generic fallback profile".into(),
+        brand: Brand::Razer,
+        vendor_id: 0x1532,
     }
 }
 

@@ -223,6 +223,12 @@ pub struct Capabilities {
     pub wireless: bool,
     pub scroll_wheel: bool,
     pub calibration: bool,
+    /// Standard HID boot-keyboard LED output report (Num/Caps/Scroll indicators).
+    #[serde(default)]
+    pub standard_leds: bool,
+    /// Button count read from the standard HID report descriptor (0 = not reported).
+    #[serde(default)]
+    pub buttons: u8,
 }
 
 impl Default for Capabilities {
@@ -248,6 +254,8 @@ impl Default for Capabilities {
             wireless: false,
             scroll_wheel: false,
             calibration: false,
+            standard_leds: false,
+            buttons: 0,
         }
     }
 }
@@ -290,6 +298,12 @@ impl Capabilities {
         if self.battery || self.wireless {
             out.push("Wireless".into());
         }
+        if self.standard_leds {
+            out.push("Keyboard LEDs".into());
+        }
+        if self.buttons > 0 {
+            out.push(format!("{} buttons", self.buttons));
+        }
         out
     }
 
@@ -303,6 +317,38 @@ impl Capabilities {
     }
 }
 
+/// Hardware brand behind a device backend.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Brand {
+    #[default]
+    Razer,
+    Logitech,
+    RedDragon,
+}
+
+impl Brand {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Razer => "Razer",
+            Self::Logitech => "Logitech",
+            Self::RedDragon => "RedDragon",
+        }
+    }
+
+    pub fn backend_label(self) -> &'static str {
+        match self {
+            Self::Razer => "Razer HID protocol",
+            Self::Logitech => "Logitech HID++ 2.0",
+            Self::RedDragon => "Standard USB HID",
+        }
+    }
+}
+
+pub fn default_razer_vendor() -> u16 {
+    0x1532
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct DeviceSpec {
     pub pid: u16,
@@ -311,14 +357,20 @@ pub struct DeviceSpec {
     pub layout: LayoutKind,
     pub capabilities: Capabilities,
     pub catalog_source: String,
+    #[serde(default)]
+    pub brand: Brand,
+    #[serde(default = "default_razer_vendor")]
+    pub vendor_id: u16,
 }
 
 impl DeviceSpec {
     pub fn pid_label(&self) -> String {
         if self.pid == 0 {
             "UNKNOWN".into()
-        } else {
+        } else if self.brand == Brand::Razer {
             format!("0x{:04X}", self.pid)
+        } else {
+            format!("VID {:04X} · PID {:04X}", self.vendor_id, self.pid)
         }
     }
 
@@ -1259,6 +1311,9 @@ pub struct DeviceSettings {
     pub performance: PerformanceSettings,
     pub audio: AudioSettings,
     pub controls: Vec<ControlBinding>,
+    /// Standard HID keyboard LED bitmap: bit 0 Num Lock, bit 1 Caps Lock, bit 2 Scroll Lock.
+    #[serde(default)]
+    pub keyboard_leds: u8,
 }
 
 impl Default for DeviceSettings {
@@ -1269,6 +1324,7 @@ impl Default for DeviceSettings {
             performance: PerformanceSettings::default(),
             audio: AudioSettings::default(),
             controls: Vec::new(),
+            keyboard_leds: 0,
         }
     }
 }

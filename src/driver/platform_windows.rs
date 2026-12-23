@@ -75,6 +75,7 @@ pub struct HidCaps {
     pub input_report_len: u16,
     pub output_report_len: u16,
     pub feature_report_len: u16,
+    pub buttons: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -442,12 +443,149 @@ pub fn hid_caps(device_path: &str) -> Option<HidCaps> {
                     input_report_len: caps.InputReportByteLength,
                     output_report_len: caps.OutputReportByteLength,
                     feature_report_len: caps.FeatureReportByteLength,
+                    buttons: 0,
                 });
             }
             HidD_FreePreparsedData(preparsed);
         }
         CloseHandle(handle);
         result
+    }
+}
+
+/// Real product string from the HID descriptor (zero-access handle, read-only).
+pub fn hid_product_name(device_path: &str) -> Option<String> {
+    let wide: Vec<u16> = device_path.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let handle = CreateFileW(wide.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, null(), OPEN_EXISTING, 0, null_mut());
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 256];
+        let ok = HidD_GetProductString(handle, buf.as_mut_ptr() as *mut c_void, (buf.len() * 2) as u32);
+        CloseHandle(handle);
+        if ok == 0 {
+            return None;
+        }
+        let s = wide_to_string(buf.as_ptr(), buf.len()).trim().to_string();
+        if s.is_empty() { None } else { Some(s) }
+    }
+}
+
+fn open_verified_rw(device_path: &str, allowed_vids: &[u16], label: &str) -> Result<windows_sys::Win32::Foundation::HANDLE, String> {
+    let wide: Vec<u16> = device_path.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let handle = CreateFileW(
+            wide.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            null_mut(),
+        );
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return Err(format!("Could not open HID interface (error {}).", GetLastError()));
+        }
+        let mut attrs = HIDD_ATTRIBUTES { Size: size_of::<HIDD_ATTRIBUTES>() as u32, VendorID: 0, ProductID: 0, VersionNumber: 0 };
+        if HidD_GetAttributes(handle, &mut attrs) == 0 {
+            CloseHandle(handle);
+            return Err("HidD_GetAttributes failed.".into());
+        }
+        if !allowed_vids.contains(&attrs.VendorID) {
+            CloseHandle(handle);
+            return Err(format!("Refusing to write to an unsupported {label} HID device (VID 0x{:04X}).", attrs.VendorID));
+        }
+        Ok(handle)
+    }
+}
+
+fn overlapped_write(handle: windows_sys::Win32::Foundation::HANDLE, buf: &[u8], timeout_ms: u32) -> Result<(), String> {
+    unsafe {
+        let event = CreateEventW(null(), 0, 0, null());
+        if event.is_null() {
+            return Err("Could not create HID wait event.".into());
+        }
+        let mut ov: OVERLAPPED = std::mem::zeroed();
+        ov.hEvent = event;
+        let mut written = 0u32;
+        let ok = WriteFile(handle, buf.as_ptr(), buf.len() as u32, &mut written, &mut ov);
+        let mut err = if ok == 0 { GetLastError() } else { 0 };
+        if ok == 0 && err == ERROR_IO_PENDING {
+            let wait = WaitForSingleObject(event, timeout_ms);
+            if wait == WAIT_OBJECT_0 {
+                if GetOverlappedResult(handle, &mut ov, &mut written, 0) != 0 { err = 0; } else { err = GetLastError(); }
+            } else {
+                windows_sys::Win32::System::IO::CancelIoEx(handle, &ov);
+                CloseHandle(event);
+                return Err("Timed out writing the HID output report.".into());
+            }
+        }
+        CloseHandle(event);
+        if err != 0 {
+            return Err(format!("HID write failed (error {err})."));
+        }
+        Ok(())
+    }
+}
+
+/// Send one 20-byte Logitech HID++ 2.0 long report (report ID 0x11) and read the reply.
+/// Only Logitech vendor interfaces (VID 0x046D) are accepted.
+pub fn logitech_hidpp_exchange(device_path: &str, request: &[u8; 20]) -> Result<[u8; 20], String> {
+    let handle = open_verified_rw(device_path, &[0x046D], "Logitech")?;
+    let res = (|| -> Result<[u8; 20], String> {
+        overlapped_write(handle, request, 400)?;
+        unsafe {
+            for _ in 0..4 {
+                let event = CreateEventW(null(), 0, 0, null());
+                if event.is_null() {
+                    return Err("Could not create HID wait event.".into());
+                }
+                let mut ov: OVERLAPPED = std::mem::zeroed();
+                ov.hEvent = event;
+                let mut buf = [0u8; 20];
+                let mut got = 0u32;
+                let ok = ReadFile(handle, buf.as_mut_ptr(), 20, &mut got, &mut ov);
+                if ok == 0 {
+                    let err = GetLastError();
+                    if err != ERROR_IO_PENDING {
+                        CloseHandle(event);
+                        return Err(format!("HID++ read failed (error {err})."));
+                    }
+                    let wait = WaitForSingleObject(event, 250);
+                    if wait != WAIT_OBJECT_0 {
+                        windows_sys::Win32::System::IO::CancelIoEx(handle, &ov);
+                        CloseHandle(event);
+                        return Err("No reply from the Logitech device (HID++ timeout).".into());
+                    }
+                    if GetOverlappedResult(handle, &mut ov, &mut got, 0) == 0 {
+                        let err = GetLastError();
+                        CloseHandle(event);
+                        return Err(format!("HID++ read completion failed (error {err})."));
+                    }
+                }
+                CloseHandle(event);
+                if got as usize == 20 && buf[0] == 0x11 {
+                    return Ok(buf);
+                }
+            }
+            Err("The Logitech device did not send a HID++ long reply.".into())
+        }
+    })();
+    unsafe { CloseHandle(handle) };
+    res
+}
+
+/// Write one standard HID output report to a device of an allowed vendor (RedDragon).
+pub fn hid_send_output_report(device_path: &str, allowed_vids: &[u16], data: &[u8]) -> Result<(), String> {
+    let handle = open_verified_rw(device_path, allowed_vids, "RedDragon")?;
+    unsafe {
+        let ok = HidD_SetOutputReport(handle, data.as_ptr() as *const c_void, data.len() as u32);
+        CloseHandle(handle);
+        if ok == 0 {
+            return Err(format!("HidD_SetOutputReport failed (error {}).", GetLastError()));
+        }
+        Ok(())
     }
 }
 

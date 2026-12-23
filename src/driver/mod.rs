@@ -5,6 +5,7 @@ pub mod openrazer_facts;
 pub mod audio_endpoints;
 pub mod thx;
 pub mod chroma_bridge;
+pub mod brands;
 
 #[cfg(windows)]
 #[path = "platform_windows.rs"]
@@ -511,11 +512,12 @@ impl DriverEngine {
         }
     }
 
-    /// Query HID report caps for Razer interfaces through a zero-access metadata
-    /// handle. No report is read or written. Used to pick the right collection.
+    /// Query HID report caps for every supported brand through a zero-access metadata
+    /// handle. No report is read or written. Used to pick the right collection. For non-Razer
+    /// brands the real HID product string replaces a generic Windows friendly name.
     pub fn describe_interfaces(&mut self) {
         for iface in &mut self.interfaces {
-            if iface.vendor_id != 0x1532 {
+            if !crate::driver::brands::is_supported_vendor(iface.vendor_id) {
                 continue;
             }
             if let Some(caps) = platform::hid_caps(&iface.device_path) {
@@ -524,6 +526,14 @@ impl DriverEngine {
                 iface.input_report_len = caps.input_report_len;
                 iface.output_report_len = caps.output_report_len;
                 iface.feature_report_len = caps.feature_report_len;
+            }
+            if iface.vendor_id != 0x1532 && iface.vendor_id != 0x068E {
+                if let Some(name) = platform::hid_product_name(&iface.device_path) {
+                    let generic = iface.product.to_ascii_lowercase();
+                    if generic.is_empty() || generic.starts_with("hid-compliant") || generic.starts_with("usb input") || generic.starts_with("hid keyboard") || generic.starts_with("hid mouse") || generic.starts_with("usb composite") || generic.contains("generic") {
+                        iface.product = name;
+                    }
+                }
             }
         }
     }

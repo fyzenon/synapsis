@@ -87,7 +87,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         ui,
         "Hardware",
         "Devices",
-        "Detected Razer hardware and a catalog of models. Scans are read-only and never write to a device.",
+        "Detected Razer, Logitech and RedDragon devices and a Razer catalog. Scans are read-only and never write to a device.",
         |ui| {
             if secondary_button(ui, "Rescan HID").clicked() {
                 rescan = true;
@@ -126,8 +126,8 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 banner(
                     ui,
                     AMBER,
-                    "No Razer device found.",
-                    "Connect a Razer device with a USB data cable, then press Rescan HID. The scan is read-only.",
+                    "No supported device found.",
+                    "Connect a Razer, Logitech or RedDragon device, then press Rescan HID. The scan is read-only.",
                 );
             } else {
                 let _ = detected;
@@ -138,7 +138,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             if devices.is_empty() {
                 empty_state(
                     ui,
-                    "No Razer device found",
+                    "No supported device found",
                     "Check the USB cable and device power, then press Rescan HID.",
                 );
             }
@@ -149,6 +149,10 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
                     for dev in row {
+                        if dev.spec.brand != Brand::Razer {
+                            super::brand_pages::list_card(app, ui, dev, card_w, &mut open_key);
+                            continue;
+                        }
                         let spec = &dev.spec;
                         let settings = app.data.settings_for_device_ref(&dev.key, spec);
                         let display_name = settings.display_name(spec).to_string();
@@ -313,6 +317,10 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
 fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let Some(mut dev) = app.selected_runtime().cloned() else { return };
+    if dev.spec.brand != Brand::Razer {
+        super::brand_pages::detail_ui(app, ui, &dev);
+        return;
+    }
     let key = dev.key.clone();
     let spec = dev.spec.clone();
     let header_name = app.data.device_display_name(&key, &spec);
@@ -525,6 +533,7 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         DeviceDetailTab::Controls => controls_tab(app, ui, &key, &spec),
         DeviceDetailTab::Audio => audio_tab(app, ui, &key, &spec),
         DeviceDetailTab::Mic => mic_tab(app, ui, &key, &spec),
+        DeviceDetailTab::Indicators => {}
         DeviceDetailTab::Info => info_tab(app, ui, &key, &spec, &mut dev, &mut query, &mut battery_read),
     }
     let _ = &mut dev;

@@ -31,6 +31,7 @@ pub struct HidCaps {
     pub input_report_len: u16,
     pub output_report_len: u16,
     pub feature_report_len: u16,
+    pub buttons: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +81,18 @@ pub fn foreground_fullscreen_process(_procs: &[ProcessInfo]) -> Option<String> {
 
 pub fn hid_exchange(_device_path: &str, _report: &[u8; 90]) -> Result<[u8; 90], String> {
     Err("Live HID transport is implemented for Windows only.".into())
+}
+
+pub fn hid_product_name(_device_path: &str) -> Option<String> {
+    None
+}
+
+pub fn logitech_hidpp_exchange(_device_path: &str, _request: &[u8; 20]) -> Result<[u8; 20], String> {
+    Err("Logitech HID++ is implemented for Windows only.".into())
+}
+
+pub fn hid_send_output_report(_device_path: &str, _allowed_vids: &[u16], _data: &[u8]) -> Result<(), String> {
+    Err("Standard HID output reports are implemented for Windows only.".into())
 }
 
 pub fn hid_caps(_device_path: &str) -> Option<HidCaps> {
