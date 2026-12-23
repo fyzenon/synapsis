@@ -20,11 +20,11 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
             RichText::new(text)
                 .size(15.0)
                 .strong()
-                .color(if enabled { DARK_TEXT } else { TEXT }),
+                .color(if enabled { on_accent() } else { ink() }),
         )
-            .fill(if enabled { ACCENT } else { SURFACE_2 })
-            .stroke(if enabled { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
-            .corner_radius(4)
+            .fill(if enabled { accent() } else { surface_2() })
+            .stroke(if enabled { Stroke::NONE } else { Stroke::new(1.0_f32, border()) })
+            .corner_radius(CornerRadius::same(button_radius()))
             .min_size(Vec2::new(0.0, 34.0)),
     );
     resp.on_hover_text(format!("{text}: click to run this action."))
@@ -32,10 +32,10 @@ pub fn primary_button(ui: &mut Ui, text: &str) -> Response {
 
 pub fn secondary_button(ui: &mut Ui, text: &str) -> Response {
     let resp = ui.add(
-        Button::new(RichText::new(text).size(14.0).color(TEXT))
-            .fill(SURFACE_2)
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(4)
+        Button::new(RichText::new(text).size(14.0).color(ink()))
+            .fill(surface_2())
+            .stroke(Stroke::new(1.0_f32, border()))
+            .corner_radius(CornerRadius::same(button_radius()))
             .min_size(Vec2::new(0.0, 32.0)),
     );
     resp.on_hover_text(format!("{text}: click to run this action."))
@@ -50,11 +50,11 @@ pub fn primary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &str)
             RichText::new(text)
                 .size(12.5)
                 .strong()
-                .color(if enabled { DARK_TEXT } else { TEXT }),
+                .color(if enabled { on_accent() } else { ink() }),
         )
-            .fill(if enabled { ACCENT } else { SURFACE_2 })
-            .stroke(if enabled { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
-            .corner_radius(4)
+            .fill(if enabled { accent() } else { surface_2() })
+            .stroke(if enabled { Stroke::NONE } else { Stroke::new(1.0_f32, border()) })
+            .corner_radius(CornerRadius::same(button_radius()))
             .min_size(Vec2::new(0.0, 32.0)),
     );
     if enabled {
@@ -68,10 +68,10 @@ pub fn primary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &str)
 pub fn secondary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &str) -> Response {
     let resp = ui.add_enabled(
         enabled,
-        Button::new(RichText::new(text).size(12.5).color(TEXT))
-            .fill(SURFACE_2)
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(4)
+        Button::new(RichText::new(text).size(12.5).color(ink()))
+            .fill(surface_2())
+            .stroke(Stroke::new(1.0_f32, border()))
+            .corner_radius(CornerRadius::same(button_radius()))
             .min_size(Vec2::new(0.0, 30.0)),
     );
     if enabled {
@@ -83,20 +83,20 @@ pub fn secondary_button_with(ui: &mut Ui, text: &str, enabled: bool, reason: &st
 
 pub fn ghost_button(ui: &mut Ui, text: &str) -> Response {
     let resp = ui.add(
-        Button::new(RichText::new(text).size(14.0).color(TEXT_DIM))
+        Button::new(RichText::new(text).size(14.0).color(text_dim()))
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::NONE)
-            .corner_radius(7),
+            .corner_radius(CornerRadius::same(button_radius())),
     );
     resp.on_hover_text(format!("{text}: click to run this action."))
 }
 
 pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
     ui.add(
-        Button::new(RichText::new(text).size(13.0).strong().color(Color32::from_rgb(255, 220, 224)))
-            .fill(Color32::from_rgb(74, 26, 34))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(150, 52, 66)))
-            .corner_radius(8)
+        Button::new(RichText::new(text).size(13.0).strong().color(danger_text()))
+            .fill(danger_fill())
+            .stroke(Stroke::new(1.0_f32, danger_stroke()))
+            .corner_radius(CornerRadius::same(button_radius().saturating_add(2)))
             .min_size(Vec2::new(0.0, 32.0)),
     )
 }
@@ -104,15 +104,15 @@ pub fn danger_button(ui: &mut Ui, text: &str) -> Response {
 /// Small pill button used for booleans. Returns true when clicked.
 pub fn toggle_chip(ui: &mut Ui, value: &mut bool, on_text: &str, off_text: &str) -> bool {
     let (fill, stroke, fg, text) = if *value {
-        (ACCENT, Stroke::NONE, DARK_TEXT, on_text.to_string())
+        (accent(), Stroke::NONE, on_accent(), on_text.to_string())
     } else {
-        (SURFACE_2, Stroke::new(1.0_f32, BORDER), TEXT_DIM, off_text.to_string())
+        (surface_2(), Stroke::new(1.0_f32, border()), text_dim(), off_text.to_string())
     };
     let resp = ui.add(
         Button::new(RichText::new(text).size(13.5).strong().color(fg))
             .fill(fill)
             .stroke(stroke)
-            .corner_radius(20)
+            .corner_radius(CornerRadius::same(pill_radius()))
             .min_size(Vec2::new(0.0, 28.0)),
     );
     let resp = resp.on_hover_text(if *value { format!("{on_text}: click to turn this off.") } else { format!("{off_text}: click to turn this on.") });
@@ -136,15 +136,15 @@ pub fn choice_chips<T: PartialEq + Copy>(
         for (opt, text) in options {
             let selected = *value == *opt;
             let (fill, stroke, fg) = if selected {
-                (ACCENT, Stroke::NONE, DARK_TEXT)
+                (accent(), Stroke::NONE, on_accent())
             } else {
-                (SURFACE_2, Stroke::new(1.0_f32, BORDER), TEXT_DIM)
+                (surface_2(), Stroke::new(1.0_f32, border()), text_dim())
             };
             let resp = ui.add(
                 Button::new(RichText::new(*text).size(13.0).color(fg).strong())
                     .fill(fill)
                     .stroke(stroke)
-                    .corner_radius(15)
+                    .corner_radius(CornerRadius::same(pill_radius()))
                     .min_size(Vec2::new(0.0, 28.0)),
             );
             if resp.clicked() && !selected {
@@ -165,7 +165,7 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
     Frame::new()
         .fill(bg)
         .stroke(Stroke::new(1.0_f32, alpha(color, 110)))
-        .corner_radius(CornerRadius::same(5))
+        .corner_radius(CornerRadius::same(badge_radius()))
         .inner_margin(Margin::symmetric(7, 3))
         .show(ui, |ui| {
             ui.add(egui::Label::new(RichText::new(text).size(11.5).strong().color(color)).selectable(false));
@@ -174,7 +174,7 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
 }
 
 pub fn neutral_badge(ui: &mut Ui, text: &str) -> Response {
-    badge(ui, text, TEXT_DIM)
+    badge(ui, text, text_dim())
 }
 
 pub fn banner(ui: &mut Ui, color: Color32, title: &str, text: &str) {
@@ -182,16 +182,16 @@ pub fn banner(ui: &mut Ui, color: Color32, title: &str, text: &str) {
         ui.set_width(ui.available_width());
         ui.vertical(|ui| {
             ui.label(RichText::new(title).size(12.5).strong().color(color));
-            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(TEXT_DIM)).wrap());
+            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(text_dim())).wrap());
         });
     });
 }
 
 pub fn status_dot(ui: &mut Ui, on: bool, text: &str) {
-    let color = if on { ACCENT } else { AMBER };
+    let color = if on { accent() } else { amber() };
     let (rect, _) = ui.allocate_exact_size(Vec2::new(9.0, 9.0), Sense::hover());
     ui.painter().circle_filled(rect.center(), 4.0, color);
-    ui.label(RichText::new(text).size(12.0).color(TEXT_DIM));
+    ui.label(RichText::new(text).size(12.0).color(text_dim()));
 }
 
 pub fn section_title(ui: &mut Ui, title: &str, subtitle: &str) {
@@ -204,11 +204,11 @@ pub fn section_title(ui: &mut Ui, title: &str, subtitle: &str) {
 
 pub fn kv_row(ui: &mut Ui, key: &str, value: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(key).size(13.5).color(MUTED));
+        ui.label(RichText::new(key).size(13.5).color(muted_fg()));
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             // Truncate long values (file paths, interface paths) inside the row so they never
             // overlap the key label; hover shows the full text.
-            let resp = ui.add(egui::Label::new(RichText::new(value).size(13.5).color(TEXT_DIM).monospace()).truncate());
+            let resp = ui.add(egui::Label::new(RichText::new(value).size(13.5).color(text_dim()).monospace()).truncate());
             if value.chars().count() > 20 {
                 resp.on_hover_text(value);
             }
@@ -219,7 +219,7 @@ pub fn kv_row(ui: &mut Ui, key: &str, value: &str) {
 pub fn divider(ui: &mut Ui) {
     ui.add_space(4.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, BORDER_SOFT);
+    ui.painter().rect_filled(rect, 0.0, border_soft());
     ui.add_space(4.0);
 }
 
@@ -230,12 +230,12 @@ pub fn selectable_card<R>(
     id: impl std::hash::Hash,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> (Response, R) {
-    let stroke = if selected { Stroke::new(1.3_f32, ACCENT) } else { Stroke::new(1.0_f32, BORDER) };
-    let fill = if selected { Color32::from_rgb(30, 42, 27) } else { SURFACE };
+    let stroke = if selected { Stroke::new(1.3_f32, accent()) } else { Stroke::new(1.0_f32, border()) };
+    let fill = if selected { card_selected() } else { surface() };
     let frame = Frame::new()
         .fill(fill)
         .stroke(stroke)
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(card_radius()))
         .inner_margin(Margin::same(14));
     let inner = frame.show(ui, add);
     let resp = ui.interact(inner.response.rect, ui.id().with(id), Sense::click());
@@ -248,7 +248,7 @@ pub fn selectable_card<R>(
 
 /// Green uppercase card heading (e.g. BRIGHTNESS, AUDIO EQUALIZER).
 pub fn card_heading(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text.to_ascii_uppercase()).size(14.0).strong().color(ACCENT));
+    ui.label(RichText::new(text.to_ascii_uppercase()).size(14.0).strong().color(accent()));
 }
 
 /// Small circled help mark: hover shows the tip after about one second, click pins the
@@ -257,9 +257,9 @@ pub fn help_dot(ui: &mut Ui, tip: &str) {
     let id = ui.make_persistent_id(("help_dot_pinned", tip));
     let pinned = ui.memory(|m| m.data.get_temp::<bool>(id).unwrap_or(false));
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::click());
-    let ring = if pinned { ACCENT } else { Color32::from_rgb(90, 90, 90) };
+    let ring = if pinned { accent() } else { alpha(muted_fg(), 150) };
     ui.painter().circle_stroke(rect.center(), 6.5, Stroke::new(1.0_f32, ring));
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "?", FontId::proportional(9.5), if pinned { ACCENT } else { MUTED });
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "?", FontId::proportional(9.5), if pinned { accent() } else { muted_fg() });
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
     if resp.clicked() {
         ui.memory_mut(|m| {
@@ -270,7 +270,7 @@ pub fn help_dot(ui: &mut Ui, tip: &str) {
     if ui.memory(|m| m.data.get_temp::<bool>(id).unwrap_or(false)) {
         Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_max_width(360.0);
-            ui.label(RichText::new(tip).size(12.5).color(TEXT));
+            ui.label(RichText::new(tip).size(12.5).color(ink()));
         });
     }
 }
@@ -288,7 +288,7 @@ pub fn card_heading_row(ui: &mut Ui, text: &str, tip: &str) {
 /// Uppercase grey section label used in Settings and list stacks.
 pub fn section_label(ui: &mut Ui, text: &str) {
     ui.add_space(8.0);
-    ui.label(RichText::new(text.to_ascii_uppercase()).size(12.0).strong().color(MUTED));
+    ui.label(RichText::new(text.to_ascii_uppercase()).size(if small_caps() { 10.5 } else { 12.0 }).strong().color(muted_fg()));
 }
 
 /// Razer-style pill toggle: 34x16 track, grey off, green on, round white knob.
@@ -297,10 +297,10 @@ pub fn razer_toggle(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
     ui.horizontal(|ui| {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(38.0, 18.0), Sense::click());
         let on = *value;
-        let track = if on { ACCENT } else { Color32::from_rgb(74, 74, 74) };
+        let track = if on { accent() } else { toggle_off() };
         ui.painter().rect_filled(rect, CornerRadius::same(9), track);
         let knob_x = if on { rect.right() - 9.0 } else { rect.left() + 9.0 };
-        ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 7.0, Color32::from_rgb(245, 245, 245));
+        ui.painter().circle_filled(egui::pos2(knob_x, rect.center().y), 7.0, knob_color());
         if resp.clicked() && ui.is_enabled() {
             *value = !on;
             changed = true;
@@ -308,7 +308,7 @@ pub fn razer_toggle(ui: &mut Ui, value: &mut bool, label: &str) -> bool {
         let tip = if label.is_empty() { "Click to switch on or off.".to_string() } else { format!("{label}: click to switch on or off.") };
         let _ = resp.on_hover_text(tip);
         if !label.is_empty() {
-            ui.label(RichText::new(label).size(14.0).color(TEXT)).on_hover_text(format!("{label}: click the switch to turn it on or off."));
+            ui.label(RichText::new(label).size(14.0).color(ink())).on_hover_text(format!("{label}: click the switch to turn it on or off."));
         }
     });
     changed
@@ -322,15 +322,15 @@ pub fn razer_tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T
         for (opt, text) in options {
             let selected = *value == *opt;
             let (fill, fg) = if selected {
-                (ACCENT, DARK_TEXT)
+                (accent(), on_accent())
             } else {
-                (Color32::TRANSPARENT, Color32::from_rgb(175, 175, 175))
+                (Color32::TRANSPARENT, tab_text())
             };
             let resp = ui.add(
                 Button::new(RichText::new(text.to_ascii_uppercase()).size(13.0).strong().color(fg))
                     .fill(fill)
                     .stroke(Stroke::NONE)
-                    .corner_radius(15)
+                    .corner_radius(CornerRadius::same(pill_radius()))
                     .min_size(Vec2::new(96.0, 30.0)),
             );
             if resp.clicked() && !selected {
@@ -385,19 +385,19 @@ fn razer_slider_ex(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32,
     let t = ((*value - min) / span).clamp(0.0, 1.0);
     let thumb_x = track_x0 + t * (track_x1 - track_x0);
     let painter = ui.painter();
-    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 2.0), egui::pos2(track_x1, track_y + 2.0)), 2.0, Color32::from_rgb(70, 70, 70));
-    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 2.0), egui::pos2(thumb_x, track_y + 2.0)), 2.0, ACCENT);
-    painter.circle_filled(egui::pos2(thumb_x, track_y), 6.0, ACCENT);
+    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 2.0), egui::pos2(track_x1, track_y + 2.0)), 2.0, track_color());
+    painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 2.0), egui::pos2(thumb_x, track_y + 2.0)), 2.0, accent());
+    painter.circle_filled(egui::pos2(thumb_x, track_y), 6.0, accent());
     // Value box above the thumb.
     let value_text = if decimals == 0 { format!("{:.0}", *value) } else { format!("{:.*}", decimals, *value) };
     let box_w = (value_text.len() as f32 * 8.0 + 14.0).max(30.0);
     let bx = (thumb_x - box_w / 2.0).clamp(rect.left(), rect.right() - box_w);
     let brect = egui::Rect::from_min_size(egui::pos2(bx, rect.top() + 2.0), Vec2::new(box_w, 20.0));
-    painter.rect_filled(brect, CornerRadius::same(3), Color32::from_rgb(18, 18, 18));
-    painter.rect_stroke(brect, CornerRadius::same(3), Stroke::new(1.0_f32, Color32::from_rgb(60, 120, 48)), egui::StrokeKind::Inside);
-    painter.text(brect.center(), Align2::CENTER_CENTER, value_text, FontId::proportional(11.0), ACCENT);
-    painter.text(egui::pos2(track_x0, track_y + 9.0), Align2::LEFT_TOP, min_label, FontId::proportional(11.0), MUTED);
-    painter.text(egui::pos2(track_x1, track_y + 9.0), Align2::RIGHT_TOP, max_label, FontId::proportional(11.0), MUTED);
+    painter.rect_filled(brect, CornerRadius::same(3), input_bg());
+    painter.rect_stroke(brect, CornerRadius::same(3), Stroke::new(1.0_f32, value_border()), egui::StrokeKind::Inside);
+    painter.text(brect.center(), Align2::CENTER_CENTER, value_text, FontId::proportional(11.0), accent());
+    painter.text(egui::pos2(track_x0, track_y + 9.0), Align2::LEFT_TOP, min_label, FontId::proportional(11.0), muted_fg());
+    painter.text(egui::pos2(track_x1, track_y + 9.0), Align2::RIGHT_TOP, max_label, FontId::proportional(11.0), muted_fg());
     (changed, committed)
 }
 
@@ -455,17 +455,17 @@ pub fn dpi_slider(ui: &mut Ui, value: &mut u32, min: u32, max: u32, step: u32) -
         let t = ((v - min) as f32 / (max - min).max(1) as f32).clamp(0.0, 1.0);
         let thumb_x = track_x0 + t * (track_x1 - track_x0);
         let painter = ui.painter();
-        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 3.0), egui::pos2(track_x1, track_y + 3.0)), 3.0, Color32::from_rgb(62, 62, 62));
-        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 3.0), egui::pos2(thumb_x, track_y + 3.0)), 3.0, ACCENT);
+        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 3.0), egui::pos2(track_x1, track_y + 3.0)), 3.0, track_color());
+        painter.rect_filled(egui::Rect::from_min_max(egui::pos2(track_x0, track_y - 3.0), egui::pos2(thumb_x, track_y + 3.0)), 3.0, accent());
         for i in 0..=4 {
             let tx = track_x0 + (i as f32 / 4.0) * (track_x1 - track_x0);
-            painter.line_segment([egui::pos2(tx, track_y + 9.0), egui::pos2(tx, track_y + 13.0)], Stroke::new(1.0_f32, Color32::from_rgb(95, 95, 95)));
+            painter.line_segment([egui::pos2(tx, track_y + 9.0), egui::pos2(tx, track_y + 13.0)], Stroke::new(1.0_f32, muted_fg()));
         }
         let hovered = resp.hovered();
-        painter.circle_filled(egui::pos2(thumb_x, track_y), if hovered { 8.5 } else { 7.0 }, if hovered { Color32::from_rgb(110, 255, 85) } else { ACCENT });
-        painter.circle_stroke(egui::pos2(thumb_x, track_y), if hovered { 8.5 } else { 7.0 }, Stroke::new(1.5_f32, Color32::from_rgb(10, 20, 10)));
-        painter.text(egui::pos2(track_x0, track_y + 24.0), Align2::LEFT_TOP, format!("{min}"), FontId::proportional(10.5), MUTED);
-        painter.text(egui::pos2(track_x1, track_y + 24.0), Align2::RIGHT_TOP, format!("{max}"), FontId::proportional(10.5), MUTED);
+        painter.circle_filled(egui::pos2(thumb_x, track_y), if hovered { 8.5 } else { 7.0 }, if hovered { accent_hover() } else { accent() });
+        painter.circle_stroke(egui::pos2(thumb_x, track_y), if hovered { 8.5 } else { 7.0 }, Stroke::new(1.5_f32, input_bg()));
+        painter.text(egui::pos2(track_x0, track_y + 24.0), Align2::LEFT_TOP, format!("{min}"), FontId::proportional(10.5), muted_fg());
+        painter.text(egui::pos2(track_x1, track_y + 24.0), Align2::RIGHT_TOP, format!("{max}"), FontId::proportional(10.5), muted_fg());
         let _ = resp.on_hover_text(format!("Drag or click to change DPI in {step} DPI steps ({min} to {max}). Applies live."));
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
@@ -504,10 +504,10 @@ pub fn dpi_stage_editor(ui: &mut Ui, stages: &mut Vec<u32>, active: &mut usize, 
         for i in 0..stages.len() {
             let selected = *active == i;
             let text = format!("Stage {} · {} DPI", i + 1, stages[i]);
-            let btn = egui::Button::new(RichText::new(text).size(12.5).strong().color(if selected { DARK_TEXT } else { TEXT_DIM }))
-                .fill(if selected { ACCENT } else { SURFACE_2 })
-                .stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
-                .corner_radius(14)
+            let btn = egui::Button::new(RichText::new(text).size(12.5).strong().color(if selected { on_accent() } else { text_dim() }))
+                .fill(if selected { accent() } else { surface_2() })
+                .stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, border()) })
+                .corner_radius(CornerRadius::same(pill_radius()))
                 .min_size(Vec2::new(0.0, 28.0));
             if ui.add(btn).on_hover_text(format!("Make stage {} active. Its DPI ({}) is sent to the device and read back.", i + 1, stages[i])).clicked() && !selected {
                 *active = i;
@@ -515,10 +515,10 @@ pub fn dpi_stage_editor(ui: &mut Ui, stages: &mut Vec<u32>, active: &mut usize, 
             }
         }
         if allow_add_remove && stages.len() < max_stages {
-            let add = egui::Button::new(RichText::new("+ Add stage").size(12.0).color(TEXT_DIM))
+            let add = egui::Button::new(RichText::new("+ Add stage").size(12.0).color(text_dim()))
                 .fill(Color32::TRANSPARENT)
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(14)
+                .stroke(Stroke::new(1.0_f32, border()))
+                .corner_radius(CornerRadius::same(pill_radius()))
                 .min_size(Vec2::new(0.0, 28.0));
             if ui.add(add).on_hover_text("Add a saved DPI stage (up to the device stage limit).").clicked() {
                 let last = stages.last().copied().unwrap_or(1600);
@@ -531,8 +531,8 @@ pub fn dpi_stage_editor(ui: &mut Ui, stages: &mut Vec<u32>, active: &mut usize, 
     let idx = (*active).min(stages.len() - 1);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(format!("{} DPI", stages[idx])).size(24.0).strong().color(ACCENT));
-        ui.label(RichText::new(format!("Stage {} of {} · active", idx + 1, stages.len())).size(12.0).color(TEXT_DIM));
+        ui.label(RichText::new(format!("{} DPI", stages[idx])).size(24.0).strong().color(accent()));
+        ui.label(RichText::new(format!("Stage {} of {} · active", idx + 1, stages.len())).size(12.0).color(text_dim()));
     });
     ui.add_space(6.0);
     let mut val = stages[idx];
@@ -602,7 +602,7 @@ fn tile_radius(layout: LayoutKind, rect: Rect) -> u8 {
 /// Paint one LED tile with a soft glow.
 pub fn paint_led_tile(painter: &egui::Painter, rect: Rect, color: Rgb, layout: LayoutKind, dim: bool, selected: bool) {
     let radius = tile_radius(layout, rect);
-    let c = if dim { [16, 22, 32] } else { color };
+    let c = if dim { mesh_dim_rgb() } else { color };
     if !dim && (c[0] > 8 || c[1] > 8 || c[2] > 8) {
         let glow = Color32::from_rgba_unmultiplied(c[0], c[1], c[2], 38);
         painter.rect_filled(rect.expand(2.5), CornerRadius::same(radius.saturating_add(2)), glow);
@@ -611,9 +611,9 @@ pub fn paint_led_tile(painter: &egui::Painter, rect: Rect, color: Rgb, layout: L
     let stroke_color = if selected {
         Stroke::new(2.0_f32, Color32::WHITE)
     } else if dim {
-        Stroke::new(1.0_f32, Color32::from_rgb(34, 46, 64))
+        Stroke::new(1.0_f32, mesh_dim_stroke())
     } else {
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 26))
+        Stroke::new(1.0_f32, if light() { Color32::from_rgba_unmultiplied(0, 0, 0, 32) } else { Color32::from_rgba_unmultiplied(255, 255, 255, 26) })
     };
     painter.rect_stroke(rect, CornerRadius::same(radius), stroke_color, StrokeKind::Inside);
 }
@@ -628,9 +628,9 @@ pub fn paint_mesh(
     selected_zone: Option<usize>,
 ) {
     // Subtle backplate.
-    painter.rect_filled(rect.expand(10.0), CornerRadius::same(14), Color32::from_rgb(9, 13, 21));
+    painter.rect_filled(rect.expand(10.0), CornerRadius::same(card_radius().saturating_add(6)), mesh_backplate());
     for (zone, cell) in mesh_cells(rect, layout) {
-        let color = colors.get(zone).copied().unwrap_or([8, 12, 18]);
+        let color = colors.get(zone).copied().unwrap_or(mesh_dim_rgb());
         let dim = mask.map(|m| !m.get(zone).copied().unwrap_or(true)).unwrap_or(false);
         paint_led_tile(painter, cell, color, layout, dim, selected_zone == Some(zone));
     }
@@ -646,7 +646,7 @@ pub fn mesh_preview(ui: &mut Ui, layout: LayoutKind, colors: &[Rgb], size: Vec2)
 
 /// Draw a horizontal gradient bar from colours (used for effect cards and hero strips).
 pub fn draw_strip(painter: &egui::Painter, rect: Rect, colors: &[Rgb], radius: u8) {
-    painter.rect_filled(rect, CornerRadius::same(radius), Color32::from_rgb(10, 14, 22));
+    painter.rect_filled(rect, CornerRadius::same(radius), strip_bg());
     if colors.is_empty() {
         return;
     }
@@ -684,21 +684,21 @@ pub fn draw_strip(painter: &egui::Painter, rect: Rect, colors: &[Rgb], radius: u
 pub fn stat_tile(ui: &mut Ui, width: f32, label_text: &str, value: &str, sub: &str, accent: Color32) {
     ui.allocate_ui_with_layout(Vec2::new(width, 106.0), Layout::top_down(egui::Align::Min), |ui| {
         Frame::new()
-            .fill(SURFACE)
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(CornerRadius::same(12))
+            .fill(surface())
+            .stroke(Stroke::new(1.0_f32, border()))
+            .corner_radius(CornerRadius::same(card_radius()))
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
                 ui.set_width(width - 28.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(label_text).size(11.0).strong().color(MUTED));
+                    ui.label(RichText::new(label_text).size(11.0).strong().color(muted_fg()));
                     ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                         let (dot, _) = ui.allocate_exact_size(Vec2::new(8.0, 8.0), Sense::hover());
                         ui.painter().circle_filled(dot.center(), 3.5, accent);
                     });
                 });
-                ui.label(RichText::new(value).size(27.0).strong().color(TEXT));
-                ui.label(RichText::new(sub).size(11.5).color(TEXT_DIM));
+                ui.label(RichText::new(value).size(27.0).strong().color(ink()));
+                ui.label(RichText::new(sub).size(11.5).color(text_dim()));
             });
     });
 }
@@ -712,7 +712,7 @@ pub fn page_header(ui: &mut Ui, kicker: &str, title: &str, subtitle: &str, right
         let left_max = (ui.available_width() - 400.0).max(360.0);
         ui.vertical(|ui| {
             ui.set_max_width(left_max);
-            ui.label(RichText::new(kicker.to_ascii_uppercase()).size(10.5).strong().color(ACCENT));
+            ui.label(RichText::new(kicker.to_ascii_uppercase()).size(10.5).strong().color(accent()));
             ui.label(h1(title));
             ui.label(body(subtitle));
         });
@@ -726,7 +726,7 @@ pub fn page_header(ui: &mut Ui, kicker: &str, title: &str, subtitle: &str, right
 /// A labelled control row: label on the left, widget on the right.
 pub fn field_row(ui: &mut Ui, label_text: &str, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.add_sized([150.0, 22.0], egui::Label::new(RichText::new(label_text).size(12.5).color(TEXT_DIM)));
+        ui.add_sized([150.0, 22.0], egui::Label::new(RichText::new(label_text).size(12.5).color(text_dim())));
         add(ui);
     });
 }
@@ -756,11 +756,11 @@ pub fn empty_state(ui: &mut Ui, title: &str, text: &str) {
         ui.add_space(18.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::hover());
         let c = rect.center();
-        ui.painter().circle_stroke(c, 17.0, Stroke::new(2.0_f32, BORDER));
-        ui.painter().line_segment([c + Vec2::new(-7.0, 0.0), c + Vec2::new(7.0, 0.0)], Stroke::new(2.0_f32, MUTED));
+        ui.painter().circle_stroke(c, 17.0, Stroke::new(2.0_f32, border()));
+        ui.painter().line_segment([c + Vec2::new(-7.0, 0.0), c + Vec2::new(7.0, 0.0)], Stroke::new(2.0_f32, muted_fg()));
         ui.add_space(6.0);
-        ui.label(RichText::new(title).size(15.5).strong().color(TEXT_DIM));
-        ui.label(RichText::new(text).size(13.5).color(MUTED));
+        ui.label(RichText::new(title).size(15.5).strong().color(text_dim()));
+        ui.label(RichText::new(text).size(13.5).color(muted_fg()));
         ui.add_space(12.0);
     });
 }
@@ -802,7 +802,7 @@ mod tests {
 
 /// Soft text note. Returns styled text so callers can pass it to `ui.label`.
 pub fn note(_ui: &Ui, text: &str) -> RichText {
-    RichText::new(text).size(13.5).color(MUTED)
+    RichText::new(text).size(13.5).color(muted_fg())
 }
 
 pub fn accent_dot(painter: &egui::Painter, center: egui::Pos2, color: Color32) {
@@ -822,23 +822,23 @@ pub fn center_text(painter: &egui::Painter, rect: Rect, text: &str, size: f32, c
 pub fn apply_report_lines(ui: &mut Ui, report: &super::ApplyReport) {
     let (sent, skipped, failed) = report.counts();
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(&report.title).size(13.0).strong().color(TEXT));
-        badge(ui, &format!("{sent} SENT"), ACCENT);
-        badge(ui, &format!("{skipped} SKIPPED"), AMBER);
-        badge(ui, &format!("{failed} FAILED"), if failed > 0 { RED } else { MUTED });
+        ui.label(RichText::new(&report.title).size(13.0).strong().color(ink()));
+        badge(ui, &format!("{sent} SENT"), accent());
+        badge(ui, &format!("{skipped} SKIPPED"), amber());
+        badge(ui, &format!("{failed} FAILED"), if failed > 0 { red() } else { muted_fg() });
     });
     ui.add_space(4.0);
     for line in &report.lines {
         let (color, tag) = match line.status {
-            super::ApplyStatus::Sent => (ACCENT, "SENT"),
-            super::ApplyStatus::Skipped => (AMBER, "SKIPPED"),
-            super::ApplyStatus::Failed => (RED, "FAILED"),
+            super::ApplyStatus::Sent => (accent(), "SENT"),
+            super::ApplyStatus::Skipped => (amber(), "SKIPPED"),
+            super::ApplyStatus::Failed => (red(), "FAILED"),
         };
         ui.horizontal_wrapped(|ui| {
             badge(ui, tag, color);
-            ui.label(RichText::new(format!("{} · {}", line.device, line.category)).size(12.0).strong().color(TEXT));
+            ui.label(RichText::new(format!("{} · {}", line.device, line.category)).size(12.0).strong().color(ink()));
         });
-        ui.label(RichText::new(&line.text).size(11.5).color(TEXT_DIM));
+        ui.label(RichText::new(&line.text).size(11.5).color(text_dim()));
         ui.add_space(4.0);
     }
 }

@@ -1197,6 +1197,9 @@ pub struct DeviceWatcher {
     thread: Option<JoinHandle<()>>,
 }
 
+/// egui context woken on a device-change event, so hotplug is handled without a polling timer.
+static WATCH_WAKE: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
+
 unsafe extern "system" fn watch_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_DEVICECHANGE => {
@@ -1205,6 +1208,10 @@ unsafe extern "system" fn watch_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 match wparam as u32 {
                     DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE | DBT_DEVNODES_CHANGED => {
                         (*ctx).store(true, Ordering::Release);
+                        let wake = WATCH_WAKE.lock().ok().and_then(|g| g.clone());
+                        if let Some(ui) = wake {
+                            ui.request_repaint();
+                        }
                     }
                     _ => {}
                 }
@@ -1305,6 +1312,14 @@ fn run_device_watch(
 }
 
 impl DeviceWatcher {
+    /// Start the watch window and wake `ctx` on device-change events.
+    pub fn start_watching(ctx: eframe::egui::Context) -> Self {
+        if let Ok(mut guard) = WATCH_WAKE.lock() {
+            *guard = Some(ctx);
+        }
+        Self::start()
+    }
+
     pub fn start() -> Self {
         let changed = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicBool::new(false));
@@ -1347,6 +1362,9 @@ impl DeviceWatcher {
 
 impl Drop for DeviceWatcher {
     fn drop(&mut self) {
+        if let Ok(mut guard) = WATCH_WAKE.lock() {
+            *guard = None;
+        }
         // SeqCst pairs with the store/load handshake in run_device_watch, so shutdown cannot
         // deadlock even when the watch thread was still starting up.
         self.stop.store(true, Ordering::SeqCst);

@@ -1,11 +1,11 @@
 //! Settings: safety policy, storage tools, about and reset.
 
-use eframe::egui::{self, Color32, RichText, Stroke};
+use eframe::egui::{self, RichText, Stroke};
 
 use super::theme::*;
 use super::widgets::*;
 use super::SynapsisApp;
-use crate::core::state::{export_all, import_all, ConnectionNotify, APP_VERSION};
+use crate::core::state::{export_all, import_all, ConnectionNotify, ThemeColor, ThemeDesign, APP_VERSION};
 use crate::driver::{self, LogLevel};
 
 /// Razer-style outline pill choices: selected pill has a green outline and green text.
@@ -16,15 +16,15 @@ fn outline_pills<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options:
         for (opt, text) in options {
             let selected = *value == *opt;
             let (fill, stroke, fg) = if selected {
-                (Color32::from_rgb(24, 24, 24), Stroke::new(1.2_f32, ACCENT), ACCENT)
+                (surface_2(), Stroke::new(1.2_f32, accent()), accent())
             } else {
-                (Color32::from_rgb(30, 30, 30), Stroke::new(1.0_f32, BORDER), TEXT_DIM)
+                (soft_fill(), Stroke::new(1.0_f32, border()), text_dim())
             };
             let resp = ui.add(
                 egui::Button::new(RichText::new(*text).size(11.5).strong().color(fg))
                     .fill(fill)
                     .stroke(stroke)
-                    .corner_radius(14)
+                    .corner_radius(egui::CornerRadius::same(pill_radius()))
                     .min_size(egui::vec2(0.0, 28.0)),
             );
             if resp.clicked() && !selected {
@@ -42,7 +42,7 @@ fn card_note(ui: &mut egui::Ui, text: &str) {
 }
 
 fn card_gap(ui: &mut egui::Ui) {
-    ui.add_space(14.0);
+    ui.add_space(p().card_gap_px);
 }
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
@@ -50,16 +50,53 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
         egui::Frame::new()
-            .fill(ACCENT)
+            .fill(accent())
             .corner_radius(14)
             .inner_margin(egui::Margin::symmetric(18, 6))
             .show(ui, |ui| {
-                ui.label(RichText::new("SYNAPSE").size(11.5).strong().color(DARK_TEXT));
+                ui.label(RichText::new("SYNAPSE").size(11.5).strong().color(on_accent()));
             });
         ui.add_space(8.0);
-        ui.label(RichText::new("GENERAL").size(11.5).color(Color32::from_rgb(175, 175, 175)));
+        ui.label(RichText::new("GENERAL").size(11.5).color(tab_text()));
     });
     ui.add_space(10.0);
+
+    // --- THEME ---------------------------------------------------------------
+    card_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        card_heading_row(
+            ui,
+            "THEME",
+            "Theme Design changes the look, colors, spacing and card shapes of every page: Synapse keeps the classic look, GHub matches the Logitech G HUB style, Adrenalin matches the AMD Adrenalin style, Nvidia matches the dark tight Nvidia app style, RedDragon matches the RedDragon keyboard software style. Same pages, features and controls in each design. Theme Color picks Dark, Light or System (follows the Windows app theme).",
+        );
+        ui.add_space(8.0);
+        ui.label(label("Theme Design"));
+        ui.add_space(4.0);
+        let mut design = app.data.settings.theme_design;
+        if outline_pills(ui, &mut design, &ThemeDesign::ALL.map(|d| (d, d.label()))) {
+            app.set_theme_choice(ui.ctx(), Some(design), None);
+        }
+        ui.add_space(10.0);
+        ui.label(label("Theme Color"));
+        ui.add_space(4.0);
+        let mut color = app.data.settings.theme_color;
+        if outline_pills(ui, &mut color, &ThemeColor::ALL.map(|c| (c, c.label()))) {
+            app.set_theme_choice(ui.ctx(), None, Some(color));
+        }
+        ui.add_space(6.0);
+        let active = format!(
+            "Active: {} design, {} color ({} palette).",
+            app.data.settings.theme_design.label(),
+            app.data.settings.theme_color.label(),
+            if app.theme_light { "light" } else { "dark" }
+        );
+        card_note(ui, &active);
+        if app.data.settings.theme_color == ThemeColor::System {
+            card_note(ui, "System follows the Windows app light/dark setting and updates when the window regains focus after a Windows theme change.");
+        }
+        card_note(ui, "Theme changes apply at once and are saved between runs.");
+    });
+    ui.add_space(p().card_gap_px);
 
     let exports = app.store.dir.join("exports");
 
@@ -226,7 +263,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.add_space(10.0);
             soft_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("READ-ONLY SCANNING").size(10.5).strong().color(TEXT_DIM));
+                ui.label(RichText::new("READ-ONLY SCANNING").size(10.5).strong().color(text_dim()));
                 ui.add_space(2.0);
                 card_note(
                     ui,
@@ -257,7 +294,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             kv_row(ui, "Schema", &app.data.schema_version.to_string());
             kv_row(ui, "Autosave", if app.store.dirty { "Pending" } else { "Saved" });
             if let Some(err) = &app.store.last_error {
-                ui.label(RichText::new(err).size(11.5).color(AMBER));
+                ui.label(RichText::new(err).size(11.5).color(amber()));
             }
             ui.add_space(10.0);
             let mut save_now = false;
@@ -318,7 +355,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.set_width(ui.available_width());
             card_heading_row(ui, "ABOUT", "Synapsis is a clean-room Rust control studio; no Razer code or assets are reused.");
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("Synapsis v{APP_VERSION}")).size(14.0).strong().color(ACCENT));
+            ui.label(RichText::new(format!("Synapsis v{APP_VERSION}")).size(14.0).strong().color(accent()));
             card_note(
                 ui,
                 "A clean-room Rust control studio. It mirrors Razer Synapse workflows (devices, Chroma lighting, remapping, macros, audio profiles, linked games, profiles) and Razer Chroma workflows (effects, Studio, Connect).",
@@ -331,7 +368,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.add_space(8.0);
             soft_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("PROFILE-BACKED AREAS").size(10.5).strong().color(TEXT_DIM));
+                ui.label(RichText::new("PROFILE-BACKED AREAS").size(10.5).strong().color(text_dim()));
                 ui.add_space(2.0);
                 card_note(
                     ui,
@@ -356,7 +393,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }
             ui.add_space(10.0);
             divider(ui);
-            ui.label(RichText::new("Compatibility honesty").size(12.5).strong().color(TEXT));
+            ui.label(RichText::new("Compatibility honesty").size(12.5).strong().color(ink()));
             card_note(
                 ui,
                 "The protocol layer follows public captures and the installed app's command tables. Detected devices can be edited and previewed here, and the catalog is read-only reference. Hardware writes for a specific model only work when that model accepts the matching report class. Unknown replies are logged, never guessed around.",
@@ -366,7 +403,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     // Round 20: Shell settings sections: Language, Release Notes, Migration, Dynamic Lighting.
     ui.add_space(16.0);
-    ui.label(RichText::new("MORE SETTINGS").size(11.0).strong().color(ACCENT));
+    ui.label(RichText::new("MORE SETTINGS").size(11.0).strong().color(accent()));
     ui.add_space(6.0);
     // Stacked single column: these cards hold long notes, so a narrow 1280 layout must not
     // squeeze them into overlapping side-by-side columns.
@@ -386,7 +423,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 // Latin-script names only: the bundled font has no CJK glyphs, so CJK labels would draw as boxes.
                 for name in ["Deutsch", "Français", "Español", "Português", "Italiano", "Nederlands"] {
                     ui.add_enabled_ui(false, |ui| {
-                        let _ = ui.button(RichText::new(name).size(11.5).color(TEXT_DIM));
+                        let _ = ui.button(RichText::new(name).size(11.5).color(text_dim()));
                     });
                 }
             });
@@ -407,7 +444,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 ("Round 16", "Game clips: replay buffer, manual recording, hotkeys, game detection."),
             ] {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(tag).size(11.0).strong().color(ACCENT));
+                    ui.label(RichText::new(tag).size(11.0).strong().color(accent()));
                     ui.add(egui::Label::new(body(text)).wrap());
                 });
                 ui.add_space(2.0);

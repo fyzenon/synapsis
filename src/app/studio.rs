@@ -24,12 +24,12 @@ const BRUSH_COLORS: [Rgb; 8] = [
 /// Chroma Studio strip: left effect name, centre green pill CHROMA STUDIO, right help mark.
 fn studio_strip(ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("1. Chroma Effect 1").size(11.5).color(TEXT_DIM));
+        ui.label(RichText::new("1. Chroma Effect 1").size(11.5).color(text_dim()));
         let avail = ui.available_width();
         ui.add_space((avail * 0.5 - 90.0).max(10.0));
         ui.add(
-            egui::Button::new(RichText::new("CHROMA STUDIO").size(11.5).strong().color(DARK_TEXT))
-                .fill(ACCENT)
+            egui::Button::new(RichText::new("CHROMA STUDIO").size(11.5).strong().color(on_accent()))
+                .fill(accent())
                 .stroke(Stroke::NONE)
                 .corner_radius(14)
                 .min_size(egui::vec2(130.0, 28.0)),
@@ -39,7 +39,7 @@ fn studio_strip(ui: &mut egui::Ui) {
         });
     });
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, BORDER_SOFT);
+    ui.painter().rect_filled(rect, 0.0, border_soft());
     ui.add_space(8.0);
 }
 
@@ -85,12 +85,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         if sel != app.studio_target {
             app.studio_target = sel;
         }
-        ui.label(RichText::new("DEVICE").size(10.0).strong().color(MUTED));
+        ui.label(RichText::new("DEVICE").size(10.0).strong().color(muted_fg()));
         let _ = (push_clicked, push_blocked, push_reason_text);
     });
     ui.add_space(6.0);
     if let Some(reason) = &studio_push_reason {
-        ui.label(RichText::new(format!("Studio frame auto-send is off: {reason}")).size(11.5).color(AMBER));
+        ui.label(RichText::new(format!("Studio frame auto-send is off: {reason}")).size(11.5).color(amber()));
         ui.add_space(4.0);
     } else {
         ui.label(note(ui, "The composite frame follows your edits and is sent to the selected device automatically, at most once every 220 ms."));
@@ -122,12 +122,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     // A half-finished Line/Rect start must not carry over to the next tool.
                     app.studio_shape_start = None;
                 }
-                ui.label(RichText::new("|").size(13.0).color(BORDER));
+                ui.label(RichText::new("|").size(13.0).color(border()));
                 ui.label(label("BRUSH"));
                 for sw in BRUSH_COLORS {
                     let selected = app.studio_brush == sw;
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
-                    ui.painter().rect_filled(rect, CornerRadius::same(6), rgb_color(sw));
+                    ui.painter().rect_filled(rect, CornerRadius::same(soft_radius()), rgb_color(sw));
                     if selected {
                         ui.painter().rect_stroke(rect.expand(1.5), CornerRadius::same(7), Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Outside);
                     }
@@ -136,7 +136,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     }
                 }
                 ui.color_edit_button_srgb(&mut app.studio_brush);
-                ui.label(RichText::new("|").size(13.0).color(BORDER));
+                ui.label(RichText::new("|").size(13.0).color(border()));
                 let mut show_mask = app.studio_show_mask;
                 if razer_toggle(ui, &mut show_mask, "Mask dim") {
                     app.studio_show_mask = show_mask;
@@ -176,7 +176,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     app.dirty();
                 }
                 ui.label(note(ui, "The preview loops between start and end. Push sends the frame at the current loop time."));
-                ui.label(RichText::new("|").size(13.0).color(BORDER));
+                ui.label(RichText::new("|").size(13.0).color(border()));
                 ui.label(label("SAVE EFFECT"));
                 if ui.add(egui::TextEdit::singleline(&mut app.studio_save_name).desired_width(170.0).hint_text("Effect name")).changed() {
                     // typed
@@ -303,9 +303,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     for (i, layer) in layers.iter().enumerate() {
                         let selected = sel_idx == Some(i);
                         let frame = Frame::new()
-                            .fill(if selected { Color32::from_rgb(17, 34, 34) } else { Color32::from_rgb(12, 18, 28) })
-                            .stroke(Stroke::new(1.0_f32, if selected { ACCENT } else { BORDER_SOFT }))
-                            .corner_radius(CornerRadius::same(8))
+                            .fill(if selected { card_selected() } else { sidebar() })
+                            .stroke(Stroke::new(1.0_f32, if selected { accent() } else { border_soft() }))
+                            .corner_radius(CornerRadius::same(soft_radius()))
                             .inner_margin(Margin::same(8));
                         frame.show(ui, |ui| {
                             ui.set_width(left_w - 44.0);
@@ -316,7 +316,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                 }
                                 ui.vertical(|ui| {
                                     let name_resp = ui.add(
-                                        egui::Button::new(RichText::new(&layer.name).size(12.5).strong().color(if selected { TEXT } else { TEXT_DIM }))
+                                        egui::Button::new(RichText::new(&layer.name).size(12.5).strong().color(if selected { ink() } else { text_dim() }))
                                             .fill(Color32::TRANSPARENT)
                                             .stroke(Stroke::NONE)
                                             .corner_radius(4),
@@ -326,13 +326,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                     }
                                     let mask_count = layer.active_mask_count(zones);
                                     let mask_note = if layer.mask.is_empty() { format!("all {zones} LEDs") } else { format!("{mask_count}/{zones} LEDs") };
-                                    ui.label(RichText::new(format!("{} · {mask_note}{}", layer.effect.kind.label(), if layer.locked { " · locked" } else { "" })).size(10.5).color(MUTED));
+                                    ui.label(RichText::new(format!("{} · {mask_note}{}", layer.effect.kind.label(), if layer.locked { " · locked" } else { "" })).size(10.5).color(muted_fg()));
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if i + 1 < layers.len() && ui.add(egui::Button::new(RichText::new("Dn").size(12.0).color(TEXT_DIM)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Move down").clicked() {
+                                    if i + 1 < layers.len() && ui.add(egui::Button::new(RichText::new("Dn").size(12.0).color(text_dim())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Move down").clicked() {
                                         move_layer = Some((i, 1));
                                     }
-                                    if i > 0 && ui.add(egui::Button::new(RichText::new("Up").size(12.0).color(TEXT_DIM)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Move up").clicked() {
+                                    if i > 0 && ui.add(egui::Button::new(RichText::new("Up").size(12.0).color(text_dim())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Move up").clicked() {
                                         move_layer = Some((i, -1));
                                     }
                                 });
@@ -359,11 +359,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             for kind in row {
                                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(cell_w, 64.0), Sense::click());
                                 let painter = ui.painter();
-                                let bg = if resp.hovered() { Color32::from_rgb(26, 26, 26) } else { Color32::from_rgb(16, 16, 16) };
-                                painter.rect_filled(rect, CornerRadius::same(6), bg);
-                                painter.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, if resp.hovered() { BORDER } else { Color32::from_rgb(30, 30, 30) }), egui::StrokeKind::Inside);
+                                let bg = if resp.hovered() { soft_fill() } else { input_bg() };
+                                painter.rect_filled(rect, CornerRadius::same(soft_radius()), bg);
+                                painter.rect_stroke(rect, CornerRadius::same(soft_radius()), Stroke::new(1.0_f32, if resp.hovered() { border() } else { soft_fill() }), egui::StrokeKind::Inside);
                                 let c = egui::pos2(rect.center().x, rect.top() + 22.0);
-                                painter.circle_filled(c, 14.0, Color32::from_rgb(8, 8, 8));
+                                painter.circle_filled(c, 14.0, input_bg());
                                 let fx = EffectSpec::preset(*kind);
                                 let colors: Vec<Rgb> = (0..8).map(|z| crate::core::lighting::render_effect(&fx, z, 8, time)).collect();
                                 let ring = colors.iter().find(|cr| cr[0] + cr[1] + cr[2] > 30).copied().unwrap_or([68, 214, 44]);
@@ -371,7 +371,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                 let label = kind.label().to_ascii_uppercase();
                                 let maxc = (((cell_w - 6.0) / 5.4).floor() as usize).max(6);
                                 let short: String = if label.chars().count() > maxc { label.chars().take(maxc - 1).collect::<String>() + "…" } else { label };
-                                painter.text(egui::pos2(rect.center().x, rect.top() + 48.0), Align2::CENTER_CENTER, short, FontId::proportional(8.5), Color32::from_rgb(170, 170, 170));
+                                painter.text(egui::pos2(rect.center().x, rect.top() + 48.0), Align2::CENTER_CENTER, short, FontId::proportional(8.5), text_dim());
                                 if resp.on_hover_text(format!("Add {} layer", kind.label())).clicked() {
                                     add_kind = Some(*kind);
                                 }
@@ -415,19 +415,19 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             };
             let mut layer_toggled: Option<usize> = None;
             Frame::new()
-                .fill(Color32::from_rgb(11, 17, 27))
-                .stroke(Stroke::new(1.0_f32, BORDER))
-                .corner_radius(CornerRadius::same(12))
+                .fill(sidebar())
+                .stroke(Stroke::new(1.0_f32, border()))
+                .corner_radius(CornerRadius::same(card_radius()))
                 .inner_margin(Margin::same(16))
                 .show(ui, |ui| {
                     ui.set_width(center_w - 32.0);
                     ui.horizontal(|ui| {
                         card_heading(ui, "Canvas");
-                        badge(ui, spec.category.tag(), CYAN);
-                        ui.add(egui::Label::new(RichText::new(&display_name).size(12.5).color(TEXT_DIM)).truncate());
+                        badge(ui, spec.category.tag(), cyan());
+                        ui.add(egui::Label::new(RichText::new(&display_name).size(12.5).color(text_dim())).truncate());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if let Some(l) = &active_layer {
-                                ui.label(RichText::new(format!("Layer: {}", l.name)).size(11.5).color(ACCENT));
+                                ui.label(RichText::new(format!("Layer: {}", l.name)).size(11.5).color(accent()));
                             }
                         });
                     });
@@ -436,17 +436,17 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
                     let (canvas_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), canvas_h), Sense::hover());
                     let painter = ui.painter_at(canvas_rect);
-                    painter.rect_filled(canvas_rect, CornerRadius::same(6), Color32::from_rgb(12, 12, 12));
+                    painter.rect_filled(canvas_rect, CornerRadius::same(soft_radius()), input_bg());
                     let mut dy = canvas_rect.top() + 8.0;
                     while dy < canvas_rect.bottom() {
                         let mut dx = canvas_rect.left() + 8.0;
                         while dx < canvas_rect.right() {
-                            painter.circle_filled(egui::pos2(dx, dy), 0.8, Color32::from_rgb(34, 34, 34));
+                            painter.circle_filled(egui::pos2(dx, dy), 0.8, border());
                             dx += 16.0;
                         }
                         dy += 16.0;
                     }
-                    painter.rect_stroke(canvas_rect, CornerRadius::same(6), Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 32)), egui::StrokeKind::Inside);
+                    painter.rect_stroke(canvas_rect, CornerRadius::same(soft_radius()), Stroke::new(1.0_f32, border()), egui::StrokeKind::Inside);
 
                     let area = canvas_rect.shrink(22.0);
                     let cells = mesh_cells(area, spec.layout);
@@ -464,7 +464,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         paint_led_tile(&painter, *cell, color, spec.layout, mask_off, false);
                         let resp = ui.interact(*cell, egui::Id::new(("studio_cell", &app.studio_target, *zone)), Sense::click_and_drag());
                         if resp.hovered() {
-                            painter.rect_stroke(*cell, CornerRadius::same(6), Stroke::new(1.6_f32, Color32::WHITE), egui::StrokeKind::Inside);
+                            painter.rect_stroke(*cell, CornerRadius::same(soft_radius()), Stroke::new(1.6_f32, Color32::WHITE), egui::StrokeKind::Inside);
                         }
                         match tool {
                             StudioTool::Select => {
@@ -577,14 +577,14 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
             ui.add_space(8.0);
             Frame::new()
-                .fill(SURFACE)
-                .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                .corner_radius(CornerRadius::same(10))
+                .fill(surface())
+                .stroke(Stroke::new(1.0_f32, border_soft()))
+                .corner_radius(CornerRadius::same(card_radius()))
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.set_width(center_w - 24.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("HOW IT WORKS").size(10.0).strong().color(MUTED).monospace());
+                        ui.label(RichText::new("HOW IT WORKS").size(10.0).strong().color(muted_fg()).monospace());
                         ui.label(note(ui, "Layers render top to bottom. Select toggles an LED in the active layer mask; Pen paints per-LED colour on top of every layer; Bucket fills the whole canvas; right-click erases. Push sends the composite as custom frames to the selected device: the Kraken V4 base and dongle accept them, keyboards and mice are skipped with the reason on screen."));
                     });
                 });
@@ -713,7 +713,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.add_space(4.0);
                         ui.label(label("LED MASK"));
                         if layer.locked {
-                            ui.label(RichText::new("Mask is locked. Unlock Lock mask to change it.").size(11.0).color(AMBER));
+                            ui.label(RichText::new("Mask is locked. Unlock Lock mask to change it.").size(11.0).color(amber()));
                         }
                         ui.add_enabled_ui(!layer.locked, |ui| {
                             ui.horizontal_wrapped(|ui| {

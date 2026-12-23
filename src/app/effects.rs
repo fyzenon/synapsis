@@ -14,17 +14,17 @@ fn chroma_strip(ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(10.0, 4.0);
         Frame::new()
-            .fill(ACCENT)
+            .fill(accent())
             .corner_radius(14)
             .inner_margin(Margin::symmetric(18, 6))
             .show(ui, |ui| {
-                ui.label(RichText::new("DASHBOARD").size(11.5).strong().color(DARK_TEXT));
+                ui.label(RichText::new("DASHBOARD").size(11.5).strong().color(on_accent()));
             });
-        ui.label(RichText::new("DEVICES & MODULES").size(11.5).strong().color(Color32::from_rgb(175, 175, 175)));
-        ui.label(RichText::new("CHROMA APPS").size(11.5).strong().color(Color32::from_rgb(175, 175, 175)));
+        ui.label(RichText::new("DEVICES & MODULES").size(11.5).strong().color(text_dim()));
+        ui.label(RichText::new("CHROMA APPS").size(11.5).strong().color(text_dim()));
     });
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, BORDER_SOFT);
+    ui.painter().rect_filled(rect, 0.0, border_soft());
     ui.add_space(8.0);
 }
 
@@ -81,7 +81,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     app.engine.stop_kraken_stream_for(pid, prev_path.as_deref(), "target device changed");
                 }
             }
-            ui.label(RichText::new("TARGET DEVICE").size(10.0).strong().color(MUTED));
+            ui.label(RichText::new("TARGET DEVICE").size(10.0).strong().color(muted_fg()));
         });
     });
     ui.add_space(8.0);
@@ -125,41 +125,41 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             let (rect, resp) = ui.allocate_exact_size(egui::vec2(card_w, 104.0), Sense::click());
                             let painter = ui.painter();
                             let bg = if selected {
-                                Color32::from_rgb(22, 38, 24)
+                                card_selected()
                             } else if resp.hovered() {
-                                Color32::from_rgb(26, 26, 26)
+                                soft_fill()
                             } else {
-                                Color32::from_rgb(16, 16, 16)
+                                input_bg()
                             };
-                            painter.rect_filled(rect, CornerRadius::same(6), bg);
+                            painter.rect_filled(rect, CornerRadius::same(soft_radius()), bg);
                             painter.rect_stroke(
                                 rect,
-                                CornerRadius::same(6),
-                                Stroke::new(if selected { 1.4 } else { 1.0_f32 }, if selected { ACCENT } else if resp.hovered() { Color32::from_rgb(70, 70, 70) } else { Color32::from_rgb(32, 32, 32) }),
+                                CornerRadius::same(soft_radius()),
+                                Stroke::new(if selected { 1.4 } else { 1.0_f32 }, if selected { accent() } else if resp.hovered() { border() } else { border() }),
                                 egui::StrokeKind::Inside,
                             );
                             let preview_fx = EffectSpec::preset(*kind);
                             let colors: Vec<Rgb> = (0..12).map(|z| render_effect(&preview_fx, z, 12, time)).collect();
                             // Round effect icon: dark disc with a ring of the effect colours.
                             let center = egui::pos2(rect.center().x, rect.top() + 32.0);
-                            painter.circle_filled(center, 21.0, Color32::from_rgb(8, 8, 8));
+                            painter.circle_filled(center, 21.0, input_bg());
                             let ring = colors.iter().find(|c| c[0] + c[1] + c[2] > 30).copied().unwrap_or([68, 214, 44]);
-                            painter.circle_stroke(center, 21.0, Stroke::new(2.0_f32, if selected { ACCENT } else { rgb_color(ring) }));
+                            painter.circle_stroke(center, 21.0, Stroke::new(2.0_f32, if selected { accent() } else { rgb_color(ring) }));
                             let inner = colors.get(4).copied().unwrap_or(ring);
                             painter.circle_filled(center, 9.0, Color32::from_rgba_unmultiplied(inner[0], inner[1], inner[2], 210));
                             // What makes the light on this target: Static is one direct frame; every
                             // animated effect, including Wave, is streamed by the app on the wired Kraken V4.
                             let k64_target = crate::driver::k64_pid_supported(spec.pid);
                             let (tag, tag_col) = if k64_target {
-                                if *kind == EffectKind::Static { ("DEVICE", CYAN) } else { ("APP STREAM", AMBER) }
+                                if *kind == EffectKind::Static { ("DEVICE", cyan()) } else { ("APP STREAM", amber()) }
                             } else if kind.is_software_rendered() {
-                                ("APP", AMBER)
+                                ("APP", amber())
                             } else {
-                                ("HARDWARE", CYAN)
+                                ("HARDWARE", cyan())
                             };
                             let label = kind.label().to_ascii_uppercase();
                             let label_chars = (((card_w - 10.0) / 6.2).floor() as usize).max(8);
-                            painter.text(egui::pos2(rect.center().x, rect.top() + 66.0), Align2::CENTER_CENTER, truncate(&label, label_chars), FontId::proportional(10.0), if selected { TEXT } else { Color32::from_rgb(200, 200, 200) });
+                            painter.text(egui::pos2(rect.center().x, rect.top() + 66.0), Align2::CENTER_CENTER, truncate(&label, label_chars), FontId::proportional(10.0), if selected { ink() } else { ink() });
                             painter.text(egui::pos2(rect.center().x, rect.top() + 84.0), Align2::CENTER_CENTER, tag, FontId::monospace(8.0), tag_col);
                             // Long taglines end with an ellipsis at narrow widths; hover shows the full text.
                             if resp.on_hover_text(format!("{} · {}", kind.label(), kind.tagline())).clicked() && !selected {
@@ -217,7 +217,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     mesh_preview(ui, spec.layout, &device_frame, egui::vec2(ui.available_width(), canvas_h));
                     ui.label(note(ui, &format!("Preview on {} · {} LEDs · {} zones", target_display, spec.mesh_zones(), spec.capabilities.zones)));
                     if let Some(status) = &stream_status {
-                        ui.label(RichText::new(status.as_str()).size(11.5).strong().color(ACCENT));
+                        ui.label(RichText::new(status.as_str()).size(11.5).strong().color(accent()));
                     }
                     ui.add_space(6.0);
                     divider(ui);
@@ -236,7 +236,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             if ui.color_edit_button_srgb(&mut p.color1).changed() {
                                 local_changed = true;
                             }
-                            ui.label(RichText::new(format!("#{:02X}{:02X}{:02X}", p.color1[0], p.color1[1], p.color1[2])).size(11.5).color(MUTED).monospace());
+                            ui.label(RichText::new(format!("#{:02X}{:02X}{:02X}", p.color1[0], p.color1[1], p.color1[2])).size(11.5).color(muted_fg()).monospace());
                         });
                     }
                     match kind {
@@ -384,28 +384,28 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             let d_set = app.data.settings_for_device_ref(&d.key, &d.spec).clone();
             let battery = app.device(&d.key).and_then(|r| r.battery);
             Frame::new()
-                .fill(Color32::from_rgb(16, 16, 16))
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 32)))
-                .corner_radius(CornerRadius::same(6))
+                .fill(input_bg())
+                .stroke(Stroke::new(1.0_f32, border()))
+                .corner_radius(CornerRadius::same(soft_radius()))
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         let (dot, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 4.0, ACCENT);
+                        ui.painter().circle_filled(dot.center(), 4.0, accent());
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(d_name.to_ascii_uppercase()).size(13.0).strong().color(TEXT));
-                            ui.label(RichText::new(format!("{} · {}% brightness", d_set.lighting.effect.kind.label(), d_set.lighting.brightness)).size(11.5).color(MUTED));
+                            ui.label(RichText::new(d_name.to_ascii_uppercase()).size(13.0).strong().color(ink()));
+                            ui.label(RichText::new(format!("{} · {}% brightness", d_set.lighting.effect.kind.label(), d_set.lighting.brightness)).size(11.5).color(muted_fg()));
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if secondary_button(ui, "Open device").clicked() {
                                 app.open_device(&d.key);
                             }
                             if let Some((pct, charging)) = battery {
-                                ui.label(RichText::new(format!("{pct}%{}", if charging { " · charging" } else { "" })).size(12.0).strong().color(if pct < 20 { RED } else { ACCENT }));
+                                ui.label(RichText::new(format!("{pct}%{}", if charging { " · charging" } else { "" })).size(12.0).strong().color(if pct < 20 { red() } else { accent() }));
                                 let (prect, _) = ui.allocate_exact_size(egui::vec2(22.0, 12.0), Sense::hover());
-                                ui.painter().rect_stroke(prect, CornerRadius::same(2), Stroke::new(1.0_f32, if pct < 20 { RED } else { ACCENT }), egui::StrokeKind::Inside);
-                                ui.painter().rect_filled(egui::Rect::from_min_size(prect.min + egui::vec2(2.0, 2.0), egui::vec2((prect.width() - 4.0) * pct as f32 / 100.0, prect.height() - 4.0)), 1.0, if pct < 20 { RED } else { ACCENT });
+                                ui.painter().rect_stroke(prect, CornerRadius::same(2), Stroke::new(1.0_f32, if pct < 20 { red() } else { accent() }), egui::StrokeKind::Inside);
+                                ui.painter().rect_filled(egui::Rect::from_min_size(prect.min + egui::vec2(2.0, 2.0), egui::vec2((prect.width() - 4.0) * pct as f32 / 100.0, prect.height() - 4.0)), 1.0, if pct < 20 { red() } else { accent() });
                             }
                         });
                     });
@@ -455,9 +455,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     if let Some(report) = app.chroma_sync_report.clone() {
         ui.add_space(12.0);
         Frame::new()
-            .fill(SURFACE)
-            .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(CornerRadius::same(12))
+            .fill(surface())
+            .stroke(Stroke::new(1.0_f32, border()))
+            .corner_radius(CornerRadius::same(card_radius()))
             .inner_margin(Margin::same(18))
             .show(ui, |ui| {
                 ui.label(h3("Last Chroma Sync"));

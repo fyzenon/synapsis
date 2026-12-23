@@ -807,7 +807,9 @@ pub struct SynapsisApp {
     /// thread settle, after which on-demand rendering idles at near-zero CPU on this driver.
     warmup_until: Instant,
     last_process_scan: Instant,
-    /// Round 23: the 2 s process + companion-app scan runs on a worker thread.
+    /// Last expensive companion-app scan (Razer apps + Chroma SDK modules).
+    last_companion_scan: Instant,
+    /// Background process and companion-app scan worker thread.
     bg_scan: bg_scan::BgScan,
     /// Live hotplug: Windows device-interface watch for HID attach/detach events.
     pub watcher: crate::driver::platform::DeviceWatcher,
@@ -833,6 +835,17 @@ pub struct SynapsisApp {
     /// window to close for real; a normal close button press hides to the tray instead.
     allow_exit: bool,
     pub start_hidden_startup: bool,
+    /// Context used to wake the UI from background events (update result, dongle probe).
+    wake_ctx: egui::Context,
+    /// Active theme choices and the resolved dark/light palette.
+    theme_applied_design: ThemeDesign,
+    theme_applied_color: ThemeColor,
+    theme_light: bool,
+    window_focused: bool,
+    /// True while the window is hidden in the tray (periodic scans pause, memory is trimmed).
+    hidden_in_tray: bool,
+    /// A --startup hidden launch trims the working set again after its warm-up frames end.
+    startup_trim_after_warmup: bool,
     /// Razer Synapse, Chroma and Cortex app processes detected by the read-only scan.
     pub razer_apps: Vec<crate::driver::platform::RazerAppProcess>,
     /// Signature of the Razer app list the user dismissed with Continue.
@@ -989,9 +1002,12 @@ pub fn visible_detail_tabs_with_probe(spec: &DeviceSpec, probe: Option<&driver::
 
 impl SynapsisApp {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, saved_window: Option<WindowState>) -> Self {
-        theme::setup(&cc.egui_ctx);
         let mut store = Store::new(data_dir);
         let data = store.load();
+        let theme_design = data.settings.theme_design;
+        let theme_color = data.settings.theme_color;
+        let theme_light = theme::resolve_light(theme_color);
+        theme::apply(&cc.egui_ctx, theme_design, theme_light);
         // `saved_window` is already clamped to the desktop by main.rs, so the startup log line
         // and the restored window geometry always agree.
         let window_state = saved_window.unwrap_or_default();
@@ -1009,6 +1025,15 @@ impl SynapsisApp {
                 format!("Synapsis v{} started, but live HID transport is not available on this OS. Launch: {launch_note}.", APP_VERSION),
             );
         }
+        engine.log(
+            LogLevel::Info,
+            format!(
+                "Theme: {} design, {} color ({} palette).",
+                theme_design.label(),
+                theme_color.label(),
+                if theme_light { "light" } else { "dark" }
+            ),
+        );
         // Keep the single HKCU Run entry current: it must pass --startup so a normal launch
         // never hides the window. Only the entry that already points at this exe is updated.
         match crate::tray::ensure_startup_flag(data.settings.start_with_windows) {
@@ -1039,7 +1064,7 @@ impl SynapsisApp {
         engine.rescan_interfaces();
         engine.describe_interfaces();
         engine.refresh_processes(&data);
-        let watcher = driver::platform::DeviceWatcher::start();
+        let watcher = driver::platform::DeviceWatcher::start_watching(cc.egui_ctx.clone());
         if watcher.is_armed() {
             engine.log(
                 LogLevel::Info,
@@ -1072,7 +1097,7 @@ impl SynapsisApp {
             .map(|p| p.id.clone())
             .unwrap_or_else(|| data.active_profile_id.clone());
 
-        let tray_rx = match crate::tray::spawn_tray() {
+        let tray_rx = match crate::tray::spawn_tray(cc.egui_ctx.clone()) {
             Ok(rx) => {
                 engine.log(LogLevel::Info, "Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).");
                 Some(rx)
@@ -1182,6 +1207,7 @@ impl SynapsisApp {
             last_input_at: Instant::now() - Duration::from_secs(10),
             warmup_until: Instant::now() + Duration::from_secs(STARTUP_WARMUP_SECS),
             last_process_scan: Instant::now(),
+            last_companion_scan: Instant::now(),
             bg_scan: bg_scan::BgScan::start(cc.egui_ctx.clone()),
             watcher,
             last_hid_fallback_scan: Instant::now(),
@@ -1208,6 +1234,13 @@ impl SynapsisApp {
             tray_rx,
             allow_exit: false,
             start_hidden_startup,
+            wake_ctx: cc.egui_ctx.clone(),
+            theme_applied_design: theme_design,
+            theme_applied_color: theme_color,
+            theme_light,
+            window_focused: false,
+            hidden_in_tray: start_hidden_startup,
+            startup_trim_after_warmup: start_hidden_startup,
             razer_apps: Vec::new(),
             razer_warning_dismissed_for: Vec::new(),
             chroma_apps: Vec::new(),
@@ -1268,6 +1301,92 @@ impl SynapsisApp {
 
     pub fn dirty(&mut self) {
         self.store.dirty = true;
+    }
+
+    /// Apply a Theme Design or Theme Color choice at once and save it.
+    pub fn set_theme_choice(&mut self, ctx: &egui::Context, design: Option<ThemeDesign>, color: Option<ThemeColor>) {
+        let mut new_design = self.data.settings.theme_design;
+        let mut new_color = self.data.settings.theme_color;
+        if let Some(d) = design {
+            new_design = d;
+        }
+        if let Some(c) = color {
+            new_color = c;
+        }
+        if new_design == self.theme_applied_design && new_color == self.theme_applied_color {
+            return;
+        }
+        self.data.settings.theme_design = new_design;
+        self.data.settings.theme_color = new_color;
+        self.theme_light = theme::resolve_light(new_color);
+        theme::apply(ctx, new_design, self.theme_light);
+        self.theme_applied_design = new_design;
+        self.theme_applied_color = new_color;
+        self.dirty();
+        let note = if new_color == ThemeColor::System {
+            format!("System follows the Windows app theme (now {})", if self.theme_light { "light" } else { "dark" })
+        } else {
+            format!("{} palette", if self.theme_light { "light" } else { "dark" })
+        };
+        self.engine.log(
+            LogLevel::Info,
+            format!("Theme: {} design, {} color selected ({}).", new_design.label(), new_color.label(), note),
+        );
+        self.ok(format!("Theme: {} design, {} color.", new_design.label(), new_color.label()));
+        ctx.request_repaint();
+    }
+
+    /// Pick up theme changes that came from a reset or a backup import.
+    fn sync_theme_from_data(&mut self, ctx: &egui::Context) {
+        let design = self.data.settings.theme_design;
+        let color = self.data.settings.theme_color;
+        if design == self.theme_applied_design && color == self.theme_applied_color {
+            return;
+        }
+        self.theme_applied_design = design;
+        self.theme_applied_color = color;
+        self.theme_light = theme::resolve_light(color);
+        theme::apply(ctx, design, self.theme_light);
+        self.engine.log(
+            LogLevel::Info,
+            format!(
+                "Theme: restored from saved data: {} design, {} color ({} palette).",
+                design.label(),
+                color.label(),
+                if self.theme_light { "light" } else { "dark" }
+            ),
+        );
+    }
+
+    /// Re-read the Windows app theme when the window regains focus and System color is active.
+    fn refresh_system_theme(&mut self, ctx: &egui::Context, focused: bool) {
+        let gained = focused && !self.window_focused;
+        self.window_focused = focused;
+        if gained && self.theme_applied_color == ThemeColor::System {
+            let light = theme::system_prefers_light();
+            if light != self.theme_light {
+                self.theme_light = light;
+                theme::apply(ctx, self.theme_applied_design, light);
+                self.engine.log(
+                    LogLevel::Info,
+                    format!("Theme: System color followed the Windows app theme (now {}).", if light { "light" } else { "dark" }),
+                );
+            }
+        }
+    }
+
+    /// Release unused working-set pages when the window hides to the tray. The process keeps
+    /// running and all state and HID paths stay ready; pages are loaded again on demand.
+    fn trim_working_set(&mut self) {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+            let ok = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) != 0 };
+            self.engine.log(
+                LogLevel::Info,
+                format!("Idle: trimmed the working set after hiding to the tray ({}).", if ok { "done" } else { "not available" }),
+            );
+        }
     }
 
     /// Short device name for connection notices: "Razer Kraken V4" -> "Kraken V4".
@@ -1394,7 +1513,9 @@ impl SynapsisApp {
             match event {
                 bg_scan::ScanEvent::Result(Ok(scan)) => {
                     self.engine.apply_detection(scan.names, scan.fullscreen, &self.data);
-                    self.apply_companion_apps(scan.razer, scan.chroma, false);
+                    if scan.companion {
+                        self.apply_companion_apps(scan.razer, scan.chroma, false);
+                    }
                     self.handle_auto_switch();
                 }
                 bg_scan::ScanEvent::Result(Err(msg)) => {
@@ -1900,10 +2021,13 @@ impl SynapsisApp {
         let (tx, rx) = mpsc::channel();
         self.update_rx = Some(rx);
         self.engine.log(LogLevel::Info, "Update check started.");
+        let wake = self.wake_ctx.clone();
         std::thread::spawn(move || {
             let result = crate::updater::perform_update();
             let restart = result.as_ref().map(|(_, r)| *r).unwrap_or(false);
             let _ = tx.send(crate::updater::UpdateMsg { manual, result, restart });
+            // Wake the UI at once so the result shows without a polling timer.
+            wake.request_repaint();
         });
     }
 
@@ -2502,6 +2626,7 @@ impl SynapsisApp {
             self.dongle_probe_rx = Some(rx);
             return;
         }
+        let wake = self.wake_ctx.clone();
         std::thread::Builder::new()
             .name("synapsis-hid-probe".into())
             .spawn(move || {
@@ -2518,6 +2643,7 @@ impl SynapsisApp {
                     }
                 };
                 let _ = tx.send((generation, state));
+                wake.request_repaint();
             })
             .ok();
         self.dongle_probe_rx = Some(rx);
@@ -4287,6 +4413,11 @@ impl SynapsisApp {
     // -----------------------------------------------------------------------
 
     fn capture_window_geometry(&mut self, ctx: &egui::Context) {
+        // While hidden in the tray (cloaked at startup or minimised) the window is not in its
+        // normal visible state, so its geometry and maximised flag must not overwrite the saved ones.
+        if self.hidden_in_tray {
+            return;
+        }
         let (outer, inner, maximized, minimized) = ctx.input(|i| {
             let v = i.viewport();
             (v.outer_rect, v.inner_rect, v.maximized, v.minimized)
@@ -4322,8 +4453,8 @@ impl SynapsisApp {
         let mut refresh = false;
         // Razer app bar (34 px, #050505): app tabs with a small glyph and green underline.
         TopBottomPanel::top("appbar")
-            .exact_height(34.0)
-            .frame(Frame::new().fill(TOPBAR).inner_margin(Margin::symmetric(12, 0)))
+            .exact_height(appbar_h())
+            .frame(Frame::new().fill(topbar()).inner_margin(Margin::symmetric(12, 0)))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
@@ -4342,20 +4473,20 @@ impl SynapsisApp {
                     tabs.push(("PERFORMANCE".into(), self.page == Page::Performance, Some(Page::Performance), None));
                     tabs.push(("SETTINGS".into(), self.page == Page::Settings, Some(Page::Settings), None));
                     for (text, selected, target, dev_key) in tabs {
-                        let fg = if selected { ACCENT } else { Color32::from_rgb(175, 175, 175) };
+                        let fg = if selected { tab_selected_text() } else { tab_text() };
                         let resp = ui.add(
                             Button::new(RichText::new(text.as_str()).size(12.0).strong().color(fg))
-                                .fill(Color32::TRANSPARENT)
+                                .fill(if selected { tab_selected_fill() } else { Color32::TRANSPARENT })
                                 .stroke(Stroke::NONE)
-                                .corner_radius(4)
-                                .min_size(egui::vec2(0.0, 30.0)),
+                                .corner_radius(CornerRadius::same(tab_radius()))
+                                .min_size(egui::vec2(0.0, (appbar_h() - 4.0).max(22.0))),
                         );
-                        if selected {
+                        if selected && tab_underline() > 0.0 {
                             let r = resp.rect;
                             ui.painter().rect_filled(
-                                egui::Rect::from_min_max(egui::pos2(r.left() + 8.0, r.bottom() - 2.0), egui::pos2(r.right() - 8.0, r.bottom())),
+                                egui::Rect::from_min_max(egui::pos2(r.left() + 8.0, r.bottom() - tab_underline()), egui::pos2(r.right() - 8.0, r.bottom())),
                                 0.0,
-                                ACCENT,
+                                accent(),
                             );
                         }
                         if resp.clicked() {
@@ -4369,7 +4500,7 @@ impl SynapsisApp {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let live = driver::platform::live_transport_supported();
-                        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { ACCENT } else { TEXT_DIM });
+                        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { accent() } else { text_dim() });
                         status_dot(
                             ui,
                             self.engine.game_running().is_none(),
@@ -4383,8 +4514,8 @@ impl SynapsisApp {
             });
         // Razer second header (42 px, #1c1c1c): back/forward/refresh, centred title, right icons.
         TopBottomPanel::top("headerbar")
-            .exact_height(42.0)
-            .frame(Frame::new().fill(Color32::from_rgb(28, 28, 28)).inner_margin(Margin::symmetric(12, 0)))
+            .exact_height(header_h())
+            .frame(Frame::new().fill(header()).inner_margin(Margin::symmetric(12, 0)))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
                 let title = match self.page {
@@ -4415,31 +4546,31 @@ impl SynapsisApp {
                     Align2::CENTER_CENTER,
                     title,
                     FontId::proportional(14.0),
-                    Color32::from_rgb(205, 205, 205),
+                    header_title(),
                 );
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 0.0);
                     // Back/forward history is not part of this build: plain grey labels, not
                     // clickable dead buttons.
                     for glyph in ["<", ">"] {
-                        ui.label(RichText::new(glyph).size(13.0).color(Color32::from_rgb(85, 85, 85)))
+                        ui.label(RichText::new(glyph).size(13.0).color(icon_dim()))
                             .on_hover_text("Back and forward history is not part of this build.");
                     }
-                    let rr = ui.add(Button::new(RichText::new("⟳").size(15.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0)));
+                    let rr = ui.add(Button::new(RichText::new("⟳").size(15.0).color(icon_color())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(CornerRadius::same(button_radius())).min_size(egui::vec2(28.0, 28.0)));
                     if rr.on_hover_text("Refresh device scan").clicked() {
                         refresh = true;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let initial = self.data.active_profile().name.chars().next().unwrap_or('S').to_ascii_uppercase();
                         let (ar, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
-                        ui.painter().circle_filled(ar.center(), 11.0, Color32::from_rgb(255, 122, 0));
+                        ui.painter().circle_filled(ar.center(), 11.0, avatar_color());
                         ui.painter().text(ar.center(), Align2::CENTER_CENTER, initial.to_string(), FontId::proportional(11.0), Color32::WHITE);
                         ui.add_space(2.0);
-                        let gear = ui.add(Button::new(RichText::new("⚙").size(15.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0)));
+                        let gear = ui.add(Button::new(RichText::new("⚙").size(15.0).color(icon_color())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(CornerRadius::same(button_radius())).min_size(egui::vec2(28.0, 28.0)));
                         if gear.on_hover_text("Settings").clicked() {
                             go = Some(Page::Settings);
                         }
-                        let apps = ui.add(Button::new(RichText::new("▦").size(14.0).color(Color32::from_rgb(190, 190, 190))).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(4).min_size(egui::vec2(28.0, 28.0)));
+                        let apps = ui.add(Button::new(RichText::new("▦").size(14.0).color(icon_color())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).corner_radius(CornerRadius::same(button_radius())).min_size(egui::vec2(28.0, 28.0)));
                         if apps.on_hover_text("Open Devices & Modules").clicked() {
                             go = Some(Page::Modules);
                         }
@@ -4465,20 +4596,20 @@ impl SynapsisApp {
         let open_device: Option<String> = None;
         let mut switch_profile: Option<String> = None;
         egui::SidePanel::left("sidebar")
-            .exact_width(230.0)
+            .exact_width(sidebar_w())
             .resizable(false)
-            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(10, 8)))
+            .frame(Frame::new().fill(sidebar()).inner_margin(Margin::symmetric(10, 8)))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 1.0);
                 ui.horizontal(|ui| {
                     draw_mark(ui, 24.0);
                     ui.vertical(|ui| {
                         ui.add_space(1.0);
-                        ui.label(RichText::new("SYNAPSIS").size(16.0).strong().color(TEXT));
+                        ui.label(RichText::new("SYNAPSIS").size(16.0).strong().color(ink()));
                     });
                 });
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().rect_filled(rect, 0.0, BORDER_SOFT);
+                ui.painter().rect_filled(rect, 0.0, border_soft());
                 ui.add_space(1.0);
 
                 // Grouped sidebar: section headings with their tabs indented below them.
@@ -4498,26 +4629,28 @@ impl SynapsisApp {
                             }
                             ui.horizontal(|ui| {
                                 ui.add_space(4.0);
-                                ui.label(RichText::new(*section).size(10.0).strong().color(MUTED));
+                                ui.label(RichText::new(*section).size(10.0).strong().color(muted_fg()));
                             });
                             for (page, label_text) in pages.iter() {
                                 let selected = self.page == *page;
-                                let fg = if selected { ACCENT } else { Color32::from_rgb(175, 175, 175) };
-                                let fill = if selected { Color32::from_rgb(30, 42, 27) } else { Color32::TRANSPARENT };
+                                let fg = if selected { accent() } else { tab_text() };
+                                let fill = if selected { sidebar_selected() } else { Color32::TRANSPARENT };
                                 ui.horizontal(|ui| {
                                     ui.add_space(12.0);
                                     // Fixed 21 px rows keep all 17 tabs visible at normal window height
                                     // while the 12 pt tab text stays unchanged.
                                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), Sense::click());
                                     if selected {
-                                        ui.painter().rect_filled(rect, 3.0, fill);
-                                        ui.painter().rect_filled(
-                                            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 3.0), egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0)),
-                                            0.0,
-                                            ACCENT,
-                                        );
+                                        ui.painter().rect_filled(rect, CornerRadius::same(nav_row_round()), fill);
+                                        if nav_bar_w() > 0.0 {
+                                            ui.painter().rect_filled(
+                                                egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 3.0), egui::pos2(rect.left() + nav_bar_w(), rect.bottom() - 3.0)),
+                                                0.0,
+                                                accent(),
+                                            );
+                                        }
                                     }
-                                    let text_color = if resp.hovered() && !selected { Color32::from_rgb(225, 225, 225) } else { fg };
+                                    let text_color = if resp.hovered() && !selected { sidebar_hover() } else { fg };
                                     ui.painter().text(
                                         egui::pos2(rect.left() + 10.0, rect.center().y),
                                         Align2::LEFT_CENTER,
@@ -4537,11 +4670,11 @@ impl SynapsisApp {
                 // bottom. Device rows, safety text and duplicate counts are left to the
                 // Dashboard, Devices page and status bar.
                 ui.add_space(4.0);
-                ui.label(RichText::new("PROFILE").size(10.5).strong().color(MUTED));
+                ui.label(RichText::new("PROFILE").size(10.5).strong().color(muted_fg()));
                 let old = self.data.active_profile_id.clone();
                 let mut sel = old.clone();
                 ComboBox::from_id_salt("side_profile")
-                    .selected_text(RichText::new(self.data.active_profile().name.clone()).size(13.0).color(TEXT))
+                    .selected_text(RichText::new(self.data.active_profile().name.clone()).size(13.0).color(ink()))
                     .width(ui.available_width() - 6.0)
                     .show_ui(ui, |ui| {
                         for p in &self.data.profiles {
@@ -4568,22 +4701,22 @@ impl SynapsisApp {
     fn render_statusbar(&mut self, ctx: &egui::Context) {
         TopBottomPanel::bottom("statusbar")
             .exact_height(26.0)
-            .frame(Frame::new().fill(TOPBAR).inner_margin(Margin::symmetric(16, 4)))
+            .frame(Frame::new().fill(topbar()).inner_margin(Margin::symmetric(16, 4)))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     let razer_ifaces = self.engine.interfaces.iter().filter(|i| i.vendor_id == 0x1532).count();
-                    ui.label(RichText::new(format!("READ-ONLY SCAN  {razer_ifaces} Razer HID interface(s)")).size(11.5).color(MUTED).monospace());
-                    ui.label(RichText::new("·").size(11.5).color(BORDER));
+                    ui.label(RichText::new(format!("READ-ONLY SCAN  {razer_ifaces} Razer HID interface(s)")).size(11.5).color(muted_fg()).monospace());
+                    ui.label(RichText::new("·").size(11.5).color(border()));
                     let save = if self.store.dirty {
                         "SAVING…".to_string()
                     } else {
                         "SAVED".to_string()
                     };
-                    ui.label(RichText::new(format!("AUTOSAVE  {save}")).size(11.5).color(MUTED).monospace());
+                    ui.label(RichText::new(format!("AUTOSAVE  {save}")).size(11.5).color(muted_fg()).monospace());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(format!("v{}", APP_VERSION)).size(11.5).color(MUTED).monospace());
-                        ui.label(RichText::new("·").size(11.5).color(BORDER));
-                        ui.label(RichText::new(self.store.dir.display().to_string()).size(11.5).color(MUTED).monospace());
+                        ui.label(RichText::new(format!("v{}", APP_VERSION)).size(11.5).color(muted_fg()).monospace());
+                        ui.label(RichText::new("·").size(11.5).color(border()));
+                        ui.label(RichText::new(self.store.dir.display().to_string()).size(11.5).color(muted_fg()).monospace());
                     });
                 });
             });
@@ -4600,24 +4733,24 @@ impl SynapsisApp {
             return;
         }
         let (color, tag) = match toast.kind {
-            ToastKind::Info => (CYAN, "INFO"),
-            ToastKind::Success => (ACCENT, "OK"),
-            ToastKind::Error => (RED, "ERROR"),
+            ToastKind::Info => (cyan(), "INFO"),
+            ToastKind::Success => (accent(), "OK"),
+            ToastKind::Error => (red(), "ERROR"),
         };
         egui::Area::new(Id::new("toast_area"))
             .order(Order::Foreground)
             .anchor(Align2::RIGHT_BOTTOM, [-22.0, -40.0])
             .show(ctx, |ui| {
                 Frame::new()
-                    .fill(Color32::from_rgb(18, 27, 41))
+                    .fill(toast_bg())
                     .stroke(Stroke::new(1.0_f32, color))
-                    .corner_radius(CornerRadius::same(10))
+                    .corner_radius(CornerRadius::same(card_radius()))
                     .inner_margin(Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.set_max_width(440.0);
                         ui.vertical(|ui| {
                             ui.label(RichText::new(tag).size(12.0).strong().color(color).monospace());
-                            ui.add(egui::Label::new(RichText::new(&toast.text).size(14.0).color(TEXT)).wrap());
+                            ui.add(egui::Label::new(RichText::new(&toast.text).size(14.0).color(ink())).wrap());
                         });
                     });
             });
@@ -4633,7 +4766,7 @@ impl SynapsisApp {
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
-                ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 200));
+                ui.painter().rect_filled(rect, 0.0, overlay_color());
             });
 
         if self.confirm_reset {
@@ -4644,13 +4777,13 @@ impl SynapsisApp {
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     Frame::new()
-                        .fill(SURFACE)
-                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(110, 40, 52)))
-                        .corner_radius(CornerRadius::same(14))
+                        .fill(surface())
+                        .stroke(Stroke::new(1.0_f32, danger_stroke()))
+                        .corner_radius(CornerRadius::same(card_radius().saturating_add(4)))
                         .inner_margin(Margin::same(22))
                         .show(ui, |ui| {
                             ui.set_width(460.0);
-                            ui.label(RichText::new("RESET APPLICATION DATA").size(10.5).strong().color(RED).monospace());
+                            ui.label(RichText::new("RESET APPLICATION DATA").size(10.5).strong().color(red()).monospace());
                             ui.label(h2("Return Synapsis to factory defaults?"));
                             ui.label(body(
                                 "This resets profiles, macros, Studio layers and linked games. A backup is written first to exports/pre-reset-backup.json. Razer files and drivers are never touched.",
@@ -4693,7 +4826,7 @@ impl SynapsisApp {
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 let (rect, _) = ui.allocate_exact_size(screen.size(), Sense::click());
-                ui.painter().rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(2, 4, 8, 210));
+                ui.painter().rect_filled(rect, 0.0, overlay_color());
             });
         let apps = self.razer_apps.clone();
         let labels: Vec<&str> = {
@@ -4714,20 +4847,20 @@ impl SynapsisApp {
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 Frame::new()
-                    .fill(SURFACE)
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(150, 110, 35)))
-                    .corner_radius(CornerRadius::same(14))
+                    .fill(surface())
+                    .stroke(Stroke::new(1.0_f32, amber()))
+                    .corner_radius(CornerRadius::same(card_radius().saturating_add(4)))
                     .inner_margin(Margin::same(22))
                     .show(ui, |ui| {
                         ui.set_width(560.0);
-                        ui.label(RichText::new("RAZER APPS RUNNING").size(10.5).strong().color(AMBER).monospace());
+                        ui.label(RichText::new("RAZER APPS RUNNING").size(10.5).strong().color(amber()).monospace());
                         ui.label(h2(format!("{} may interfere with Synapsis", labels.join(", "))));
                         ui.add_space(4.0);
                         ui.label(body(
                             "Razer Synapse, Razer Chroma or Razer Cortex can fight Synapsis for lighting, audio and device control. Synapsis has not closed or changed them. Choose what to do:"
                         ));
                         ui.add_space(6.0);
-                        ui.label(RichText::new(format!("Detected now: {}", listing.join(", "))).size(11.5).color(TEXT_DIM));
+                        ui.label(RichText::new(format!("Detected now: {}", listing.join(", "))).size(11.5).color(text_dim()));
                         ui.add_space(12.0);
                         ui.horizontal_wrapped(|ui| {
                             if primary_button(ui, "Continue").clicked() {
@@ -4786,12 +4919,12 @@ impl SynapsisApp {
 
     fn render_content(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(20, 14)))
+            .frame(Frame::new().fill(bg()).inner_margin(Margin::symmetric(content_margin_x() as i8, content_margin_y() as i8)))
             .show(ctx, |ui| {
                 // Razer centres its page content in a ~1220 px column on wide windows.
                 let avail = ui.available_width();
                 let avail_h = ui.available_height();
-                let width = avail.min(1220.0);
+                let width = avail.min(content_max());
                 let pad = ((avail - width) / 2.0).max(0.0);
                 ui.horizontal(|ui| {
                     ui.add_space(pad);
@@ -4821,7 +4954,7 @@ impl SynapsisApp {
                                     if lighting_page {
                                         banner(
                                             ui,
-                                            AMBER,
+                                            amber(),
                                             &format!("Lighting controlled by {} (Razer Chroma SDK)", app.name),
                                             &format!("{} is controlling the lighting now. Synapsis lighting controls are paused and shown grayed out. They come back as soon as the app stops.", app.name),
                                         );
@@ -4957,15 +5090,15 @@ fn draw_mark(ui: &mut egui::Ui, size: f32) {
     let painter = ui.painter();
     let c = rect.center();
     let r = size * 0.46;
-    painter.circle_filled(c, r, Color32::from_rgb(12, 12, 12));
-    painter.circle_stroke(c, r * 0.82, Stroke::new((size * 0.09).max(1.5), ACCENT));
+    painter.circle_filled(c, r, if light() { Color32::from_rgb(24, 26, 24) } else { input_bg() });
+    painter.circle_stroke(c, r * 0.82, Stroke::new((size * 0.09).max(1.5), accent()));
     let bar = (size * 0.07).max(1.5);
     for (dx, top, bottom) in [(-0.30, -0.20, 0.20), (0.0, -0.36, 0.36), (0.30, -0.15, 0.22)] {
         let x = c.x + dx * size;
         painter.rect_filled(
             egui::Rect::from_min_max(egui::pos2(x - bar / 2.0, c.y + top * size), egui::pos2(x + bar / 2.0, c.y + bottom * size)),
             CornerRadius::same(1),
-            ACCENT,
+            accent(),
         );
     }
 }
@@ -4977,7 +5110,6 @@ fn draw_logo(ui: &mut egui::Ui) {
 
 /// Frame pacing: 60 Hz while a stream or preview animation runs, 1 Hz when idle.
 const ACTIVE_FRAME_MS: u64 = 16;
-const IDLE_TICK_MS: u64 = 1000;
 /// Continuous startup frames let the AMD Vulkan driver worker settle (AMD issue #106).
 const STARTUP_WARMUP_SECS: u64 = 3;
 /// Live previews animate smoothly for this long after real pointer or keyboard input.
@@ -5026,6 +5158,11 @@ impl eframe::App for SynapsisApp {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame).as_secs_f32().min(2.0);
         self.last_frame = now;
+        // Theme: pick up System color changes when the window regains focus and changes that
+        // came from a backup import or a reset.
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        self.refresh_system_theme(ctx, focused);
+        self.sync_theme_from_data(ctx);
         // Round 21: drain recovery notices queued by guarded background threads (crash guard)
         // and show each one as a short notice. The app keeps running.
         for rec in crate::crash::take_recoveries() {
@@ -5039,18 +5176,31 @@ impl eframe::App for SynapsisApp {
                 crate::crash::short(&rec.message)
             ));
         }
-        // Start hidden: the viewport is created invisible, but some Windows backends show
-        // the first frame anyway; hide it once on the first update so the tray icon is the
-        // only visible sign until the user opens it.
+        // Start hidden: the window was created off screen with no taskbar button. Cloak it
+        // with DWM and move it to its saved position while cloaked: it stays paintable for the
+        // warm-up frames, idles at zero CPU, and never appears on screen until tray Open.
+        // (A hidden or early-minimised wgpu window on this driver spins one core at 100%.)
         if self.start_hidden_startup {
             self.start_hidden_startup = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.hidden_in_tray = true;
+            if crate::tray::hide_to_tray_startup() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(self.window_state.x, self.window_state.y)));
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            self.trim_working_set();
         }
         // Close button / Alt+F4: hide to tray instead of exiting. Only the tray menu's
         // Exit Synapsis (or an OS shutdown) sets allow_exit and closes the process for real.
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            // Keep the window minimised with no taskbar tab instead of hiding it: a hidden
+            // wgpu window spins at 100% CPU on this backend, a minimised one idles near zero.
+            if !crate::tray::hide_to_tray() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
+            self.hidden_in_tray = true;
+            self.engine.stop_kraken_stream("window hid in the tray");
             self.window_dirty = false;
             let _ = save_window_state(&self.store.dir, &self.window_state);
             let _ = self.store.save_now(&self.data);
@@ -5061,6 +5211,7 @@ impl eframe::App for SynapsisApp {
                     std::process::id(), self.window_state.width as i32, self.window_state.height as i32, self.window_state.x as i32, self.window_state.y as i32, self.window_state.maximized, self.page.key()
                 ),
             );
+            self.trim_working_set();
         }
         // Quiet startup update check: once per run, before the first frame is drawn.
         if !self.startup_update_started {
@@ -5068,7 +5219,7 @@ impl eframe::App for SynapsisApp {
             self.start_update_check(false);
         }
         self.poll_update_check(ctx);
-        // Tray icon events.
+        // Tray icon events. The tray thread wakes the UI with ctx.request_repaint().
         let tray_events: Vec<crate::tray::TrayEvent> = self.tray_rx.as_ref().map(|rx| {
             let mut out = Vec::new();
             while let Ok(ev) = rx.try_recv() { out.push(ev); }
@@ -5077,8 +5228,15 @@ impl eframe::App for SynapsisApp {
         for ev in tray_events {
             match ev {
                 crate::tray::TrayEvent::Open => {
+                    self.hidden_in_tray = false;
                     crate::tray::show_main_window();
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    if self.window_state.maximized {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                    }
+                    ctx.request_repaint();
+                    // Run fresh scans soon after the window comes back from the tray.
+                    self.last_process_scan = now - Duration::from_secs(60);
+                    self.last_companion_scan = now - Duration::from_secs(60);
                     self.engine.log(
                         LogLevel::Info,
                         format!("Tray: Open Synapsis selected (left/double click or menu); window restored to page '{}' ({}x{} at ({}, {}), maximised={}).", self.page.key(), self.window_state.width as i32, self.window_state.height as i32, self.window_state.x as i32, self.window_state.y as i32, self.window_state.maximized),
@@ -5096,10 +5254,9 @@ impl eframe::App for SynapsisApp {
                 }
             }
         }
-        // Idle cost: full-rate preview animation runs while a stream or macro preview is active
-        // or for a short boost after real pointer or keyboard input. Otherwise the UI repaints at
-        // 1 Hz for process, hotplug and dongle-link checks; previews still advance on that tick,
-        // so idle CPU stays near zero without freezing them.
+        // Full-rate preview animation runs only while a stream, macro preview or startup warm-up
+        // is active, or for a short boost after real input while the window is shown. Everything
+        // else is event driven and schedules a wake-up only for a real due time below.
         let input_active = ctx.input(|i| {
             i.pointer.any_down()
                 || i.pointer.is_moving()
@@ -5120,13 +5277,28 @@ impl eframe::App for SynapsisApp {
         // Round 22: the visualizer is NOT in `animating`; it schedules its own
         // 40 ms repaint in `visualizer::tick`, so the UI no longer repaints at 60 fps.
         let animating = now < self.warmup_until
+            || (!self.hidden_in_tray && now.duration_since(self.last_input_at) < Duration::from_millis(INPUT_BOOST_MS))
             || self.engine.kraken_stream_active()
-            || self.macro_play_started.is_some()
-            || now.duration_since(self.last_input_at) < Duration::from_millis(INPUT_BOOST_MS);
+            || self.macro_play_started.is_some();
         self.anim_time += elapsed;
-        if now.duration_since(self.last_process_scan) >= Duration::from_secs(2) {
-            self.last_process_scan = now;
-            self.bg_scan.request();
+        // Background scans: a cheap process scan every 3 s (game detection, auto-switch rules)
+        // and the expensive Razer + Chroma SDK app scan every 12 s. Both pause while hidden in
+        // the tray and resume as soon as the window opens.
+        const PROCESS_SCAN_SECS: u64 = 3;
+        const COMPANION_SCAN_SECS: u64 = 12;
+        if !self.hidden_in_tray {
+            let companion_due = now.duration_since(self.last_companion_scan) >= Duration::from_secs(COMPANION_SCAN_SECS);
+            let process_due = now.duration_since(self.last_process_scan) >= Duration::from_secs(PROCESS_SCAN_SECS);
+            if companion_due && !self.bg_scan.in_flight() {
+                if self.bg_scan.request(true) {
+                    self.last_companion_scan = now;
+                    self.last_process_scan = now;
+                }
+            } else if process_due && !self.bg_scan.in_flight() {
+                if self.bg_scan.request(false) {
+                    self.last_process_scan = now;
+                }
+            }
         }
         self.poll_bg_scan();
         if self.watcher.take_change() {
@@ -5142,7 +5314,7 @@ impl eframe::App for SynapsisApp {
                 self.err(format!("HID hotplug error recovered: {}. The app keeps running.", crate::crash::short(&msg)));
             }
         }
-        if !self.watcher.is_armed() && now.duration_since(self.last_hid_fallback_scan) >= Duration::from_secs(5) {
+        if !self.watcher.is_armed() && !self.hidden_in_tray && now.duration_since(self.last_hid_fallback_scan) >= Duration::from_secs(5) {
             self.last_hid_fallback_scan = now;
             if let Err(msg) = crate::crash::guard("HID hotplug refresh", || {
                 self.hotplug_refresh("periodic re-scan");
@@ -5207,10 +5379,11 @@ impl eframe::App for SynapsisApp {
             self.err(format!("HID stream error recovered; the stream was stopped. ({})", crate::crash::short(&msg)));
         }
         let dongle_present = self.devices.iter().any(|d| d.origin == DeviceOrigin::Detected && d.spec.pid == 0x056C && !d.interfaces.is_empty());
-        if dongle_present && now.duration_since(self.last_dongle_check) >= Duration::from_secs(10) {
+        if dongle_present && !self.hidden_in_tray && self.dongle_probe_rx.is_none() && now.duration_since(self.last_dongle_check) >= Duration::from_secs(10) {
             self.start_dongle_link_probe();
         }
         // Round 16 game clipping: replay buffer arming, hotkeys and notices.
+        let mut clip_repaint: Option<Duration> = None;
         {
             let clip_cfg = self.data.settings.clips.clone();
             let ffmpeg = crate::clipper::find_ffmpeg();
@@ -5249,18 +5422,23 @@ impl eframe::App for SynapsisApp {
                     }
                 }
             }
-            // Hotkeys and game arming are polled; keep a light 120 ms tick so a short
-            // key press is never missed while the window is in the background.
-            ctx.request_repaint_after(Duration::from_millis(120));
+            // Poll rates match what the work needs: 120 ms only while the buffer, a recording or
+            // an extra global shortcut is active; otherwise 250 ms for the manual clip hotkeys,
+            // and nothing at all while the window is hidden in the tray.
+            if !self.hidden_in_tray {
+                let shortcuts_active = !self.data.settings.global_shortcuts.is_empty();
+                let capture_active = clip_cfg.buffer_enabled || self.clipper.is_buffering() || self.clipper.is_recording();
+                if capture_active || shortcuts_active {
+                    clip_repaint = Some(Duration::from_millis(120));
+                } else if ffmpeg.is_some() {
+                    clip_repaint = Some(Duration::from_millis(250));
+                }
+            }
         }
         self.store.maybe_autosave(&self.data);
         self.handle_input(ctx);
         // Coalesced auto-apply of changed settings (leading and trailing write per device).
         self.poll_auto_apply(now);
-        // Keep a wake-up while a trailing auto-apply write is pending.
-        if !self.auto_due.is_empty() {
-            ctx.request_repaint_after(Duration::from_millis(60));
-        }
         // Auto-push the Studio composite frame when it changes and the target can take frames.
         poll_studio_auto(self, now);
 
@@ -5280,9 +5458,63 @@ impl eframe::App for SynapsisApp {
             }
         }
 
-        let interval = if animating { ACTIVE_FRAME_MS } else { IDLE_TICK_MS };
-        ctx.request_repaint_after(Duration::from_millis(interval));
+        if animating {
+            ctx.request_repaint_after(Duration::from_millis(ACTIVE_FRAME_MS));
+            return;
+        }
+        if self.startup_trim_after_warmup {
+            self.startup_trim_after_warmup = false;
+            if self.hidden_in_tray {
+                self.trim_working_set();
+            }
+        }
+        // Event-driven idle: wake only for the next real due time. No fixed 1 Hz tick and no
+        // background timer when nothing is due.
+        let mut wake: Option<Duration> = None;
+        let mut need = |d: Duration| {
+            wake = Some(wake.map_or(d, |w| w.min(d)));
+        };
+        if let Some(toast) = &self.toast {
+            need(Duration::from_secs(5).saturating_sub(toast.at.elapsed()).max(Duration::from_millis(1)));
+        }
+        if let Some(d) = clip_repaint {
+            need(d);
+        }
+        if !self.auto_due.is_empty() {
+            need(Duration::from_millis(60));
+        }
+        if self.window_dirty {
+            need(Duration::from_millis(800).saturating_sub(now.duration_since(self.window_last_save)).max(Duration::from_millis(1)));
+        }
+        if self.store.dirty {
+            if let Some(last) = self.store.last_saved {
+                need(Duration::from_millis(900).saturating_sub(last.elapsed()).max(Duration::from_millis(1)));
+            } else {
+                need(Duration::from_millis(1));
+            }
+        }
+        if !self.hidden_in_tray {
+            if !self.bg_scan.in_flight() {
+                let next_proc = Duration::from_secs(PROCESS_SCAN_SECS).saturating_sub(now.duration_since(self.last_process_scan));
+                let next_comp = Duration::from_secs(COMPANION_SCAN_SECS).saturating_sub(now.duration_since(self.last_companion_scan));
+                need(next_proc.min(next_comp).max(Duration::from_millis(1)));
+            }
+            if dongle_present && self.dongle_probe_rx.is_none() {
+                need(Duration::from_secs(10).saturating_sub(now.duration_since(self.last_dongle_check)).max(Duration::from_millis(1)));
+            }
+            if !self.watcher.is_armed() {
+                need(Duration::from_secs(5).saturating_sub(now.duration_since(self.last_hid_fallback_scan)).max(Duration::from_millis(1)));
+            }
+        }
+        if let Some(d) = wake {
+            ctx.request_repaint_after(d.max(Duration::from_millis(1)));
+        } else {
+            // Always keep one long wake scheduled. With no repaint deadline at all, the wgpu
+            // event loop on Windows spins a core at 100% while a window is not minimised.
+            ctx.request_repaint_after(Duration::from_secs(3600));
+        }
     }
+
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Close every live path before the process ends: stop the Kraken frame stream, close the

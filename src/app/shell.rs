@@ -197,7 +197,7 @@ pub fn modules(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     if secondary_button(ui, "Open").clicked() {
                         go = Some(page);
                     }
-                    badge(ui, "INSTALLED", ACCENT);
+                    badge(ui, "INSTALLED", accent());
                 });
             });
             ui.add_space(4.0);
@@ -264,7 +264,7 @@ pub fn shortcuts(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         }
         for (i, sc) in list.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Shortcut {}", i + 1)).size(12.5).strong().color(TEXT));
+                ui.label(RichText::new(format!("Shortcut {}", i + 1)).size(12.5).strong().color(ink()));
                 if ui.checkbox(&mut sc.ctrl, "Ctrl").changed() {
                     changed = true;
                 }

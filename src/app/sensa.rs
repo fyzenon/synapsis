@@ -64,7 +64,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 let mut on = false;
                 razer_toggle(ui, &mut on, "Dynamic haptics on");
             });
-            ui.label(RichText::new("Disabled: no Sensa HD device with a confirmed haptics command is detected.").size(11.0).color(AMBER));
+            ui.label(RichText::new("Disabled: no Sensa HD device with a confirmed haptics command is detected.").size(11.0).color(amber()));
             ui.add_space(4.0);
             ui.add_enabled_ui(false, |ui| {
                 for src in [HapticSource::SensaGames, HapticSource::AudioToHaptics] {
@@ -88,7 +88,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 ui.label(label("SENSITIVITY"));
                 razer_slider(ui, &mut sens, 0.0, 100.0, ui.available_width().min(260.0), "LOW", "HIGH", 0);
             });
-            ui.label(RichText::new("Disabled: no Sensa HD device with a confirmed haptics command is detected.").size(11.0).color(AMBER));
+            ui.label(RichText::new("Disabled: no Sensa HD device with a confirmed haptics command is detected.").size(11.0).color(amber()));
             ui.add_space(4.0);
             ui.label(note(ui, "In Razer Synapse these sliders send haptics commands to a Sensa HD device. Synapsis sends nothing here and never fakes a success."));
         });

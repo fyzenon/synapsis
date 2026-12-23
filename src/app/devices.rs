@@ -13,59 +13,59 @@ use crate::driver::{self, LogLevel};
 fn cap_badges(caps: &Capabilities) -> Vec<(&'static str, Color32)> {
     let mut v = Vec::new();
     if caps.per_key {
-        v.push(("PER-KEY", CYAN));
+        v.push(("PER-KEY", cyan()));
     }
     if caps.dpi {
-        v.push(("DPI", ACCENT));
+        v.push(("DPI", accent()));
     }
     if caps.remap {
-        v.push(("REMAP", PURPLE));
+        v.push(("REMAP", purple()));
     }
     if !caps.polling_rates.is_empty() {
-        v.push(("POLLING", CYAN));
+        v.push(("POLLING", cyan()));
     }
     if caps.wireless {
-        v.push(("WIRELESS", AMBER));
+        v.push(("WIRELESS", amber()));
     }
     if caps.audio {
-        v.push(("AUDIO", MAGENTA));
+        v.push(("AUDIO", magenta()));
     }
     if caps.spatial_audio {
-        v.push(("SPATIAL", MAGENTA));
+        v.push(("SPATIAL", magenta()));
     }
     if caps.haptics {
-        v.push(("SENSA HD", MAGENTA));
+        v.push(("SENSA HD", magenta()));
     }
     if caps.rapid_trigger {
-        v.push(("RAPID TRIGGER", AMBER));
+        v.push(("RAPID TRIGGER", amber()));
     }
     if caps.analog {
-        v.push(("ANALOG", AMBER));
+        v.push(("ANALOG", amber()));
     }
     if caps.battery {
-        v.push(("BATTERY", ACCENT));
+        v.push(("BATTERY", accent()));
     }
     if caps.microphone {
-        v.push(("MIC", MAGENTA));
+        v.push(("MIC", magenta()));
     }
     if caps.scroll_wheel {
-        v.push(("SCROLL WHEEL", TEXT_DIM));
+        v.push(("SCROLL WHEEL", text_dim()));
     }
     if caps.calibration {
-        v.push(("CALIBRATION", TEXT_DIM));
+        v.push(("CALIBRATION", text_dim()));
     }
     if caps.hypershift {
-        v.push(("HYPERSHIFT", PURPLE));
+        v.push(("HYPERSHIFT", purple()));
     }
     if caps.game_mode {
-        v.push(("GAME MODE", TEXT_DIM));
+        v.push(("GAME MODE", text_dim()));
     }
     v
 }
 
 fn origin_label(origin: DeviceOrigin) -> (&'static str, Color32) {
     match origin {
-        DeviceOrigin::Detected => ("DETECTED", ACCENT),
+        DeviceOrigin::Detected => ("DETECTED", accent()),
     }
 }
 
@@ -101,9 +101,9 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         for tab in [DevicesTab::Mine, DevicesTab::Catalog] {
             let selected = app.devices_tab == tab;
             let (fill, stroke, fg) = if selected {
-                (ACCENT, Stroke::NONE, DARK_TEXT)
+                (accent(), Stroke::NONE, on_accent())
             } else {
-                (Color32::TRANSPARENT, Stroke::NONE, Color32::from_rgb(175, 175, 175))
+                (Color32::TRANSPARENT, Stroke::NONE, text_dim())
             };
             let label_text = match tab {
                 DevicesTab::Mine => format!("{}  ({})", tab.label().to_ascii_uppercase(), app.listed_devices().len()),
@@ -125,7 +125,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             if detected == 0 {
                 banner(
                     ui,
-                    AMBER,
+                    amber(),
                     "No supported device found.",
                     "Connect a Razer, Logitech or RedDragon device, then press Rescan HID. The scan is read-only.",
                 );
@@ -162,23 +162,23 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.vertical(|ui|                         {
                             ui.set_width(card_w);
                         Frame::new()
-                            .fill(SURFACE)
-                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 32)))
-                            .corner_radius(CornerRadius::same(6))
+                            .fill(surface())
+                            .stroke(Stroke::new(1.0_f32, border()))
+                            .corner_radius(CornerRadius::same(soft_radius()))
                             .inner_margin(Margin::same(20))
                             .show(ui, |ui| {
                                 ui.set_width(card_w - 32.0);
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(&display_name).size(15.0).strong().color(TEXT));
+                                    ui.label(RichText::new(&display_name).size(15.0).strong().color(ink()));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         badge(ui, label, col);
                                     });
                                 });
                                 ui.horizontal(|ui| {
-                                    tiny_tag(ui, spec.pid_label().as_str(), CYAN);
-                                    ui.label(RichText::new(format!("· {} · {}", spec.category.label(), settings.lighting.effect.kind.label())).size(11.5).color(MUTED));
+                                    tiny_tag(ui, spec.pid_label().as_str(), cyan());
+                                    ui.label(RichText::new(format!("· {} · {}", spec.category.label(), settings.lighting.effect.kind.label())).size(11.5).color(muted_fg()));
                                     if let Some((pct, charging)) = dev.battery {
-                                        ui.label(RichText::new(format!("· battery {pct}%{}", if charging { "  +" } else { "" })).size(11.5).color(AMBER));
+                                        ui.label(RichText::new(format!("· battery {pct}%{}", if charging { "  +" } else { "" })).size(11.5).color(amber()));
                                     }
                                 });
                                 ui.add_space(4.0);
@@ -203,7 +203,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         let zones = spec.mesh_zones();
                                         let iface_note = format!("{zones} zones · {} HID path(s)", dev.interfaces.len());
-                                        ui.label(RichText::new(iface_note).size(10.5).color(MUTED));
+                                        ui.label(RichText::new(iface_note).size(10.5).color(muted_fg()));
                                     });
                                 });
                             });
@@ -216,18 +216,18 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         DevicesTab::Catalog => {
             let mut search = app.catalog_search.clone();
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("SEARCH").size(10.0).strong().color(MUTED));
+                ui.label(RichText::new("SEARCH").size(10.0).strong().color(muted_fg()));
                 if ui.add(egui::TextEdit::singleline(&mut search).hint_text("Name or PID, e.g. Basilisk or 028D").desired_width(320.0)).changed() {
                     app.catalog_search = search.clone();
                 }
-                ui.label(RichText::new("·").size(12.0).color(BORDER));
+                ui.label(RichText::new("·").size(12.0).color(border()));
                 let mut cat = app.catalog_category;
-                if ui.add(egui::Button::new(RichText::new("All").size(12.0).color(if cat.is_none() { ACCENT } else { TEXT_DIM })).fill(if cat.is_none() { Color32::from_rgb(17, 45, 34) } else { SURFACE_2 }).stroke(Stroke::new(1.0_f32, if cat.is_none() { ACCENT } else { BORDER })).corner_radius(7)).clicked() {
+                if ui.add(egui::Button::new(RichText::new("All").size(12.0).color(if cat.is_none() { accent() } else { text_dim() })).fill(if cat.is_none() { card_selected() } else { surface_2() }).stroke(Stroke::new(1.0_f32, if cat.is_none() { accent() } else { border() })).corner_radius(7)).clicked() {
                     app.catalog_category = None;
                 }
                 for c in DeviceCategory::all() {
                     let selected = cat == Some(c);
-                    if ui.add(egui::Button::new(RichText::new(c.label()).size(12.0).color(if selected { ACCENT } else { TEXT_DIM })).fill(if selected { Color32::from_rgb(17, 45, 34) } else { SURFACE_2 }).stroke(Stroke::new(1.0_f32, if selected { ACCENT } else { BORDER })).corner_radius(7)).clicked() {
+                    if ui.add(egui::Button::new(RichText::new(c.label()).size(12.0).color(if selected { accent() } else { text_dim() })).fill(if selected { card_selected() } else { surface_2() }).stroke(Stroke::new(1.0_f32, if selected { accent() } else { border() })).corner_radius(7)).clicked() {
                         cat = Some(c);
                         app.catalog_category = Some(c);
                     }
@@ -239,7 +239,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.label(note(ui, &format!("{} model(s) found. Catalog facts are read-only reference; a model appears in My Devices when the HID scan finds it.", results.len())));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    badge(ui, "CATALOG FACTS · OPENRAZER TABLES + RAZER MANIFEST", MUTED);
+                    badge(ui, "CATALOG FACTS · OPENRAZER TABLES + RAZER MANIFEST", muted_fg());
                 });
             });
             ui.add_space(6.0);
@@ -264,21 +264,21 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.vertical(|ui| {
                             ui.set_width(card_w);
                         Frame::new()
-                            .fill(SURFACE)
-                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 32)))
-                            .corner_radius(CornerRadius::same(6))
+                            .fill(surface())
+                            .stroke(Stroke::new(1.0_f32, border()))
+                            .corner_radius(CornerRadius::same(soft_radius()))
                             .inner_margin(Margin::symmetric(14, 10))
                             .show(ui, |ui| {
                                 ui.set_width(card_w - 24.0);
                                 ui.horizontal(|ui| {
-                                    badge(ui, cat.tag(), CYAN);
+                                    badge(ui, cat.tag(), cyan());
                                     ui.vertical(|ui| {
-                                        ui.add(egui::Label::new(RichText::new(name).size(12.5).strong().color(TEXT)).truncate());
-                                        ui.label(RichText::new(format!("{} · 0x{:04X}", cat.label(), pid)).size(10.5).color(MUTED).monospace());
+                                        ui.add(egui::Label::new(RichText::new(name).size(12.5).strong().color(ink())).truncate());
+                                        ui.label(RichText::new(format!("{} · 0x{:04X}", cat.label(), pid)).size(10.5).color(muted_fg()).monospace());
                                     });
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         if *already {
-                                            badge(ui, "IN MY DEVICES", MUTED);
+                                            badge(ui, "IN MY DEVICES", muted_fg());
                                         }
                                     });
                                 });
@@ -360,19 +360,19 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         }
         ui.add_space(6.0);
         ui.vertical(|ui| {
-            ui.label(RichText::new(format!("DEVICES / {}", spec.category.label().to_ascii_uppercase())).size(10.0).strong().color(ACCENT));
+            ui.label(RichText::new(format!("DEVICES / {}", spec.category.label().to_ascii_uppercase())).size(10.0).strong().color(accent()));
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&header_name).size(24.0).strong().color(TEXT));
+                ui.label(RichText::new(&header_name).size(24.0).strong().color(ink()));
                 let (ol, oc) = origin_label(dev.origin);
                 badge(ui, ol, oc);
                 if spec.category.is_audio() {
                     if app.data.settings.audio_guard {
-                        badge(ui, "AUDIO GUARD ON", AMBER);
+                        badge(ui, "AUDIO GUARD ON", amber());
                     } else {
-                        badge(ui, "AUDIO DEVICE", CYAN);
+                        badge(ui, "AUDIO DEVICE", cyan());
                     }
                 } else {
-                    badge(ui, spec.category.tag(), CYAN);
+                    badge(ui, spec.category.tag(), cyan());
                 }
             });
             ui.label(body(format!("{} · {} LED layout · {} zones · {}", spec.pid_label(), spec.layout.label(), spec.mesh_zones(), spec.catalog_source)));
@@ -404,9 +404,9 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             None => format!("#{} · {}", i + 1, short_path(path)),
         }).collect();
         Frame::new()
-            .fill(SURFACE)
-            .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-            .corner_radius(CornerRadius::same(6))
+            .fill(surface())
+            .stroke(Stroke::new(1.0_f32, border_soft()))
+            .corner_radius(CornerRadius::same(soft_radius()))
             .inner_margin(Margin::symmetric(12, 7))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -435,9 +435,9 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let settings_preview = app.data.settings_for_device_ref(&key, &spec);
     let colors = quick_frame(&spec, &settings_preview.lighting.effect, settings_preview.lighting.brightness, app.anim_time);
     Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(CornerRadius::same(6))
+        .fill(surface())
+        .stroke(Stroke::new(1.0_f32, border()))
+        .corner_radius(CornerRadius::same(soft_radius()))
         .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -465,7 +465,7 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     });
                     ui.add_space(4.0);
                     let active = &settings_preview.lighting;
-                    ui.label(RichText::new(format!("{} · {}% brightness", active.effect.kind.label(), active.brightness)).size(13.0).strong().color(TEXT));
+                    ui.label(RichText::new(format!("{} · {}% brightness", active.effect.kind.label(), active.brightness)).size(13.0).strong().color(ink()));
                     let dpi = settings_preview.performance.dpi_stages.get(settings_preview.performance.active_dpi_stage).copied().unwrap_or(1600);
                     ui.label(body(format!(
                         "{}{}{}",
@@ -474,14 +474,14 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         format!("{} control(s) mapped", settings_preview.controls.len())
                     )));
                     ui.horizontal_wrapped(|ui| {
-                        badge(ui, "UNTESTED ON HARDWARE", AMBER);
+                        badge(ui, "UNTESTED ON HARDWARE", amber());
                         ui.label(note(ui, "90-byte protocol from public OpenRazer facts. Only the Kraken V4 is tested live on this PC."));
                     });
                     if let Some(fw) = dev.firmware {
                         ui.label(note(ui, &format!("Firmware {}.{}.{}.{} · serial {}", fw.0, fw.1, fw.2, fw.3, dev.serial.clone().unwrap_or_default())));
                     }
                     if let Some((pct, charging)) = dev.battery {
-                        ui.label(RichText::new(format!("Battery {pct}%{}", if charging { " · charging" } else { "" })).size(12.5).strong().color(if pct < 20 { RED } else { ACCENT }));
+                        ui.label(RichText::new(format!("Battery {pct}%{}", if charging { " · charging" } else { "" })).size(12.5).strong().color(if pct < 20 { red() } else { accent() }));
                     }
                     ui.label(note(ui, &format!("Detected device · {} HID collection(s) · TX ID 0x{:02X}", dev.interfaces.len(), app.engine.tx_for(spec.pid))));
                 });
@@ -499,7 +499,7 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
         for tab in visible_tabs {
             let selected = app.device_tab == tab;
-            let (fill, fg) = if selected { (ACCENT, DARK_TEXT) } else { (Color32::TRANSPARENT, Color32::from_rgb(175, 175, 175)) };
+            let (fill, fg) = if selected { (accent(), on_accent()) } else { (Color32::TRANSPARENT, text_dim()) };
             if ui
                 .add(
                     egui::Button::new(RichText::new(tab.label().to_ascii_uppercase()).size(11.0).strong().color(fg))
@@ -563,9 +563,9 @@ fn finish_detail_actions(app: &mut SynapsisApp, key: &str, query: bool, battery_
 /// Razer-style outline pill (green outline + green text when selected, dark pill otherwise).
 fn razer_outline_pill(ui: &mut egui::Ui, text: &str, selected: bool, min_w: f32) -> Response {
     let (fill, stroke, fg) = if selected {
-        (Color32::from_rgb(22, 38, 20), Stroke::new(1.2_f32, ACCENT), ACCENT)
+        (card_selected(), Stroke::new(1.2_f32, accent()), accent())
     } else {
-        (Color32::from_rgb(30, 30, 30), Stroke::new(1.0_f32, Color32::from_rgb(58, 58, 58)), TEXT_DIM)
+        (soft_fill(), Stroke::new(1.0_f32, border()), text_dim())
     };
     ui.add(
                         Button::new(RichText::new(text.to_ascii_uppercase()).size(12.0).strong().color(fg))
@@ -595,9 +595,9 @@ fn razer_choice<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: 
 /// Razer-style selectable option box (GAME / MOVIE / MUSIC / CUSTOM etc.).
 fn razer_option_box(ui: &mut egui::Ui, text: &str, selected: bool, width: f32) -> Response {
     let (fill, stroke, fg) = if selected {
-        (Color32::from_rgb(22, 38, 20), Stroke::new(1.2_f32, ACCENT), ACCENT)
+        (card_selected(), Stroke::new(1.2_f32, accent()), accent())
     } else {
-        (Color32::from_rgb(26, 26, 26), Stroke::new(1.0_f32, Color32::from_rgb(52, 52, 52)), TEXT_DIM)
+        (soft_fill(), Stroke::new(1.0_f32, border()), text_dim())
     };
     ui.add(
                         Button::new(RichText::new(text.to_ascii_uppercase()).size(12.0).strong().color(fg))
@@ -666,18 +666,18 @@ fn kraken_detail_ui(
         let left_resp = ui.allocate_ui_with_layout(Vec2::new(left_w, 34.0), Layout::left_to_right(Align::Center), |ui| {
             let (mark, _) = ui.allocate_exact_size(Vec2::new(26.0, 26.0), Sense::hover());
             let c = mark.center();
-            ui.painter().circle_filled(c, 12.0, Color32::from_rgb(35, 35, 35));
-            ui.painter().circle_stroke(c, 11.0, Stroke::new(1.5_f32, ACCENT));
+            ui.painter().circle_filled(c, 12.0, soft_fill());
+            ui.painter().circle_stroke(c, 11.0, Stroke::new(1.5_f32, accent()));
             let initial = profile_name.chars().next().unwrap_or('D').to_ascii_uppercase().to_string();
-            ui.painter().text(c, Align2::CENTER_CENTER, initial, egui::FontId::proportional(11.0), TEXT);
-            ui.label(RichText::new(&profile_name).size(12.5).strong().color(TEXT));
+            ui.painter().text(c, Align2::CENTER_CENTER, initial, egui::FontId::proportional(11.0), ink());
+            ui.label(RichText::new(&profile_name).size(12.5).strong().color(ink()));
             // Small drawn chevron, as in the Razer profile dropdown.
             let (chev, _) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), Sense::hover());
             let p = ui.painter();
             let m = chev.center();
-            p.line_segment([egui::pos2(m.x - 3.5, m.y - 1.5), egui::pos2(m.x, m.y + 2.0)], Stroke::new(1.4_f32, MUTED));
-            p.line_segment([egui::pos2(m.x, m.y + 2.0), egui::pos2(m.x + 3.5, m.y - 1.5)], Stroke::new(1.4_f32, MUTED));
-            ui.label(RichText::new("...").size(12.0).color(MUTED));
+            p.line_segment([egui::pos2(m.x - 3.5, m.y - 1.5), egui::pos2(m.x, m.y + 2.0)], Stroke::new(1.4_f32, muted_fg()));
+            p.line_segment([egui::pos2(m.x, m.y + 2.0), egui::pos2(m.x + 3.5, m.y - 1.5)], Stroke::new(1.4_f32, muted_fg()));
+            ui.label(RichText::new("...").size(12.0).color(muted_fg()));
         });
         let left_click = ui.interact(
             left_resp.response.rect,
@@ -699,7 +699,7 @@ fn kraken_detail_ui(
             ui.add_space(((centre_w - tabs_w) * 0.5).max(0.0));
             for (name, idx) in tabs {
                 let selected = active == idx;
-                let (fill, fg) = if selected { (ACCENT, DARK_TEXT) } else { (Color32::TRANSPARENT, Color32::from_rgb(175, 175, 175)) };
+                let (fill, fg) = if selected { (accent(), on_accent()) } else { (Color32::TRANSPARENT, text_dim()) };
                 if ui
                     .add(
                         Button::new(RichText::new(name).size(11.5).strong().color(fg))
@@ -721,19 +721,19 @@ fn kraken_detail_ui(
             if let Some((pct, charging)) = dev.battery {
                 let (br, _) = ui.allocate_exact_size(Vec2::new(22.0, 11.0), Sense::hover());
                 let p = ui.painter();
-                p.rect_stroke(br, CornerRadius::same(2), Stroke::new(1.2_f32, MUTED), egui::StrokeKind::Inside);
-                p.rect_filled(egui::Rect::from_min_size(br.min + Vec2::new(1.5, 1.5), Vec2::new(4.0, br.height() - 3.0)), CornerRadius::same(1), MUTED);
+                p.rect_stroke(br, CornerRadius::same(2), Stroke::new(1.2_f32, muted_fg()), egui::StrokeKind::Inside);
+                p.rect_filled(egui::Rect::from_min_size(br.min + Vec2::new(1.5, 1.5), Vec2::new(4.0, br.height() - 3.0)), CornerRadius::same(1), muted_fg());
                 let inner_w = (br.width() - 6.0) * (pct as f32 / 100.0).clamp(0.0, 1.0);
-                p.rect_filled(egui::Rect::from_min_size(br.min + Vec2::new(3.0, 3.0), Vec2::new(inner_w.max(1.0), br.height() - 6.0)), CornerRadius::same(1), if pct < 20 { RED } else { ACCENT });
-                ui.label(RichText::new(format!("{pct} %", )).size(12.0).strong().color(TEXT));
+                p.rect_filled(egui::Rect::from_min_size(br.min + Vec2::new(3.0, 3.0), Vec2::new(inner_w.max(1.0), br.height() - 6.0)), CornerRadius::same(1), if pct < 20 { red() } else { accent() });
+                ui.label(RichText::new(format!("{pct} %", )).size(12.0).strong().color(ink()));
                 if charging {
                     let (bolt, _) = ui.allocate_exact_size(Vec2::new(10.0, 12.0), Sense::hover());
                     let c = bolt.center();
                     let tri = vec![egui::pos2(c.x + 1.5, c.y - 6.0), egui::pos2(c.x - 3.0, c.y + 1.0), egui::pos2(c.x + 0.5, c.y + 1.0), egui::pos2(c.x - 1.5, c.y + 6.0), egui::pos2(c.x + 3.0, c.y - 1.0), egui::pos2(c.x - 0.5, c.y - 1.0)];
-                    ui.painter().add(egui::Shape::convex_polygon(tri, ACCENT, Stroke::NONE));
+                    ui.painter().add(egui::Shape::convex_polygon(tri, accent(), Stroke::NONE));
                 }
             } else {
-                ui.label(RichText::new("-- %").size(12.0).color(MUTED));
+                ui.label(RichText::new("-- %").size(12.0).color(muted_fg()));
             }
         });
     });
@@ -782,7 +782,7 @@ fn kraken_detail_ui(
     if unlinked_dongle {
         banner(
             ui,
-            AMBER,
+            amber(),
             "NO HEADSET LINKED TO THE DONGLE",
             "GET 0x20 reports no linked headset. Lighting and playback Audio/THX settings stay in the active profile and are queued; the queue sends them when the headset links. Microphone settings and the wireless power saving timeout are saved but not queued: apply them after the headset links.",
         );
@@ -823,9 +823,9 @@ fn short_path(path: &str) -> String {
 
 fn tab_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(CornerRadius::same(6))
+        .fill(surface())
+        .stroke(Stroke::new(1.0_f32, border()))
+        .corner_radius(CornerRadius::same(soft_radius()))
         .inner_margin(Margin::same(18))
         .show(ui, add);
 }
@@ -872,17 +872,17 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 card_frame().show(ui, |ui| {
                     ui.set_width(left_w - 40.0);
                     card_heading_row(ui, "SWITCH OFF LIGHTING", "Profile only: this build sends no idle-dim or sleep-lighting command.");
-                    ui.label(RichText::new("Profile only: this build sends no idle-dim or sleep-lighting command. Controls are disabled.").size(11.0).color(AMBER));
+                    ui.label(RichText::new("Profile only: this build sends no idle-dim or sleep-lighting command. Controls are disabled.").size(11.0).color(amber()));
                     ui.add_enabled_ui(false, |ui| {
                         let mut idle = settings.lighting.idle_dim_seconds as u32;
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Dim after").size(12.0).color(TEXT_DIM));
+                            ui.label(RichText::new("Dim after").size(12.0).color(text_dim()));
                             let idle_reason = "Profile only: this build sends no idle-dim or sleep-lighting command.";
                             if ui.add(egui::DragValue::new(&mut idle).range(0..=3600).suffix(" s").speed(5)).on_disabled_hover_text(idle_reason).changed() {
                                 settings.lighting.idle_dim_seconds = idle as u16;
                                 changed = true;
                             }
-                            ui.label(RichText::new("to").size(12.0).color(MUTED));
+                            ui.label(RichText::new("to").size(12.0).color(muted_fg()));
                             let mut dim = settings.lighting.dim_brightness as u32;
                             if ui.add(egui::DragValue::new(&mut dim).range(0..=100).suffix("%")).on_disabled_hover_text(idle_reason).changed() {
                                 settings.lighting.dim_brightness = dim as u8;
@@ -924,18 +924,18 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 } else if driver::is_keyboard_or_mouse(spec) {
                     match driver::device_facts(spec).and_then(|f| f.lighting) {
                         Some(l) if l.extended => {
-                            badge(ui, "EXTENDED MATRIX", CYAN);
+                            badge(ui, "EXTENDED MATRIX", cyan());
                         }
                         Some(_) => {
-                            badge(ui, "STANDARD MATRIX", MUTED);
+                            badge(ui, "STANDARD MATRIX", muted_fg());
                         }
                         None => {
-                            badge(ui, "NO CONFIRMED LIGHTING COMMAND", AMBER);
+                            badge(ui, "NO CONFIRMED LIGHTING COMMAND", amber());
                         }
                     }
                 } else {
                     let ext = driver::uses_extended_matrix(spec);
-                    badge(ui, if ext { "EXTENDED MATRIX" } else { "STANDARD MATRIX" }, if ext { CYAN } else { MUTED });
+                    badge(ui, if ext { "EXTENDED MATRIX" } else { "STANDARD MATRIX" }, if ext { cyan() } else { muted_fg() });
                 }
                 ui.add_space(6.0);
 
@@ -946,9 +946,9 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
                     for k in EffectKind::all_quick() {
                         let selected = settings.lighting.effect.kind == k;
-                        let b = egui::Button::new(RichText::new(k.label()).size(11.5).color(if selected { DARK_TEXT } else { TEXT }))
-                            .fill(if selected { ACCENT } else { SURFACE_2 })
-                            .stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
+                        let b = egui::Button::new(RichText::new(k.label()).size(11.5).color(if selected { on_accent() } else { ink() }))
+                            .fill(if selected { accent() } else { surface_2() })
+                            .stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, border()) })
                             .corner_radius(4)
                             .min_size(egui::vec2(0.0, 24.0));
                         if ui.add(b).clicked() {
@@ -987,7 +987,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 ui.label(label("EFFECT"));
                 let old_kind = settings.lighting.effect.kind;
                 let mut kind = old_kind;
-                ComboBox::from_id_salt("detail_effect_kind").selected_text(RichText::new(kind.label()).size(12.5).color(TEXT)).width(ui.available_width()).show_ui(ui, |ui| {
+                ComboBox::from_id_salt("detail_effect_kind").selected_text(RichText::new(kind.label()).size(12.5).color(ink())).width(ui.available_width()).show_ui(ui, |ui| {
                     for k in EffectKind::all_studio() {
                         ui.selectable_value(&mut kind, k, format!("{}  -  {}", k.label(), k.tagline()));
                     }
@@ -1093,7 +1093,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 // Spectrum, Wheel and Reactive); Off and Static do not move.
                 if !matches!(k, EffectKind::Off | EffectKind::Static) {
                     ui.add_space(4.0);
-                    ui.label(RichText::new("SPEED").size(10.5).strong().color(MUTED));
+                    ui.label(RichText::new("SPEED").size(10.5).strong().color(muted_fg()));
                     let mut speed = fx.params.speed as f32;
                     if razer_slider(ui, &mut speed, 0.2, 3.0, 360.0, "0.2", "3.0", 1) {
                         fx.params.speed = speed.clamp(0.2, 3.0);
@@ -1114,7 +1114,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     ui.add_space(6.0);
                     divider(ui);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("App in use: {} (Chroma Apps)", app_in_use.name)).size(12.0).color(TEXT_DIM));
+                        ui.label(RichText::new(format!("App in use: {} (Chroma Apps)", app_in_use.name)).size(12.0).color(text_dim()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             help_dot(ui, "A Chroma SDK app is controlling lighting now. Synapsis lighting controls are paused until it stops.");
                         });
@@ -1128,7 +1128,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                         help_dot(ui, "Kraken V4 64-byte protocol on vendor collection 0xFF14: frame #0 selects Static (0xC0, mode 0x01) and brightness (0xC1); direct 9-LED RGB frames (class 0x0F, id 0x03) stream every 40 ms; the first push of a session also sends connect (0x02) and Force Chroma (0xE8).");
                         let status_path = app.interface_for(key).map(|i| i.device_path);
                         if let Some(status) = app.engine.kraken_stream_status_for(spec.pid, status_path.as_deref()) {
-                            ui.label(RichText::new(status).size(11.5).strong().color(ACCENT));
+                            ui.label(RichText::new(status).size(11.5).strong().color(accent()));
                         }
                     });
                     let interface = app.interface_for(key);
@@ -1184,11 +1184,11 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 } else {
                     format!("Standard-matrix effect command (class 0x03, id 0x0A) for {}, then brightness (class 0x03, id 0x03, backlight LED 5).", k.label())
                 };
-                ui.label(RichText::new(text).size(11.5).color(TEXT_DIM));
+                ui.label(RichText::new(text).size(11.5).color(text_dim()));
                 if !k64 {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        badge(ui, "UNTESTED ON HARDWARE", AMBER);
+                        badge(ui, "UNTESTED ON HARDWARE", amber());
                         ui.label(note(ui, "Frames follow public OpenRazer tables. No keyboard or mouse lighting write has been checked on live hardware here yet."));
                     });
                 }
@@ -1196,7 +1196,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 let status_path = app.interface_for(key).map(|i| i.device_path);
                 if let Some(status) = app.engine.kraken_stream_status_for(spec.pid, status_path.as_deref()) {
                     ui.add_space(4.0);
-                    ui.label(RichText::new(status).size(11.5).strong().color(ACCENT));
+                    ui.label(RichText::new(status).size(11.5).strong().color(accent()));
                 }
                 let interface = app.interface_for(key);
                 let live = app.engine.safety.mode() == driver::EngineMode::LiveArmed;
@@ -1238,11 +1238,11 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
             ui.horizontal(|ui| {
                 ui.label(h2("Performance"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    badge(ui, "NOT SUPPORTED ON KRAKEN V4", AMBER);
+                    badge(ui, "NOT SUPPORTED ON KRAKEN V4", amber());
                 });
             });
             let _ = wireless;
-            banner(ui, AMBER, "No DPI or polling commands for Kraken V4.", "The Kraken V4 64-byte HID protocol in this build has no published DPI, polling or game-mode command, so no controls are shown. The wireless power saving timeout (GET 0x2C reads, SET 0xAC writes, wired 0x056B or dongle 0x056C) is on the POWER tab of this device.");
+            banner(ui, amber(), "No DPI or polling commands for Kraken V4.", "The Kraken V4 64-byte HID protocol in this build has no published DPI, polling or game-mode command, so no controls are shown. The wireless power saving timeout (GET 0x2C reads, SET 0xAC writes, wired 0x056B or dongle 0x056C) is on the POWER tab of this device.");
         });
         return;
     }
@@ -1275,7 +1275,7 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
         let _ = (push_reason, read_dpi, read_stages, read_polling, push);
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            badge(ui, "UNTESTED ON HARDWARE", AMBER);
+            badge(ui, "UNTESTED ON HARDWARE", amber());
             ui.label(note(ui, "DPI, polling and power frames follow public OpenRazer facts. No mouse or keyboard has been tested live on this PC yet."));
         });
         ui.add_space(4.0);
@@ -1308,9 +1308,9 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
                 for rate in &caps.polling_rates {
                     let selected = *rate == perf.polling_rate;
                     let (fill, stroke, fg) = if selected {
-                        (Color32::from_rgb(21, 66, 46), Stroke::new(1.0_f32, ACCENT), ACCENT)
+                        (card_selected(), Stroke::new(1.0_f32, accent()), accent())
                     } else {
-                        (SURFACE_2, Stroke::new(1.0_f32, BORDER), TEXT_DIM)
+                        (surface_2(), Stroke::new(1.0_f32, border()), text_dim())
                     };
                     if ui.add(egui::Button::new(RichText::new(format!("{rate} Hz")).size(12.0).strong().color(fg)).fill(fill).stroke(stroke).corner_radius(7)).clicked() {
                         sel = *rate;
@@ -1337,7 +1337,7 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
         // Mouse surface and scroll
         ui.label(h3("Sensor and scroll"));
         if spec.category == DeviceCategory::Mouse {
-            ui.label(RichText::new("Profile only: this build sends no lift-off, surface, acceleration, Smart Reel or scroll-mode command. Controls are disabled.").size(11.0).color(AMBER));
+            ui.label(RichText::new("Profile only: this build sends no lift-off, surface, acceleration, Smart Reel or scroll-mode command. Controls are disabled.").size(11.0).color(amber()));
             ui.add_enabled_ui(false, |ui| {
                 ui.columns(2, |cols| {
                     cols[0].horizontal(|ui| {
@@ -1387,7 +1387,7 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
             ui.label(note(ui, "No keyboard response controls for this device."));
         } else {
             if caps.rapid_trigger || caps.analog || caps.remap {
-                ui.label(RichText::new("Profile only: this build sends no game-mode, Hypershift, Rapid Trigger or Snap Tap command. Controls are disabled.").size(11.0).color(AMBER));
+                ui.label(RichText::new("Profile only: this build sends no game-mode, Hypershift, Rapid Trigger or Snap Tap command. Controls are disabled.").size(11.0).color(amber()));
             }
             ui.add_enabled_ui(false, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -1442,7 +1442,7 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
         let facts = if kb_mouse { driver::device_facts(spec) } else { None };
         let idle_ok = if kb_mouse { facts.map(|f| f.idle_time).unwrap_or(false) } else { caps.wireless };
         let low_ok = if kb_mouse { facts.map(|f| f.low_battery).unwrap_or(false) } else { caps.battery };
-        ui.label(RichText::new("Profile only: this build sends no onboard-profile-count or lighting-idle command for this model. Those two controls are disabled; SLEEP below sends the idle timeout where OpenRazer lists it.").size(11.0).color(AMBER));
+        ui.label(RichText::new("Profile only: this build sends no onboard-profile-count or lighting-idle command for this model. Those two controls are disabled; SLEEP below sends the idle timeout where OpenRazer lists it.").size(11.0).color(amber()));
         ui.add_enabled_ui(false, |ui| {
             ui.columns(2, |cols| {
                 cols[0].horizontal(|ui| {
@@ -1468,7 +1468,7 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
                 }
             } else {
                 ui.add_enabled(false, egui::DragValue::new(&mut perf.sleep_minutes).range(1..=15).suffix(" min")).on_disabled_hover_text("No published sleep or idle-time command for this model.");
-                ui.label(RichText::new("Not sent: no published sleep command for this model.").size(11.0).color(AMBER));
+                ui.label(RichText::new("Not sent: no published sleep command for this model.").size(11.0).color(amber()));
             }
         });
         if caps.wireless {
@@ -1481,7 +1481,7 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
                     }
                 } else {
                     ui.add_enabled(false, egui::Slider::new(&mut perf.low_battery_threshold, 5..=25).suffix("%")).on_disabled_hover_text("No published low-battery command for this model.");
-                    ui.label(RichText::new("Not sent: no published low-battery command for this model.").size(11.0).color(AMBER));
+                    ui.label(RichText::new("Not sent: no published low-battery command for this model.").size(11.0).color(amber()));
                 }
             });
             if idle_ok && low_ok {
@@ -1493,7 +1493,7 @@ fn performance_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &D
             ui.label(note(ui, "No sleep or battery-threshold command is sent for this model in this build."));
         }
         ui.add_space(6.0);
-        banner(ui, CYAN, "Profile-first design.", "If a model rejects a command, the guard logs the reply and nothing else is guessed. Controls disabled above cannot be sent for this model; nothing is sent for them.");
+        banner(ui, cyan(), "Profile-first design.", "If a model rejects a command, the guard logs the reply and nothing else is guessed. Controls disabled above cannot be sent for this model; nothing is sent for them.");
     });
 
     if read_dpi || read_stages || read_polling {
@@ -1583,10 +1583,10 @@ fn controls_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
             ui.horizontal(|ui| {
                 ui.label(h2("Controls and remapping"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    badge(ui, "NOT SUPPORTED ON KRAKEN V4", AMBER);
+                    badge(ui, "NOT SUPPORTED ON KRAKEN V4", amber());
                 });
             });
-            banner(ui, AMBER, "No button remap command for Kraken V4.", "The Kraken V4 64-byte HID protocol in this build has no published button or button-remap command, so no button map is shown. Macros still play through Windows keyboard and mouse input from the Macros page.");
+            banner(ui, amber(), "No button remap command for Kraken V4.", "The Kraken V4 64-byte HID protocol in this build has no published button or button-remap command, so no button map is shown. Macros still play through Windows keyboard and mouse input from the Macros page.");
         });
         return;
     }
@@ -1601,14 +1601,14 @@ fn controls_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
         ui.horizontal(|ui| {
             ui.label(h2("Controls and remapping"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                badge(ui, &format!("PROFILE SLOT {profile_slot}"), CYAN);
-                badge(ui, if spec.capabilities.remap { "REMAP SUPPORTED" } else { "PROFILE-ONLY" }, if spec.capabilities.remap { ACCENT } else { AMBER });
-                badge(ui, "UNTESTED ON HARDWARE", AMBER);
+                badge(ui, &format!("PROFILE SLOT {profile_slot}"), cyan());
+                badge(ui, if spec.capabilities.remap { "REMAP SUPPORTED" } else { "PROFILE-ONLY" }, if spec.capabilities.remap { accent() } else { amber() });
+                badge(ui, "UNTESTED ON HARDWARE", amber());
             });
         });
         ui.label(body("Changes save to this profile and apply to the device automatically as soon as you change them. Each binding sends only its own class 0x02 remap record: mouse buttons use id 0x0C, keyboard keys use id 0x0D, and analog keyboards use id 0x12 with actuation and reset points."));
         ui.add_space(4.0);
-        banner(ui, AMBER, "Compatibility note.", "Only controls with a published hardware slot can be sent. Handset, controller and media controls stay profile-only. Key IDs follow the public Razer key-numbering layout, so verify unusual keys on your exact model.");
+        banner(ui, amber(), "Compatibility note.", "Only controls with a published hardware slot can be sent. Handset, controller and media controls stay profile-only. Key IDs follow the public Razer key-numbering layout, so verify unusual keys on your exact model.");
         ui.add_space(8.0);
 
         if settings.controls.is_empty() {
@@ -1619,8 +1619,8 @@ fn controls_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
             let before_action = binding.action.clone();
             let before_hyp = binding.hypershift;
             Frame::new()
-                .fill(Color32::from_rgb(12, 18, 28))
-                .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
+                .fill(sidebar())
+                .stroke(Stroke::new(1.0_f32, border_soft()))
                 .corner_radius(CornerRadius::same(9))
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
@@ -1628,15 +1628,15 @@ fn controls_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     ui.horizontal_wrapped(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(120.0);
-                            ui.label(RichText::new(&binding.label).size(12.5).strong().color(TEXT));
-                            ui.label(RichText::new(if binding.hardware_code == 0 { "profile only".to_string() } else { format!("slot 0x{:02X}", binding.hardware_code) }).size(10.5).color(if binding.hardware_code == 0 { MUTED } else { CYAN }).monospace());
+                            ui.label(RichText::new(&binding.label).size(12.5).strong().color(ink()));
+                            ui.label(RichText::new(if binding.hardware_code == 0 { "profile only".to_string() } else { format!("slot 0x{:02X}", binding.hardware_code) }).size(10.5).color(if binding.hardware_code == 0 { muted_fg() } else { cyan() }).monospace());
                         });
                         let lock_reason = "Locked to its factory action; this control cannot be remapped.";
                         let editable = !binding.locked;
                         ui.add_enabled_ui(editable, |ui| {
                             if spec.capabilities.hypershift {
                                 let mut hyp = binding.hypershift;
-                                if ui.add(egui::Button::new(RichText::new(if hyp { "HYPERSHIFT" } else { "BASE LAYER" }).size(10.5).strong().color(if hyp { PURPLE } else { MUTED })).fill(if hyp { Color32::from_rgb(34, 24, 58) } else { SURFACE_2 }).stroke(Stroke::new(1.0_f32, if hyp { PURPLE } else { BORDER })).corner_radius(6)).on_hover_text("Toggle between base layer and Hypershift layer").on_disabled_hover_text(lock_reason).clicked() {
+                                if ui.add(egui::Button::new(RichText::new(if hyp { "HYPERSHIFT" } else { "BASE LAYER" }).size(10.5).strong().color(if hyp { purple() } else { muted_fg() })).fill(if hyp { soft_fill() } else { surface_2() }).stroke(Stroke::new(1.0_f32, if hyp { purple() } else { border() })).corner_radius(6)).on_hover_text("Toggle between base layer and Hypershift layer").on_disabled_hover_text(lock_reason).clicked() {
                                     binding.hypershift = !hyp;
                                     hyp = binding.hypershift;
                                     let _ = hyp;
@@ -1666,7 +1666,7 @@ fn controls_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                         if let MappingAction::Macro(name) = &binding.action {
                             let found = macros.iter().any(|m| m.name == *name || m.id == *name);
                             if !found {
-                                badge(ui, "MACRO MISSING", AMBER);
+                                badge(ui, "MACRO MISSING", amber());
                             }
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1741,12 +1741,12 @@ fn kraken_endpoint_banners(app: &SynapsisApp, ui: &mut egui::Ui, endpoint_block:
         if app.data.settings.audio_guard {
             banner(
                 ui,
-                AMBER,
+                amber(),
                 "Audio Guard is ON.",
                 "Changes are not sent: no HID audio commands are sent and Windows audio endpoints are not opened while Audio Guard is ON. Turn Audio Guard off in Settings to apply changes.",
             );
         } else {
-            banner(ui, AMBER, "Windows endpoints paused.", reason);
+            banner(ui, amber(), "Windows endpoints paused.", reason);
         }
     }
 }
@@ -1756,18 +1756,18 @@ fn audio_status_box(app: &SynapsisApp, ui: &mut egui::Ui, key: &str) {
         if status_key == key {
             ui.add_space(8.0);
             let (color, title) = if ok {
-                (ACCENT, "LAST RESULT")
+                (accent(), "LAST RESULT")
             } else if msg.contains("no linked headset") {
-                (RED, "NO HEADSET LINKED TO DONGLE")
+                (red(), "NO HEADSET LINKED TO DONGLE")
             } else if msg.to_ascii_lowercase().contains("did not answer") {
-                (RED, "HEADSET DID NOT ANSWER")
+                (red(), "HEADSET DID NOT ANSWER")
             } else {
-                (RED, "ACTION STOPPED")
+                (red(), "ACTION STOPPED")
             };
             Frame::new()
-                .fill(Color32::from_rgb(10, 16, 26))
+                .fill(sidebar())
                 .stroke(Stroke::new(1.0_f32, color))
-                .corner_radius(CornerRadius::same(8))
+                .corner_radius(CornerRadius::same(soft_radius()))
                 .inner_margin(Margin::same(10))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -1821,31 +1821,31 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(340.0, 130.0), Sense::hover());
             let p = ui.painter_at(rect);
-            p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(16, 16, 16));
+            p.rect_filled(rect, CornerRadius::same(soft_radius()), input_bg());
             let mut yy = rect.top() + 10.0;
             while yy < rect.bottom() - 4.0 {
                 let mut xx = rect.left() + 10.0;
                 while xx < rect.right() - 4.0 {
-                    p.circle_filled(egui::pos2(xx, yy), 1.0, Color32::from_rgb(42, 42, 42));
+                    p.circle_filled(egui::pos2(xx, yy), 1.0, border_soft());
                     xx += 14.0;
                 }
                 yy += 14.0;
             }
             let c = rect.center();
             let arc = egui::Rect::from_center_size(egui::pos2(c.x, c.y - 4.0), Vec2::new(96.0, 92.0));
-            p.rect_stroke(arc, CornerRadius::same(44), Stroke::new(1.5_f32, Color32::from_rgb(120, 120, 120)), egui::StrokeKind::Inside);
+            p.rect_stroke(arc, CornerRadius::same(44), Stroke::new(1.5_f32, muted_fg()), egui::StrokeKind::Inside);
             for dx in [-46.0_f32, 46.0] {
                 let cup = egui::Rect::from_center_size(egui::pos2(c.x + dx, c.y + 18.0), Vec2::new(24.0, 42.0));
-                p.rect_filled(cup, CornerRadius::same(9), Color32::from_rgb(30, 30, 30));
-                p.rect_stroke(cup, CornerRadius::same(9), Stroke::new(1.5_f32, Color32::from_rgb(120, 120, 120)), egui::StrokeKind::Inside);
+                p.rect_filled(cup, CornerRadius::same(9), soft_fill());
+                p.rect_stroke(cup, CornerRadius::same(9), Stroke::new(1.5_f32, muted_fg()), egui::StrokeKind::Inside);
             }
             let mic = egui::Rect::from_center_size(egui::pos2(c.x + 58.0, c.y + 24.0), Vec2::new(14.0, 30.0));
-            p.rect_filled(mic, CornerRadius::same(7), Color32::from_rgb(30, 30, 30));
-            p.rect_stroke(mic, CornerRadius::same(7), Stroke::new(1.5_f32, ACCENT), egui::StrokeKind::Inside);
+            p.rect_filled(mic, CornerRadius::same(7), soft_fill());
+            p.rect_stroke(mic, CornerRadius::same(7), Stroke::new(1.5_f32, accent()), egui::StrokeKind::Inside);
             ui.add_space(14.0);
             ui.vertical(|ui| {
                 ui.add_space(8.0);
-                ui.label(RichText::new("Switch Audio EQ").size(18.0).strong().color(TEXT));
+                ui.label(RichText::new("Switch Audio EQ").size(18.0).strong().color(ink()));
                 ui.label(note(ui, "Choose stereo or THX Spatial Audio for this headset."));
                 ui.add_space(8.0);
                 if thx_ok {
@@ -1854,7 +1854,7 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                         changed = true;
                     }
                 } else {
-                    badge(ui, "STEREO", ACCENT);
+                    badge(ui, "STEREO", accent());
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
@@ -1900,31 +1900,31 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
         ui.add_space(8.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 168.0), Sense::hover());
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(10, 10, 10));
-        p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, BORDER_SOFT), egui::StrokeKind::Inside);
+        p.rect_filled(rect, CornerRadius::same(soft_radius()), input_bg());
+        p.rect_stroke(rect, CornerRadius::same(soft_radius()), Stroke::new(1.0_f32, border_soft()), egui::StrokeKind::Inside);
         let gx0 = rect.left() + 18.0;
         let gx1 = rect.right() - 46.0;
         let gy0 = rect.top() + 10.0;
         let gy1 = rect.bottom() - 24.0;
         for (db, label) in [(12i32, "+12"), (6, "+6"), (0, "0"), (-6, "-6"), (-12, "-12")] {
             let y = gy0 + (12.0 - db as f32) / 24.0 * (gy1 - gy0);
-            let col = if db == 0 { Color32::from_rgb(62, 62, 62) } else { Color32::from_rgb(34, 34, 34) };
+            let col = if db == 0 { border() } else { border() };
             p.line_segment([egui::pos2(gx0, y), egui::pos2(gx1, y)], Stroke::new(1.0_f32, col));
-            p.text(egui::pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, label, egui::FontId::proportional(9.5), MUTED);
+            p.text(egui::pos2(rect.right() - 8.0, y), Align2::RIGHT_CENTER, label, egui::FontId::proportional(9.5), muted_fg());
         }
         let n = a.eq_bands.len().max(1);
         let band_x = |i: usize| gx0 + (gx1 - gx0) * (i as f32 / (n as f32 - 1.0).max(1.0));
         let band_y = |v: f32| gy0 + (12.0 - v.clamp(-12.0, 12.0)) / 24.0 * (gy1 - gy0);
         let points: Vec<egui::Pos2> = a.eq_bands.iter().enumerate().map(|(i, v)| egui::pos2(band_x(i), band_y(*v))).collect();
         for i in 0..n {
-            p.text(egui::pos2(band_x(i), rect.bottom() - 5.0), Align2::CENTER_BOTTOM, EQ_FREQUENCIES[i], egui::FontId::proportional(9.0), MUTED);
+            p.text(egui::pos2(band_x(i), rect.bottom() - 5.0), Align2::CENTER_BOTTOM, EQ_FREQUENCIES[i], egui::FontId::proportional(9.0), muted_fg());
         }
         if points.len() >= 2 {
-            p.add(egui::Shape::line(points.clone(), Stroke::new(2.0_f32, ACCENT)));
+            p.add(egui::Shape::line(points.clone(), Stroke::new(2.0_f32, accent())));
         }
         for pt in &points {
-            p.circle_filled(*pt, 3.5, ACCENT);
-            p.circle_filled(*pt, 1.4, Color32::from_rgb(10, 10, 10));
+            p.circle_filled(*pt, 3.5, accent());
+            p.circle_filled(*pt, 1.4, input_bg());
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -1959,7 +1959,7 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                 card_heading_row(ui, "VOLUME", "Playback volume for the Kraken V4 Game endpoint in Windows (0..100). Read Windows levels fills it; the slider and Mute playback write the endpoint.");
                 if endpoint_map {
                     if endpoints_paused {
-                        ui.label(RichText::new(format!("Volume and Mute playback are disabled now: {}. They do not save or send a new value until the endpoint is available.", endpoint_block.as_deref().unwrap_or("Windows audio endpoints are paused"))).size(11.5).color(AMBER));
+                        ui.label(RichText::new(format!("Volume and Mute playback are disabled now: {}. They do not save or send a new value until the endpoint is available.", endpoint_block.as_deref().unwrap_or("Windows audio endpoints are paused"))).size(11.5).color(amber()));
                     }
                     let vol_ui = ui.add_enabled_ui(!endpoints_paused, |ui| {
                         let mut vol = a.master_volume as f32;
@@ -1987,9 +1987,9 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                 ui.set_width(col_w - 40.0);
                 card_heading_row(ui, "GAME/CHAT BALANCE", "Move between game audio and chat audio: 0 = full chat, 10 = middle, 20 = full game. Read GET 0xE5; Apply SET 0xE4 with read-back.");
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("MORE CHAT").size(9.5).strong().color(MUTED));
+                    ui.label(RichText::new("MORE CHAT").size(9.5).strong().color(muted_fg()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new("MORE GAME").size(9.5).strong().color(MUTED));
+                        ui.label(RichText::new("MORE GAME").size(9.5).strong().color(muted_fg()));
                     });
                 });
                 let mut bal = a.game_chat_hw as i32;
@@ -2223,7 +2223,7 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                 if let Some(why) = &block_text {
                     toggle.response.on_disabled_hover_text(why.clone());
                 }
-                ui.label(RichText::new("Device will turn off after (mins) of inactivity when running on battery.").size(12.5).color(TEXT_DIM));
+                ui.label(RichText::new("Device will turn off after (mins) of inactivity when running on battery.").size(12.5).color(text_dim()));
                 ui.add_space(8.0);
                 if a.wireless_timeout_min != 0 {
                     let mut t = a.wireless_timeout_min as i32;
@@ -2245,7 +2245,7 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                     ui.label(note(ui, "Off: the headset stays on until the battery runs out."));
                 }
                 if let Some(why) = &block_text {
-                    ui.label(RichText::new(why).size(11.5).color(AMBER));
+                    ui.label(RichText::new(why).size(11.5).color(amber()));
                 }
                 ui.label(note(ui, "0 = off, or 15 to 60 minutes. A change is sent when you release the slider or click the toggle: SET 0xAC must be accepted (status 0x02) and the value must match the GET 0x2C read-back. The same command is sent to the wired 0x056B headset and through the 0x056C dongle. Other Apply buttons and profile loads never write this value."));
                 let _ = (read_hid, audio_guard_on);
@@ -2259,8 +2259,8 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
                 ui.horizontal(|ui| {
                     match dev.battery {
                         Some((pct, charging)) => {
-                            ui.label(RichText::new(format!("{pct} %")).size(22.0).strong().color(if pct < 20 { RED } else { ACCENT }));
-                            ui.label(RichText::new(if charging { "Charging" } else { "On battery" }).size(12.5).color(TEXT_DIM));
+                            ui.label(RichText::new(format!("{pct} %")).size(22.0).strong().color(if pct < 20 { red() } else { accent() }));
+                            ui.label(RichText::new(if charging { "Charging" } else { "On battery" }).size(12.5).color(text_dim()));
                         }
                         None => {
                             ui.label(note(ui, "No battery reading yet. Press Read battery."));
@@ -2334,7 +2334,7 @@ fn demo_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceS
                     choice.response.on_disabled_hover_text("Audio Guard is ON in Settings. Turn it off to change THX Spatial Audio.");
                 }
             } else {
-                badge(ui, "STEREO", ACCENT);
+                badge(ui, "STEREO", accent());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 help_dot(ui, "Switching here writes only THX Spatial Audio to the headset (THX V3 spatial control with HID 0x9E/0x1E speaker EQ status) and reads it back. Bass boost, sound normalization, voice clarity, EQ, microphone and volume settings are not changed.");
@@ -2345,18 +2345,18 @@ fn demo_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceS
         }
         ui.add_space(8.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("Experience the difference.").size(22.0).color(TEXT));
+            ui.label(RichText::new("Experience the difference.").size(22.0).color(ink()));
             ui.add_space(8.0);
             let (rect, play_resp) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(820.0), 260.0), Sense::click());
             let p = ui.painter_at(rect);
-            p.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(12, 12, 12));
-            p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, BORDER_SOFT), egui::StrokeKind::Inside);
+            p.rect_filled(rect, CornerRadius::same(soft_radius()), input_bg());
+            p.rect_stroke(rect, CornerRadius::same(soft_radius()), Stroke::new(1.0_f32, border_soft()), egui::StrokeKind::Inside);
             let c = rect.center();
-            p.circle_filled(c, 44.0, Color32::from_rgb(28, 28, 28));
-            p.circle_stroke(c, 44.0, Stroke::new(2.0_f32, ACCENT));
+            p.circle_filled(c, 44.0, soft_fill());
+            p.circle_stroke(c, 44.0, Stroke::new(2.0_f32, accent()));
             let tri = vec![egui::pos2(c.x - 9.0, c.y - 14.0), egui::pos2(c.x - 9.0, c.y + 14.0), egui::pos2(c.x + 15.0, c.y)];
-            p.add(egui::Shape::convex_polygon(tri, ACCENT, Stroke::NONE));
-            p.text(egui::pos2(c.x, rect.bottom() - 22.0), Align2::CENTER_CENTER, "THX SPATIAL AUDIO DEMO", egui::FontId::proportional(11.0), MUTED);
+            p.add(egui::Shape::convex_polygon(tri, accent(), Stroke::NONE));
+            p.text(egui::pos2(c.x, rect.bottom() - 22.0), Align2::CENTER_CENTER, "THX SPATIAL AUDIO DEMO", egui::FontId::proportional(11.0), muted_fg());
             if play_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 demo_clicked = true;
             }
@@ -2403,7 +2403,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
     let mut write_capture_levels = false;
     let a = &mut settings.audio;
 
-    ui.label(RichText::new("MICROPHONE").size(11.0).strong().color(MUTED));
+    ui.label(RichText::new("MICROPHONE").size(11.0).strong().color(muted_fg()));
     ui.add_space(4.0);
     kraken_endpoint_banners(app, ui, &endpoint_block);
     if endpoint_block.is_some() {
@@ -2420,7 +2420,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                 card_heading_row(ui, "MICROPHONE", "Microphone input volume and mute. Volume and Windows mute use the Kraken V4 Chat capture endpoint in Windows; the headset mute uses HID 0x55/0xE9 with GET read-back.");
                 if endpoint_map {
                     if endpoints_paused {
-                        ui.label(RichText::new(format!("Microphone volume and the Windows mute toggle are disabled now: {}. They do not save or send a new value until the endpoint is available.", endpoint_block.as_deref().unwrap_or("Windows audio endpoints are paused"))).size(11.5).color(AMBER));
+                        ui.label(RichText::new(format!("Microphone volume and the Windows mute toggle are disabled now: {}. They do not save or send a new value until the endpoint is available.", endpoint_block.as_deref().unwrap_or("Windows audio endpoints are paused"))).size(11.5).color(amber()));
                     }
                     let mic_ui = ui.add_enabled_ui(!endpoints_paused, |ui| {
                         let mut vol = a.mic_volume as f32;
@@ -2614,7 +2614,7 @@ fn audio_tab_generic(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
         ui.add_space(4.0);
         banner(
             ui,
-            AMBER,
+            amber(),
             "No audio control for this model in this build.",
             "Synapsis has no confirmed audio command for this model and does not read or write Windows audio endpoints for it. No audio settings, previews or simulated outputs are shown.",
         );
@@ -2717,8 +2717,8 @@ fn info_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSp
                     for (i, path) in dev.interfaces.iter().enumerate() {
                         let meta = app.engine.interfaces.iter().find(|x| &x.device_path == path).map(|x| format!("usage 0x{:04X}:0x{:04X} · feature {} B · out {} B · in {} B", x.usage_page, x.usage, x.feature_report_len, x.output_report_len, x.input_report_len)).unwrap_or_else(|| short_path(path));
                         ui.horizontal(|ui| {
-                            badge(ui, &format!("#{}", i + 1), if i == dev.selected_interface { ACCENT } else { MUTED });
-                            ui.add(egui::Label::new(RichText::new(meta).size(11.0).color(TEXT_DIM).monospace()).truncate()).on_hover_text(path);
+                            badge(ui, &format!("#{}", i + 1), if i == dev.selected_interface { accent() } else { muted_fg() });
+                            ui.add(egui::Label::new(RichText::new(meta).size(11.0).color(text_dim()).monospace()).truncate()).on_hover_text(path);
                         });
                     }
                     ui.label(note(ui, "Collections are enumerated with SetupAPI. A handle opens only for live queries or writes to a detected device; audio endpoints stay closed while a linked game, known Call of Duty process, or fullscreen foreground app is detected, or Audio Guard is ON."));

@@ -5,7 +5,7 @@
 //! shows when they pause Synapsis lighting, and lets the user resume Synapsis
 //! lighting as an override or follow the app again.
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 use super::theme::*;
 use super::widgets::*;
@@ -54,11 +54,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if app.bridge_active && !app.chroma_override {
-                                badge(ui, "BRIDGED THROUGH CHROMA CONNECT", ACCENT);
+                                badge(ui, "BRIDGED THROUGH CHROMA CONNECT", accent());
                             } else if paused {
-                                badge(ui, "CONTROLLING LIGHTING", AMBER);
+                                badge(ui, "CONTROLLING LIGHTING", amber());
                             } else {
-                                badge(ui, "CONTROLLING · SYNAPSIS OVERRIDE ON", ACCENT);
+                                badge(ui, "CONTROLLING · SYNAPSIS OVERRIDE ON", accent());
                             }
                         });
                     });

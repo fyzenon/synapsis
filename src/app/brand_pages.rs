@@ -11,46 +11,46 @@ use crate::driver::brands::*;
 
 fn brand_color(brand: Brand) -> Color32 {
     match brand {
-        Brand::Razer => ACCENT,
-        Brand::Logitech => CYAN,
-        Brand::RedDragon => MAGENTA,
+        Brand::Razer => accent(),
+        Brand::Logitech => cyan(),
+        Brand::RedDragon => magenta(),
     }
 }
 
 fn cap_chips(caps: &Capabilities) -> Vec<(&'static str, Color32)> {
     let mut v = Vec::new();
     if caps.dpi {
-        v.push(("DPI", ACCENT));
+        v.push(("DPI", accent()));
     }
     if !caps.polling_rates.is_empty() {
-        v.push(("REPORT RATE", CYAN));
+        v.push(("REPORT RATE", cyan()));
     }
     if caps.lighting {
-        v.push(("LIGHTING", MAGENTA));
+        v.push(("LIGHTING", magenta()));
     }
     if caps.per_key {
-        v.push(("PER-KEY", MAGENTA));
+        v.push(("PER-KEY", magenta()));
     }
     if caps.remap {
-        v.push(("BUTTON REMAP", PURPLE));
+        v.push(("BUTTON REMAP", purple()));
     }
     if caps.hypershift {
-        v.push(("G-SHIFT", PURPLE));
+        v.push(("G-SHIFT", purple()));
     }
     if caps.battery {
-        v.push(("BATTERY", ACCENT));
+        v.push(("BATTERY", accent()));
     }
     if caps.standard_leds {
-        v.push(("KEYBOARD LEDS", CYAN));
+        v.push(("KEYBOARD LEDS", cyan()));
     }
     if caps.buttons > 0 && !caps.remap {
-        v.push(("BUTTONS", PURPLE));
+        v.push(("BUTTONS", purple()));
     }
     if caps.wireless {
-        v.push(("WIRELESS", AMBER));
+        v.push(("WIRELESS", amber()));
     }
     if caps.onboard_profiles > 0 {
-        v.push(("ONBOARD MEMORY", ACCENT));
+        v.push(("ONBOARD MEMORY", accent()));
     }
     v
 }
@@ -74,29 +74,29 @@ pub fn list_card(app: &SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice, card
     ui.vertical(|ui| {
         ui.set_width(card_w);
         Frame::new()
-            .fill(SURFACE)
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 32)))
-            .corner_radius(CornerRadius::same(6))
+            .fill(surface())
+            .stroke(Stroke::new(1.0_f32, border()))
+            .corner_radius(CornerRadius::same(soft_radius()))
             .inner_margin(Margin::same(20))
             .show(ui, |ui| {
                 ui.set_width(card_w - 32.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&display_name).size(15.0).strong().color(TEXT));
+                    ui.label(RichText::new(&display_name).size(15.0).strong().color(ink()));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        badge(ui, "DETECTED", ACCENT);
+                        badge(ui, "DETECTED", accent());
                     });
                 });
                 ui.horizontal(|ui| {
                     let bl = brand.label().to_ascii_uppercase();
                     badge(ui, bl.as_str(), brand_color(brand));
-                    tiny_tag(ui, spec.pid_label().as_str(), CYAN);
-                    ui.label(RichText::new(format!("· {}", spec.category.label())).size(11.5).color(MUTED));
+                    tiny_tag(ui, spec.pid_label().as_str(), cyan());
+                    ui.label(RichText::new(format!("· {}", spec.category.label())).size(11.5).color(muted_fg()));
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     status_dot(ui, true, &conn);
                     if let Some((pct, charging)) = dev.battery {
-                        ui.label(RichText::new(format!("· battery {pct}%{}", if charging { " +" } else { "" })).size(11.5).color(AMBER));
+                        ui.label(RichText::new(format!("· battery {pct}%{}", if charging { " +" } else { "" })).size(11.5).color(amber()));
                     }
                 });
                 ui.add_space(6.0);
@@ -105,7 +105,7 @@ pub fn list_card(app: &SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice, card
                     chips.retain(|(tag, _)| *tag != "ONBOARD MEMORY");
                 }
                 if chips.is_empty() {
-                    ui.label(RichText::new("Information only. No setting control is exposed for this device.").size(11.0).color(MUTED));
+                    ui.label(RichText::new("Information only. No setting control is exposed for this device.").size(11.0).color(muted_fg()));
                 } else {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
@@ -120,7 +120,7 @@ pub fn list_card(app: &SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice, card
                         *open_key = Some(dev.key.clone());
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(format!("{} HID path(s)", dev.interfaces.len())).size(10.5).color(MUTED));
+                        ui.label(RichText::new(format!("{} HID path(s)", dev.interfaces.len())).size(10.5).color(muted_fg()));
                     });
                 });
             });
@@ -142,12 +142,12 @@ pub fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice) 
         ui.add_space(6.0);
         ui.vertical(|ui| {
             let cat = spec.category.label().to_ascii_uppercase();
-            ui.label(RichText::new(format!("DEVICES / {cat}")).size(10.0).strong().color(ACCENT));
+            ui.label(RichText::new(format!("DEVICES / {cat}")).size(10.0).strong().color(accent()));
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&display_name).size(24.0).strong().color(TEXT));
+                ui.label(RichText::new(&display_name).size(24.0).strong().color(ink()));
                 let bl = brand.label().to_ascii_uppercase();
                 badge(ui, bl.as_str(), brand_color(brand));
-                badge(ui, spec.category.tag(), CYAN);
+                badge(ui, spec.category.tag(), cyan());
             });
             ui.label(body(format!("{} · {} · {}", spec.pid_label(), brand.backend_label(), spec.catalog_source)));
         });
@@ -172,8 +172,8 @@ pub fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice) 
         for tab in &tabs {
             let selected = app.device_tab == *tab;
             let label_text = tab.label().to_ascii_uppercase();
-            let btn = egui::Button::new(RichText::new(label_text).size(11.5).strong().color(if selected { DARK_TEXT } else { Color32::from_rgb(175, 175, 175) }))
-                .fill(if selected { ACCENT } else { Color32::TRANSPARENT })
+            let btn = egui::Button::new(RichText::new(label_text).size(11.5).strong().color(if selected { on_accent() } else { text_dim() }))
+                .fill(if selected { accent() } else { Color32::TRANSPARENT })
                 .stroke(Stroke::NONE)
                 .corner_radius(14)
                 .min_size(egui::vec2(110.0, 28.0));
@@ -198,9 +198,9 @@ pub fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice) 
 
 fn section_card(ui: &mut egui::Ui, heading: &str, help: &str, add: impl FnOnce(&mut egui::Ui)) {
     Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-        .corner_radius(CornerRadius::same(6))
+        .fill(surface())
+        .stroke(Stroke::new(1.0_f32, border_soft()))
+        .corner_radius(CornerRadius::same(soft_radius()))
         .inner_margin(Margin::same(18))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -215,10 +215,10 @@ fn pill_choice(ui: &mut egui::Ui, text: &str, selected: bool, tip: &str) -> bool
         RichText::new(text)
             .size(12.5)
             .strong()
-            .color(if selected { DARK_TEXT } else { TEXT_DIM }),
+            .color(if selected { on_accent() } else { text_dim() }),
     )
-    .fill(if selected { ACCENT } else { SURFACE_2 })
-    .stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER) })
+    .fill(if selected { accent() } else { surface_2() })
+    .stroke(if selected { Stroke::NONE } else { Stroke::new(1.0_f32, border()) })
     .corner_radius(14)
     .min_size(egui::vec2(0.0, 28.0));
     ui.add(btn).on_hover_text(tip).clicked()
@@ -382,7 +382,7 @@ fn logitech_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
                 ui.push_id(("logi_light_zone", zi), |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(label(zone_title(z.location, z.index).to_ascii_uppercase()));
-                        badge(ui, &format!("ZONE {}", zi + 1), CYAN);
+                        badge(ui, &format!("ZONE {}", zi + 1), cyan());
                     });
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -506,16 +506,16 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
         if caps.dpi {
-            badge(ui, "DPI", ACCENT);
+            badge(ui, "DPI", accent());
         }
         if !caps.polling_rates.is_empty() {
-            badge(ui, "REPORT RATE", CYAN);
+            badge(ui, "REPORT RATE", cyan());
         }
         if caps.onboard_profiles > 0 && onboard_usable {
-            badge(ui, "ONBOARD MEMORY", ACCENT);
+            badge(ui, "ONBOARD MEMORY", accent());
         }
         if caps.remap {
-            badge(ui, "BUTTONS", PURPLE);
+            badge(ui, "BUTTONS", purple());
         }
         ui.label(note(ui, "Changes apply live to the mouse and are read back. Only settings this device reports are shown."));
     });
@@ -642,7 +642,7 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
                     ui.push_id(("logi_prof", p.number), |ui| {
                         let selected = s.onboard_profile == p.number;
                         let usable = p.enabled && p.valid_crc;
-                        Frame::new().fill(SURFACE_2).stroke(Stroke::new(1.0_f32, BORDER_SOFT)).corner_radius(CornerRadius::same(5)).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
+                        Frame::new().fill(surface_2()).stroke(Stroke::new(1.0_f32, border_soft())).corner_radius(CornerRadius::same(5)).inner_margin(Margin::symmetric(10, 8)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal_wrapped(|ui| {
                                 let selected = s.onboard_profile == p.number;
@@ -663,7 +663,7 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
                                     }
                                 });
                                 if active_on_device {
-                                    badge(ui, "ACTIVE ON MOUSE", ACCENT);
+                                    badge(ui, "ACTIVE ON MOUSE", accent());
                                 }
                                 if !p.enabled && p.sector != 0 && p.valid_crc {
                                     if ui.small_button("Enable").on_hover_text(format!("Enable profile {} in the onboard directory (sector 0). Synapsis writes the directory entry, fixes the CRC and reads it back.", p.number)).clicked() {
@@ -705,7 +705,7 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
                 }
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    badge(ui, "SELECTED", ACCENT);
+                    badge(ui, "SELECTED", accent());
                     ui.label(body(format!(
                         "Profile {} of {} · {}",
                         s.onboard_profile.clamp(1, caps.onboard_profiles),
@@ -716,7 +716,7 @@ fn logitech_performance(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spe
                 if let Some((k, ok, msg)) = &app.onboard_status {
                     if k == key {
                         ui.add_space(6.0);
-                        ui.label(RichText::new(msg).size(12.0).color(if *ok { ACCENT } else { AMBER }));
+                        ui.label(RichText::new(msg).size(12.0).color(if *ok { accent() } else { amber() }));
                     }
                 }
                 ui.add_space(4.0);
@@ -894,7 +894,7 @@ fn logitech_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
         "Logitech 0x8100 onboard profile button layers (11 slots x 4-byte bindings, normal at byte 32 and G-Shift at byte 96). Each change rewrites the active onboard profile, fixes the CRC and reads the profile back.",
         |ui| {
             if !editable {
-                ui.label(RichText::new("Button remaps are saved in the onboard profile. Turn Onboard mode ON on the Performance tab to edit and apply them. The current stored bindings are shown below.").size(12.0).color(AMBER));
+                ui.label(RichText::new("Button remaps are saved in the onboard profile. Turn Onboard mode ON on the Performance tab to edit and apply them. The current stored bindings are shown below.").size(12.0).color(amber()));
                 ui.add_space(6.0);
             }
             if ld.has_gshift {
@@ -922,7 +922,7 @@ fn logitech_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
                             };
                             let mut next = current;
                             egui::ComboBox::from_id_salt(("logi_btn_combo", slot, gshift_layer))
-                                .selected_text(RichText::new(if matches!(current, ButtonAction::Key { .. }) { current.label() } else { action_choice_label(current) }).size(12.0).color(TEXT))
+                                .selected_text(RichText::new(if matches!(current, ButtonAction::Key { .. }) { current.label() } else { action_choice_label(current) }).size(12.0).color(ink()))
                                 .width(270.0)
                                 .show_ui(ui, |ui| {
                                     let choices = ButtonAction::choices();
@@ -969,7 +969,7 @@ fn logitech_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
                                 ui.add_space(196.0);
                                 ui.label(label("KEY"));
                                 egui::ComboBox::from_id_salt(("logi_btn_key", slot, gshift_layer))
-                                    .selected_text(RichText::new(hid_key_usage_name(key_code)).size(12.0).color(TEXT))
+                                    .selected_text(RichText::new(hid_key_usage_name(key_code)).size(12.0).color(ink()))
                                     .width(150.0)
                                     .height(280.0)
                                     .show_ui(ui, |ui| {
@@ -1271,14 +1271,14 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                         let c = s.reddragon.keys.get(idx).copied().unwrap_or([0, 0, 0]);
                         let painter = ui.painter_at(rect);
                         if name.is_empty() {
-                            painter.rect_filled(rect.shrink(2.0), CornerRadius::same(4), Color32::from_rgb(24, 24, 26));
+                            painter.rect_filled(rect.shrink(2.0), CornerRadius::same(4), soft_fill());
                         } else {
                             let fill = rgb32(c);
                             painter.rect_filled(rect, CornerRadius::same(5), fill);
                             let outline = if fill.r() as u16 + fill.g() as u16 + fill.b() as u16 > 30 {
                                 Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 45))
                             } else {
-                                Stroke::new(1.0_f32, BORDER)
+                                Stroke::new(1.0_f32, border())
                             };
                             painter.rect_stroke(rect, CornerRadius::same(5), outline, egui::StrokeKind::Inside);
                             let tip = format!("{name} · LED {idx} · RGB {},{},{} ({})", c[0], c[1], c[2], rgb_hex(c));
@@ -1402,9 +1402,9 @@ fn reddragon_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                             reddragon_key_label(base[i])
                         };
                         let is_sel = i == selected;
-                        let btn = egui::Button::new(RichText::new(txt).size(11.5).color(if is_sel { DARK_TEXT } else if changed_mark { AMBER } else { TEXT_DIM }))
-                            .fill(if is_sel { ACCENT } else if changed_mark { SURFACE_2 } else { Color32::TRANSPARENT })
-                            .stroke(if is_sel { Stroke::NONE } else { Stroke::new(1.0_f32, BORDER_SOFT) })
+                        let btn = egui::Button::new(RichText::new(txt).size(11.5).color(if is_sel { on_accent() } else if changed_mark { amber() } else { text_dim() }))
+                            .fill(if is_sel { accent() } else if changed_mark { surface_2() } else { Color32::TRANSPARENT })
+                            .stroke(if is_sel { Stroke::NONE } else { Stroke::new(1.0_f32, border_soft()) })
                             .corner_radius(10)
                             .min_size(egui::vec2(0.0, 24.0));
                         if ui.add(btn).on_hover_text(format!("Entry {i} · base {:02X?} · now {:02X?}", base[i], current.get(i))).clicked() {
@@ -1432,7 +1432,7 @@ fn reddragon_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
             ui.horizontal_wrapped(|ui| {
                 let mut pick: Option<[u8; 3]> = None;
                 egui::ComboBox::from_id_salt(("rd_remap_key", key))
-                    .selected_text(RichText::new("Keyboard key...").size(12.0).color(TEXT))
+                    .selected_text(RichText::new("Keyboard key...").size(12.0).color(ink()))
                     .width(170.0)
                     .height(300.0)
                     .show_ui(ui, |ui| {
@@ -1444,7 +1444,7 @@ fn reddragon_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                         }
                     });
                 egui::ComboBox::from_id_salt(("rd_remap_mod", key))
-                    .selected_text(RichText::new("Modifier...").size(12.0).color(TEXT))
+                    .selected_text(RichText::new("Modifier...").size(12.0).color(ink()))
                     .width(160.0)
                     .show_ui(ui, |ui| {
                         for (bit, name) in REDDRAGON_MODIFIER_CHOICES {
@@ -1455,7 +1455,7 @@ fn reddragon_controls(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                         }
                     });
                 egui::ComboBox::from_id_salt(("rd_remap_media", key))
-                    .selected_text(RichText::new("Media / shortcut...").size(12.0).color(TEXT))
+                    .selected_text(RichText::new("Media / shortcut...").size(12.0).color(ink()))
                     .width(180.0)
                     .show_ui(ui, |ui| {
                         for (usage, name) in REDDRAGON_MEDIA_CHOICES {
@@ -1495,7 +1495,7 @@ fn indicators_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &De
     let mut changed = false;
     ui.label(note(ui, "Standard USB HID keyboard LED output report. This is the only keyboard control the device exposes through standard HID; no vendor RGB protocol is assumed."));
     ui.add_space(8.0);
-    Frame::new().fill(SURFACE).stroke(Stroke::new(1.0_f32, BORDER_SOFT)).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(18)).show(ui, |ui| {
+    Frame::new().fill(surface()).stroke(Stroke::new(1.0_f32, border_soft())).corner_radius(CornerRadius::same(soft_radius())).inner_margin(Margin::same(18)).show(ui, |ui| {
         for (bit, name, tip) in [
             (0u8, "Num Lock indicator", "Turn the keyboard Num Lock LED on or off through the standard HID LED output report."),
             (1u8, "Caps Lock indicator", "Turn the keyboard Caps Lock LED on or off through the standard HID LED output report."),
@@ -1524,14 +1524,14 @@ fn indicators_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &De
 
 fn kv(ui: &mut egui::Ui, k: &str, v: &str) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(k).size(11.0).color(MUTED));
-        ui.label(RichText::new(v).size(12.0).strong().color(TEXT));
+        ui.label(RichText::new(k).size(11.0).color(muted_fg()));
+        ui.label(RichText::new(v).size(12.0).strong().color(ink()));
     });
 }
 
 fn info_tab_brand(ui: &mut egui::Ui, dev: &RuntimeDevice) {
     let spec = &dev.spec;
-    Frame::new().fill(SURFACE).stroke(Stroke::new(1.0_f32, BORDER_SOFT)).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(18)).show(ui, |ui| {
+    Frame::new().fill(surface()).stroke(Stroke::new(1.0_f32, border_soft())).corner_radius(CornerRadius::same(soft_radius())).inner_margin(Margin::same(18)).show(ui, |ui| {
         ui.label(h3("Device information"));
         kv(ui, "Name", &spec.name);
         kv(ui, "Brand", spec.brand.label());

@@ -65,7 +65,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         .unwrap_or_default();
     banner(
         ui,
-        if auto_on { ACCENT } else { AMBER },
+        if auto_on { accent() } else { amber() },
         &format!("Active profile: {active_name}"),
         &format!("Why: {} {auto_note}{running_note}", app.profile_reason),
     );
@@ -109,17 +109,17 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.painter().rect_filled(sw, CornerRadius::same(3), rgb_color(prof.color));
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(&prof.name).size(13.5).strong().color(TEXT));
+                                ui.label(RichText::new(&prof.name).size(13.5).strong().color(ink()));
                                 if active {
-                                    badge(ui, "ACTIVE", ACCENT);
+                                    badge(ui, "ACTIVE", accent());
                                 }
                                 if app.auto_switch.as_ref().map(|a| a.profile_id == prof.id).unwrap_or(false) {
-                                    badge(ui, "AUTO", CYAN);
+                                    badge(ui, "AUTO", cyan());
                                 }
                             });
                             let linked = app.data.linked_games.iter().filter(|g| g.profile_id == prof.id).count();
                             let rules = prof.linked_apps.len() + linked;
-                            ui.label(RichText::new(format!("{} device setting(s) · {} program rule(s)", prof.device_settings.len(), rules)).size(11.0).color(MUTED));
+                            ui.label(RichText::new(format!("{} device setting(s) · {} program rule(s)", prof.device_settings.len(), rules)).size(11.0).color(muted_fg()));
                         });
                     });
                 });
@@ -143,9 +143,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         card_heading(ui, "Profile settings");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if p.id == app.data.active_profile_id {
-                                badge(ui, "ACTIVE PROFILE", ACCENT);
+                                badge(ui, "ACTIVE PROFILE", accent());
                             } else {
-                                badge(ui, "STANDBY", MUTED);
+                                badge(ui, "STANDBY", muted_fg());
                             }
                         });
                     });
@@ -169,7 +169,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
                             ui.painter().rect_filled(rect, CornerRadius::same(7), rgb_color(*sw));
                             if selected || resp.hovered() {
-                                ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(8), Stroke::new(if selected { 2.0 } else { 1.0_f32 }, if selected { Color32::WHITE } else { alpha(Color32::WHITE, 90) }), egui::StrokeKind::Outside);
+                                ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(soft_radius()), Stroke::new(if selected { 2.0 } else { 1.0_f32 }, if selected { Color32::WHITE } else { alpha(Color32::WHITE, 90) }), egui::StrokeKind::Outside);
                             }
                             if resp.clicked() {
                                 p.color = *sw;
@@ -191,10 +191,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         if let Some(dev) = app_devices.iter().find(|d| &d.key == key) {
                             let s = p.device_settings.get(key).unwrap();
                             ui.horizontal(|ui| {
-                                badge(ui, dev.spec.category.tag(), CYAN);
-                                ui.add(egui::Label::new(RichText::new(s.display_name(&dev.spec)).size(12.5).color(TEXT_DIM)).truncate());
+                                badge(ui, dev.spec.category.tag(), cyan());
+                                ui.add(egui::Label::new(RichText::new(s.display_name(&dev.spec)).size(12.5).color(text_dim())).truncate());
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(RichText::new(format!("{} · {}% · {} Hz · DPI {}", s.lighting.effect.kind.label(), s.lighting.brightness, s.performance.polling_rate, s.performance.current_dpi())).size(11.0).color(MUTED));
+                                    ui.label(RichText::new(format!("{} · {}% · {} Hz · DPI {}", s.lighting.effect.kind.label(), s.lighting.brightness, s.performance.polling_rate, s.performance.current_dpi())).size(11.0).color(muted_fg()));
                                 });
                             });
                         }
@@ -213,15 +213,15 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.horizontal_wrapped(|ui| {
                             for (i, exe) in p.linked_apps.iter().enumerate() {
                                 Frame::new()
-                                    .fill(SURFACE_2)
-                                    .stroke(Stroke::new(1.0_f32, BORDER))
-                                    .corner_radius(CornerRadius::same(6))
+                                    .fill(surface_2())
+                                    .stroke(Stroke::new(1.0_f32, border()))
+                                    .corner_radius(CornerRadius::same(soft_radius()))
                                     .inner_margin(Margin::symmetric(8, 4))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.label(RichText::new(exe).size(12.0).color(CYAN).monospace());
+                                            ui.label(RichText::new(exe).size(12.0).color(cyan()).monospace());
                                             if ui
-                                                .add(egui::Button::new(RichText::new("x").size(11.0).color(MUTED)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE))
+                                                .add(egui::Button::new(RichText::new("x").size(11.0).color(muted_fg())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE))
                                                 .on_hover_text("Remove this program rule")
                                                 .clicked()
                                             {
@@ -259,7 +259,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     }
                     ui.label(note(ui, "When ON and the program exits, the profile that was active before the switch loads again with its own per-device report."));
                     if !app.data.settings.auto_switch_games {
-                        ui.label(RichText::new("Auto-switch is OFF in Linked Games / Settings, so these rules do not run until you turn it on.").size(11.5).color(AMBER));
+                        ui.label(RichText::new("Auto-switch is OFF in Linked Games / Settings, so these rules do not run until you turn it on.").size(11.5).color(amber()));
                     }
                     ui.add_space(6.0);
                     let linked: Vec<String> = app.data.linked_games.iter().filter(|g| g.profile_id == p.id).map(|g| g.name.clone()).collect();
@@ -267,7 +267,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.label(label("LINKED GAMES (managed on the Linked Games page)"));
                         ui.horizontal_wrapped(|ui| {
                             for g in linked {
-                                badge(ui, &g.to_ascii_uppercase(), MAGENTA);
+                                badge(ui, &g.to_ascii_uppercase(), magenta());
                             }
                         });
                     }

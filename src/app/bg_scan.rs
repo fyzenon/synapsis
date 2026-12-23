@@ -27,6 +27,9 @@ pub struct ScanResult {
     pub razer: Vec<RazerAppProcess>,
     /// Third-party Chroma SDK apps that control lighting now.
     pub chroma: Vec<ChromaSdkApp>,
+    /// True when the companion-app lists were refreshed in this scan. A process-only scan
+    /// leaves them untouched and must not clear the stored lists.
+    pub companion: bool,
 }
 
 /// Something the UI thread should handle from the background scan.
@@ -38,17 +41,22 @@ pub enum ScanEvent {
 }
 
 /// The scan itself: the same calls as the old UI scan, in the same order.
-fn scan_now() -> ScanResult {
+fn scan_now(companion: bool) -> ScanResult {
     let (names, fullscreen) = crate::driver::DriverEngine::collect_process_scan();
-    let razer = platform::detect_razer_apps();
-    let chroma = platform::detect_chroma_sdk_apps();
-    ScanResult { names, fullscreen, razer, chroma }
+    // The Chroma SDK app check lists the modules of every process and costs about 100 ms.
+    // It runs only on companion scans; process scans stay cheap for idle CPU.
+    let (razer, chroma) = if companion {
+        (platform::detect_razer_apps(), platform::detect_chroma_sdk_apps())
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    ScanResult { names, fullscreen, razer, chroma, companion }
 }
 
 /// One worker thread that runs `scan_now` on request. Dropping the value
 /// closes the request channel and the thread ends.
 pub struct BgScan {
-    tx: Sender<()>,
+    tx: Sender<bool>,
     rx: Receiver<Result<ScanResult, String>>,
     in_flight: bool,
     started_at: Option<Instant>,
@@ -59,13 +67,13 @@ pub struct BgScan {
 
 impl BgScan {
     pub fn start(ctx: eframe::egui::Context) -> Self {
-        let (tx, req_rx) = std::sync::mpsc::channel::<()>();
+        let (tx, req_rx) = std::sync::mpsc::channel::<bool>();
         let (res_tx, rx) = std::sync::mpsc::channel::<Result<ScanResult, String>>();
         let spawned = std::thread::Builder::new()
             .name("synapsis-bg-scan".into())
             .spawn(move || {
-                while req_rx.recv().is_ok() {
-                    let res = std::panic::catch_unwind(scan_now)
+                while let Ok(companion) = req_rx.recv() {
+                    let res = std::panic::catch_unwind(|| scan_now(companion))
                         .map_err(|_| "the background scan stopped with an internal error".to_string());
                     if res_tx.send(res).is_err() {
                         break;
@@ -89,14 +97,16 @@ impl BgScan {
     /// Ask the worker for a new scan unless one is already running. A scan in
     /// flight longer than SCAN_TIMEOUT is dropped with a warning and a new one
     /// starts; a stopped worker is reported once and not retried.
-    pub fn request(&mut self) {
+    /// Ask for a scan. Returns true when the request was queued; false when a scan is still in
+    /// flight (the caller keeps its due time) or the worker is stopped.
+    pub fn request(&mut self, companion: bool) -> bool {
         if self.in_flight {
             let stale = self
                 .started_at
                 .map(|t| t.elapsed() > SCAN_TIMEOUT)
                 .unwrap_or(false);
             if !stale {
-                return;
+                return false;
             }
             self.in_flight = false;
             self.started_at = None;
@@ -106,11 +116,11 @@ impl BgScan {
             )));
         }
         if !self.alive {
-            return;
+            return false;
         }
         self.in_flight = true;
         self.started_at = Some(Instant::now());
-        if self.tx.send(()).is_err() {
+        if self.tx.send(companion).is_err() {
             self.in_flight = false;
             self.started_at = None;
             self.alive = false;
@@ -120,7 +130,9 @@ impl BgScan {
                     "the scan worker stopped; periodic process scans are paused until Synapsis restarts".into(),
                 ));
             }
+            return false;
         }
+        true
     }
 
     /// Take finished scans and warnings since the last call (usually zero or one).
@@ -151,7 +163,6 @@ impl BgScan {
         out
     }
 
-    #[cfg(test)]
     pub fn in_flight(&self) -> bool {
         self.in_flight
     }
@@ -170,7 +181,7 @@ mod tests {
     #[test]
     fn background_scan_runs_off_thread_and_returns_one_result() {
         let mut bg = BgScan::start(eframe::egui::Context::default());
-        bg.request();
+        bg.request(false);
         assert!(bg.in_flight());
         let deadline = Instant::now() + Duration::from_secs(15);
         let mut results = Vec::new();
@@ -197,13 +208,13 @@ mod tests {
             );
         }
         // The worker is ready for the next request.
-        bg.request();
+        bg.request(false);
         assert!(bg.in_flight());
     }
 
     #[test]
     fn stale_scan_is_dropped_and_reported() {
-        let (tx, _req_rx) = channel::<()>();
+        let (tx, _req_rx) = channel::<bool>();
         let (_res_tx, rx) = channel::<Result<ScanResult, String>>();
         let old = Instant::now() - SCAN_TIMEOUT - Duration::from_millis(1);
         let mut bg = BgScan {
@@ -215,7 +226,7 @@ mod tests {
             reported_dead: false,
             pending: Vec::new(),
         };
-        bg.request();
+        bg.request(false);
         assert!(bg.in_flight(), "a fresh request replaces the stale one");
         let events = bg.poll();
         assert_eq!(warning_count(&events), 1, "the dropped scan is reported");
@@ -223,7 +234,7 @@ mod tests {
 
     #[test]
     fn worker_disconnect_is_reported_once_and_not_retried() {
-        let (tx, _req_rx) = channel::<()>();
+        let (tx, _req_rx) = channel::<bool>();
         let (res_tx, rx) = channel::<Result<ScanResult, String>>();
         drop(res_tx);
         let mut bg = BgScan {
@@ -239,7 +250,7 @@ mod tests {
         assert_eq!(warning_count(&first), 1);
         assert!(!bg.in_flight());
         assert!(bg.poll().is_empty(), "the stop is reported only once");
-        bg.request();
+        bg.request(false);
         assert!(!bg.in_flight(), "a stopped worker is not retried");
         assert!(bg.poll().is_empty());
     }

@@ -325,9 +325,74 @@ impl Default for ClipSettings {
     }
 }
 
+/// Settings > Theme Design: the app design the whole window follows. All designs share the
+/// same pages, controls and data; only colours, spacing, shapes and layout change.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeDesign {
+    #[default]
+    Synapse,
+    GHub,
+    Adrenalin,
+    Nvidia,
+    RedDragon,
+}
+
+impl ThemeDesign {
+    pub const ALL: [Self; 5] = [Self::Synapse, Self::GHub, Self::Adrenalin, Self::Nvidia, Self::RedDragon];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Synapse => "Synapse",
+            Self::GHub => "GHub",
+            Self::Adrenalin => "Adrenalin",
+            Self::Nvidia => "Nvidia",
+            Self::RedDragon => "RedDragon",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Synapse => "synapse",
+            Self::GHub => "ghub",
+            Self::Adrenalin => "adrenalin",
+            Self::Nvidia => "nvidia",
+            Self::RedDragon => "reddragon",
+        }
+    }
+}
+
+/// Settings > Theme Color: dark, light, or follow the Windows app theme.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeColor {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+impl ThemeColor {
+    pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::System];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Light => "Light",
+            Self::System => "System",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct UserSettings {
+    /// Settings > Theme Design.
+    #[serde(default)]
+    pub theme_design: ThemeDesign,
+    /// Settings > Theme Color (Dark, Light, System).
+    #[serde(default)]
+    pub theme_color: ThemeColor,
     /// Block all HID writes to audio-category devices unless the user turns this off.
     pub audio_guard: bool,
     /// Pause live hardware writes while a linked or known Call of Duty process is running.
@@ -404,6 +469,8 @@ impl Default for GlobalShortcut {
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
+            theme_design: ThemeDesign::Synapse,
+            theme_color: ThemeColor::Dark,
             audio_guard: false,
             block_during_games: false,
             auto_switch_games: true,

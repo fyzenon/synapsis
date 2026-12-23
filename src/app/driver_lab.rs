@@ -1,7 +1,7 @@
 //! Driver Lab: safety guard console, HID scan, guarded protocol tools, raw reports,
 //! BLE framing tools and the live report log.
 
-use eframe::egui::{self, Color32, ComboBox, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke};
+use eframe::egui::{self, ComboBox, CornerRadius, Frame, Margin, RichText, ScrollArea, Stroke};
 
 use super::theme::*;
 use super::widgets::*;
@@ -173,7 +173,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     if app.listed_devices().is_empty() {
         banner(
             ui,
-            AMBER,
+            amber(),
             "No Razer device found.",
             "Lab actions need a target. Connect a Razer device and press Rescan HID. The guard summary and read-only HID scan below stay available.",
         );
@@ -189,7 +189,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 card_heading(ui, "Connection and guard");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    badge(ui, if live { "LIVE MODE" } else { "OFFLINE" }, if live { ACCENT } else { AMBER });
+                    badge(ui, if live { "LIVE MODE" } else { "OFFLINE" }, if live { accent() } else { amber() });
                 });
             });
             ui.label(note(ui, "Live mode sends HID reports to detected Razer devices. Optional switches in Settings can pause writes during games or block audio-category HID writes. Windows audio endpoints are opened only by the Kraken V4 Audio tab, and never while a linked game, known Call of Duty process, or fullscreen foreground app is detected, or Audio Guard is ON."));
@@ -199,9 +199,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     let ui = &mut cols[i % 2];
                     ui.horizontal(|ui| {
                         let (dot, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 4.0, if *ok { ACCENT } else { AMBER });
-                        ui.add_sized([150.0, 20.0], egui::Label::new(RichText::new(label).size(12.5).strong().color(TEXT)));
-                        ui.add(egui::Label::new(RichText::new(note).size(11.5).color(if *ok { TEXT_DIM } else { AMBER })).truncate());
+                        ui.painter().circle_filled(dot.center(), 4.0, if *ok { accent() } else { amber() });
+                        ui.add_sized([150.0, 20.0], egui::Label::new(RichText::new(label).size(12.5).strong().color(ink())));
+                        ui.add(egui::Label::new(RichText::new(note).size(11.5).color(if *ok { text_dim() } else { amber() })).truncate());
                     });
                 }
             });
@@ -220,16 +220,16 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         }
     }
     Frame::new()
-        .fill(Color32::from_rgb(20, 20, 20))
-        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-        .corner_radius(CornerRadius::same(6))
+        .fill(input_bg())
+        .stroke(Stroke::new(1.0_f32, border_soft()))
+        .corner_radius(CornerRadius::same(soft_radius()))
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(label("LAB TARGET"));
                 if devices.is_empty() {
-                    ui.label(RichText::new("No Razer target detected").size(12.5).color(AMBER));
+                    ui.label(RichText::new("No Razer target detected").size(12.5).color(amber()));
                 } else {
                     let sel_name = devices.iter().find(|d| d.key == app.lab_target).map(|d| format!("{} · {}", app.data.device_display_name(&d.key, &d.spec), d.spec.pid_label())).unwrap_or_else(|| "No device".into());
                     let mut sel = app.lab_target.clone();
@@ -243,12 +243,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     }
                 }
                 if let Some(d) = devices.iter().find(|d| d.key == app.lab_target) {
-                    badge(ui, d.spec.category.tag(), CYAN);
+                    badge(ui, d.spec.category.tag(), cyan());
                     if d.origin == DeviceOrigin::Detected {
-                        badge(ui, "LIVE PATH AVAILABLE", ACCENT);
+                        badge(ui, "LIVE PATH AVAILABLE", accent());
                     }
                     if d.spec.category.is_audio() && app.data.settings.audio_guard {
-                        badge(ui, "AUDIO GUARD ON", AMBER);
+                        badge(ui, "AUDIO GUARD ON", amber());
                     }
                 }
                 ui.label(note(ui, "Every report is logged with its bytes and the device reply."));
@@ -298,25 +298,25 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ]
                     };
                     for (label, act) in buttons {
-                        let resp = ui.add_enabled(has_target, egui::Button::new(RichText::new(format!(">  {label}")).size(12.0).color(TEXT_DIM)).fill(SURFACE_2).stroke(Stroke::new(1.0_f32, BORDER_SOFT)).corner_radius(7).min_size(egui::vec2(ui.available_width(), 30.0)));
+                        let resp = ui.add_enabled(has_target, egui::Button::new(RichText::new(format!(">  {label}")).size(12.0).color(text_dim())).fill(surface_2()).stroke(Stroke::new(1.0_f32, border_soft())).corner_radius(7).min_size(egui::vec2(ui.available_width(), 30.0)));
                         let resp = if has_target { resp } else { resp.on_disabled_hover_text(no_target_reason) };
                         if resp.clicked() {
                             action = Some(act);
                         }
                     }
                     if !has_target {
-                        ui.label(RichText::new(no_target_reason).size(11.0).color(AMBER));
+                        ui.label(RichText::new(no_target_reason).size(11.0).color(amber()));
                     }
                     ui.add_space(6.0);
                     ui.label(label("LAST COMMAND RESULT"));
                     Frame::new()
-                        .fill(Color32::from_rgb(10, 10, 10))
-                        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                        .corner_radius(CornerRadius::same(6))
+                        .fill(input_bg())
+                        .stroke(Stroke::new(1.0_f32, border_soft()))
+                        .corner_radius(CornerRadius::same(soft_radius()))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.add(egui::Label::new(RichText::new(&app.lab_result).size(11.5).color(TEXT_DIM).monospace()).selectable(true));
+                            ui.add(egui::Label::new(RichText::new(&app.lab_result).size(11.5).color(text_dim()).monospace()).selectable(true));
                         });
                 });
         });
@@ -331,7 +331,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.set_width(right_w - 40.0);
                     if k64_target {
                         card_heading(ui, "Raw report builder");
-                        banner(ui, AMBER, "Legacy 90-byte builder is not used on Kraken V4.", "Kraken V4 lighting, queries and audio use 64-byte report-0x02 frames (class, command, data size, value, XOR checksum). No 90-byte report is built or sent to this target. Use the quick commands here, or the Lighting and Audio tabs, for real frames.");
+                        banner(ui, amber(), "Legacy 90-byte builder is not used on Kraken V4.", "Kraken V4 lighting, queries and audio use 64-byte report-0x02 frames (class, command, data size, value, XOR checksum). No 90-byte report is built or sent to this target. Use the quick commands here, or the Lighting and Audio tabs, for real frames.");
                     } else {
                     card_heading(ui, "Raw report builder");
                     ui.label(note(ui, "90-byte USB HID feature report: status, transaction ID, remaining packets, protocol, data size, class, command, 80 argument bytes, CRC."));
@@ -378,9 +378,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     })();
                     ui.label(label("PREVIEW"));
                     Frame::new()
-                        .fill(Color32::from_rgb(10, 10, 10))
-                        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
-                        .corner_radius(CornerRadius::same(6))
+                        .fill(input_bg())
+                        .stroke(Stroke::new(1.0_f32, border_soft()))
+                        .corner_radius(CornerRadius::same(soft_radius()))
                         .inner_margin(Margin::same(10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -390,11 +390,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                     kv_row(ui, "TX ID", &format!("0x{:02X} (auto: 0x{auto_tx:02X})", rep.transaction_id));
                                     kv_row(ui, "Data size", &format!("{} byte(s)", rep.data_size));
                                     kv_row(ui, "CRC (XOR 2..87)", &format!("0x{:02X}", rep.crc));
-                                    ui.label(RichText::new(format!("head: {}", hex_compact(&bytes[..16.min(bytes.len())]))).size(11.0).color(TEXT_DIM).monospace());
-                                    ui.label(RichText::new(format!("crc byte 88 = {:02x} · reserved = {:02x}", bytes[88], bytes[89])).size(11.0).color(MUTED).monospace());
+                                    ui.label(RichText::new(format!("head: {}", hex_compact(&bytes[..16.min(bytes.len())]))).size(11.0).color(text_dim()).monospace());
+                                    ui.label(RichText::new(format!("crc byte 88 = {:02x} · reserved = {:02x}", bytes[88], bytes[89])).size(11.0).color(muted_fg()).monospace());
                                 }
                                 Err(e) => {
-                                    ui.label(RichText::new(format!("Cannot build report: {e}")).size(11.5).color(AMBER));
+                                    ui.label(RichText::new(format!("Cannot build report: {e}")).size(11.5).color(amber()));
                                 }
                             }
                         });
@@ -492,8 +492,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 card_heading(ui, "HID interfaces (read-only scan)");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    badge(ui, &format!("{} INTERFACE(S)", app.engine.interfaces.len()), MUTED);
-                    badge(ui, &format!("{} RAZER", app.engine.interfaces.iter().filter(|i| i.vendor_id == 0x1532).count()), ACCENT);
+                    badge(ui, &format!("{} INTERFACE(S)", app.engine.interfaces.len()), muted_fg());
+                    badge(ui, &format!("{} RAZER", app.engine.interfaces.iter().filter(|i| i.vendor_id == 0x1532).count()), accent());
                 });
             });
             ui.label(note(ui, "SetupAPI enumeration only. No device handle is opened during a scan, so audio and games are untouched."));
@@ -513,12 +513,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             continue;
                         }
                         _shown += 1;
-                        let col = if razer { ACCENT } else { MUTED };
+                        let col = if razer { accent() } else { muted_fg() };
                         ui.label(RichText::new(format!("0x{:04X}", iface.vendor_id)).size(11.0).color(col).monospace());
                         ui.label(RichText::new(format!("0x{:04X}", iface.product_id)).size(11.0).color(col).monospace());
                         let product = if iface.product.is_empty() { "-" } else { iface.product.as_str() };
-                        ui.add(egui::Label::new(RichText::new(product).size(11.5).color(if razer { TEXT } else { TEXT_DIM })).truncate()).on_hover_text(product);
-                        ui.add(egui::Label::new(RichText::new(&iface.device_path).size(10.5).color(MUTED).monospace()).truncate()).on_hover_text(iface.device_path.as_str());
+                        ui.add(egui::Label::new(RichText::new(product).size(11.5).color(if razer { ink() } else { text_dim() })).truncate()).on_hover_text(product);
+                        ui.add(egui::Label::new(RichText::new(&iface.device_path).size(10.5).color(muted_fg()).monospace()).truncate()).on_hover_text(iface.device_path.as_str());
                         ui.end_row();
                     }
                 });
@@ -534,9 +534,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     // --- Log console ----------------------------------------------------------------
     Frame::new()
-        .fill(Color32::from_rgb(12, 12, 12))
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .corner_radius(CornerRadius::same(6))
+        .fill(input_bg())
+        .stroke(Stroke::new(1.0_f32, border()))
+        .corner_radius(CornerRadius::same(soft_radius()))
         .inner_margin(Margin::same(20))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -550,7 +550,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     if toggle_chip(ui, &mut show, "HEX PAYLOADS ON", "HEX PAYLOADS OFF") {
                         app.lab_show_hex = show;
                     }
-                    badge(ui, &format!("{} ENTRIES", app.engine.logs.len()), MUTED);
+                    badge(ui, &format!("{} ENTRIES", app.engine.logs.len()), muted_fg());
                 });
             });
             ui.add_space(2.0);
@@ -561,18 +561,18 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
                 for entry in &app.engine.logs {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&entry.elapsed).size(10.5).color(MUTED).monospace());
+                        ui.label(RichText::new(&entry.elapsed).size(10.5).color(muted_fg()).monospace());
                         ui.label(RichText::new(entry.level.tag()).size(10.5).strong().color(rgb_color(entry.level.color())).monospace());
-                        ui.add(egui::Label::new(RichText::new(&entry.text).size(11.5).color(TEXT_DIM).monospace()).wrap());
+                        ui.add(egui::Label::new(RichText::new(&entry.text).size(11.5).color(text_dim()).monospace()).wrap());
                     });
                     if app.lab_show_hex {
                         if let Some(hex) = &entry.hex {
                             Frame::new()
-                                .fill(Color32::from_rgb(8, 8, 8))
+                                .fill(input_bg())
                                 .corner_radius(CornerRadius::same(4))
                                 .inner_margin(Margin::same(8))
                                 .show(ui, |ui| {
-                                    ui.add(egui::Label::new(RichText::new(hex.trim_end()).size(10.5).color(MUTED).monospace()).selectable(true));
+                                    ui.add(egui::Label::new(RichText::new(hex.trim_end()).size(10.5).color(muted_fg()).monospace()).selectable(true));
                                 });
                         }
                     }

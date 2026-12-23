@@ -16,25 +16,25 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
         Frame::new()
-            .fill(ACCENT)
+            .fill(accent())
             .corner_radius(14)
             .inner_margin(Margin::symmetric(18, 6))
             .show(ui, |ui| {
-                ui.label(RichText::new("GAMES").size(11.5).strong().color(DARK_TEXT));
+                ui.label(RichText::new("GAMES").size(11.5).strong().color(on_accent()));
             });
-        ui.label(RichText::new("DEVICES").size(11.5).color(Color32::from_rgb(115, 115, 115)));
+        ui.label(RichText::new("DEVICES").size(11.5).color(muted_fg()));
         ui.add_space(12.0);
-        ui.label(RichText::new("Views").size(11.0).color(MUTED));
+        ui.label(RichText::new("Views").size(11.0).color(muted_fg()));
         Frame::new()
-            .fill(SURFACE_2)
-            .stroke(Stroke::new(1.0_f32, BORDER))
+            .fill(surface_2())
+            .stroke(Stroke::new(1.0_f32, border()))
             .corner_radius(4)
             .inner_margin(Margin::symmetric(14, 6))
             .show(ui, |ui| {
-                ui.label(RichText::new("All games").size(11.5).color(TEXT));
+                ui.label(RichText::new("All games").size(11.5).color(ink()));
             });
         ui.add_space(8.0);
-        ui.label(RichText::new("Order").size(11.0).color(MUTED));
+        ui.label(RichText::new("Order").size(11.0).color(muted_fg()));
         if secondary_button(ui, "Drag to reorder · Sort A - Z").on_hover_text("Drag a card by its handle (⠿), or sort all games by name").clicked() {
             let names: std::collections::HashMap<String, String> = app.data.linked_games.iter().map(|g| (g.id.clone(), g.name.to_lowercase())).collect();
             let mut order = app.data.settings.linked_order.clone();
@@ -45,7 +45,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             app.info("Games sorted A - Z.");
         }
         ui.add_space(12.0);
-        ui.label(RichText::new("Search").size(11.0).color(MUTED));
+        ui.label(RichText::new("Search").size(11.0).color(muted_fg()));
         ui.add(egui::TextEdit::singleline(&mut app.linked_search).hint_text("Game name or executable").desired_width(210.0));
         if !app.linked_search.is_empty() && ghost_button(ui, "Clear").clicked() {
             app.linked_search.clear();
@@ -58,14 +58,14 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     if let Some(game) = app.engine.game_running().map(|s| s.to_string()) {
         banner(
             ui,
-            AMBER,
+            amber(),
             &format!("Game or fullscreen app detected: {game}."),
             if app.data.settings.block_during_games { "Pause writes in games is ON, so live HID writes and macro output pause while this process runs. Windows audio endpoints stay closed in either case." } else { "Pause writes in games is OFF, so live HID writes keep working. Windows audio endpoints stay closed while this process runs." },
         );
     } else {
         banner(
             ui,
-            ACCENT,
+            accent(),
             "No linked game, known Call of Duty process, or fullscreen foreground app is running.",
             "Synapsis checks process names and the foreground fullscreen window every two seconds. It never attaches to a game.",
         );
@@ -159,9 +159,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     if let Some(drag_id) = app.linked_dragging.clone() {
         let drag_name = games.iter().find(|g| g.id == drag_id).map(|g| g.name.clone()).unwrap_or_default();
         Frame::new()
-            .fill(Color32::from_rgb(24, 24, 24))
-            .stroke(Stroke::new(1.0_f32, ACCENT))
-            .corner_radius(CornerRadius::same(6))
+            .fill(soft_fill())
+            .stroke(Stroke::new(1.0_f32, accent()))
+            .corner_radius(CornerRadius::same(soft_radius()))
             .inner_margin(Margin::symmetric(12, 6))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -209,13 +209,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     // Dashed add tile that scrolls the eye to the add form below (the form stays inline and real).
     Frame::new()
         .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(70, 70, 70)))
-        .corner_radius(CornerRadius::same(6))
+        .stroke(Stroke::new(1.0_f32, border()))
+        .corner_radius(CornerRadius::same(soft_radius()))
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("+  ADD A GAME/PROGRAM OR DRAG AND DROP HERE").size(11.5).strong().color(MUTED));
+                ui.label(RichText::new("+  ADD A GAME/PROGRAM OR DRAG AND DROP HERE").size(11.5).strong().color(muted_fg()));
                 ui.label(note(ui, "Use the link form below: one executable per entry."));
             });
         });
@@ -296,7 +296,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }
         }
         if !can_link {
-            ui.label(RichText::new(link_reason).size(11.0).color(AMBER));
+            ui.label(RichText::new(link_reason).size(11.0).color(amber()));
         }
         ui.add_space(6.0);
         ui.label(note(ui, "Synapsis stores only the executable name. Full paths are reduced to their file name."));
@@ -314,7 +314,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for name in names.iter().take(12) {
                 let running = app.engine.processes.iter().any(|p| p == name);
-                badge(ui, name, if running { AMBER } else { MUTED });
+                badge(ui, name, if running { amber() } else { muted_fg() });
             }
         });
     });
@@ -347,34 +347,34 @@ fn game_card(
     let mut profile_changed = false;
     let cover_w = ui.available_width();
     let card_resp = Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, if running { Color32::from_rgb(110, 90, 42) } else { Color32::from_rgb(32, 32, 32) }))
-        .corner_radius(CornerRadius::same(6))
+        .fill(surface())
+        .stroke(Stroke::new(1.0_f32, if running { amber() } else { border() }))
+        .corner_radius(CornerRadius::same(soft_radius()))
         .inner_margin(Margin::same(14))
         .show(ui, |ui| {
             ui.set_width(cover_w - 28.0);
             // Cover placeholder: dark gradient-like tile with large initials.
             let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 96.0), egui::Sense::hover());
             let initials: String = game.name.chars().filter(|c| c.is_alphanumeric()).take(2).collect::<String>().to_ascii_uppercase();
-            ui.painter().rect_filled(rect, CornerRadius::same(5), Color32::from_rgb(20, 20, 20));
-            ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0_f32, BORDER), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(rect, CornerRadius::same(5), input_bg());
+            ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0_f32, border()), egui::StrokeKind::Inside);
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 if initials.is_empty() { "GM".to_string() } else { initials },
                 egui::FontId::proportional(30.0),
-                alpha(ACCENT, 170),
+                alpha(accent(), 170),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                let handle = ui.add(egui::Label::new(RichText::new("⠿").size(16.0).color(MUTED)).sense(egui::Sense::drag())).on_hover_text("Drag to reorder");
+                let handle = ui.add(egui::Label::new(RichText::new("⠿").size(16.0).color(muted_fg())).sense(egui::Sense::drag())).on_hover_text("Drag to reorder");
                 if handle.hovered() || handle.dragged() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 }
                 handles.push((game.id.clone(), handle.rect));
-                ui.label(RichText::new(&game.name).size(14.5).strong().color(TEXT));
+                ui.label(RichText::new(&game.name).size(14.5).strong().color(ink()));
                 if running {
-                    badge(ui, "RUNNING", AMBER);
+                    badge(ui, "RUNNING", amber());
                 }
                 if !game.enabled {
                     neutral_badge(ui, "DISABLED");
@@ -392,12 +392,12 @@ fn game_card(
                 });
             });
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&game.exe).size(12.0).color(CYAN).monospace());
-                ui.label(RichText::new(format!("-> profile '{}'", profile_name)).size(12.0).color(MUTED));
+                ui.label(RichText::new(&game.exe).size(12.0).color(cyan()).monospace());
+                ui.label(RichText::new(format!("-> profile '{}'", profile_name)).size(12.0).color(muted_fg()));
             });
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Profile").size(12.0).color(MUTED));
+                ui.label(RichText::new("Profile").size(12.0).color(muted_fg()));
                 ComboBox::from_id_salt(("linked_row_profile", &game.id))
                     .selected_text(profile_name.clone())
                     .width(180.0)

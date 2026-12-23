@@ -225,21 +225,21 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         } else {
             "Turn the buffer on below".into()
         };
-        stat_tile(ui, tile_w, "REPLAY BUFFER", &buffer_state, &buffer_sub, if buffer_on { ACCENT } else { MUTED });
+        stat_tile(ui, tile_w, "REPLAY BUFFER", &buffer_state, &buffer_sub, if buffer_on { accent() } else { muted_fg() });
         let game_text = game.clone().unwrap_or_else(|| "No known game".into());
         let game_sub = if game.is_some() { "In the foreground now" } else if cfg.games_only { "Buffer waits for a known game" } else { "Buffer works for everything" };
-        stat_tile(ui, tile_w, "ACTIVE GAME", &game_text, game_sub, if game.is_some() { ACCENT } else { MUTED });
+        stat_tile(ui, tile_w, "ACTIVE GAME", &game_text, game_sub, if game.is_some() { accent() } else { muted_fg() });
         let rec_text = if recording { format!("REC {}", fmt_len(app.clipper.record_seconds())) } else { "Idle".into() };
         let rec_sub = format!("{} · {} fps target", cfg.hotkey_record, 60);
-        stat_tile(ui, tile_w, "RECORDING", &rec_text, &rec_sub, if recording { RED } else { MUTED });
+        stat_tile(ui, tile_w, "RECORDING", &rec_text, &rec_sub, if recording { red() } else { muted_fg() });
         let store_text = format!("{} clips · {}", app.clips_ui.storage_files, human_size(app.clips_ui.storage_used));
         let store_sub = format!("Cap {:.2} GB · oldest removed first ({:.0}% used)", cfg.storage_cap_gb, used_pct);
-        stat_tile(ui, tile_w, "CLIP STORAGE", &store_text, &store_sub, if used_pct > 90.0 { AMBER } else { CYAN });
+        stat_tile(ui, tile_w, "CLIP STORAGE", &store_text, &store_sub, if used_pct > 90.0 { amber() } else { cyan() });
     });
 
     if let Some(err) = &app.clipper.buffer_failed {
         ui.add_space(8.0);
-        banner(ui, AMBER, "Replay buffer", err);
+        banner(ui, amber(), "Replay buffer", err);
     }
     if cfg.buffer_enabled && cfg.games_only && !buffer_on && game.is_none() {
         ui.add_space(8.0);
@@ -295,8 +295,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         Color32::WHITE,
                     );
                 } else {
-                    ui.painter().rect_filled(rect, 6.0, Color32::from_rgb(10, 18, 12));
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "NO THUMBNAIL", egui::FontId::proportional(11.0), MUTED);
+                    ui.painter().rect_filled(rect, 6.0, input_bg());
+                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "NO THUMBNAIL", egui::FontId::proportional(11.0), muted_fg());
                 }
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
@@ -533,7 +533,7 @@ fn settings_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings, d
             ui.label(RichText::new(format!(
                 "Not a valid hotkey: {}. Use Ctrl, Alt and/or Shift plus one letter A-Z or digit 0-9 (for example Ctrl+Alt+C). An invalid hotkey never fires.",
                 bad.join(" and ")
-            )).size(11.5).color(AMBER));
+            )).size(11.5).color(amber()));
         }
         ui.label(note(ui, "Format: Ctrl+Alt+C. The hotkeys work while the app runs in the background. At least one of Ctrl, Alt or Shift plus one letter A-Z or digit 0-9. Both hotkeys must parse or they do nothing."));
         ui.add_space(6.0);

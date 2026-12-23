@@ -17,18 +17,21 @@ pub enum TrayEvent {
 #[cfg(windows)]
 mod imp {
     use super::{Receiver, TrayEvent};
-    use std::ffi::OsStr;
+    use std::ffi::{c_void, OsStr};
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::null_mut;
+    use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::mpsc::{self, Sender};
     use std::sync::Mutex;
     use std::thread;
 
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
     use windows_sys::Win32::Graphics::Gdi::{
         DeleteDC, DeleteObject, GetDC, ReleaseDC, CreateBitmap, CreateCompatibleDC, CreateDIBSection, BITMAPINFO,
         BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
     };
+    use windows_sys::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
@@ -40,14 +43,16 @@ mod imp {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, BringWindowToTop, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyMenu, DestroyWindow, DispatchMessageW, EnumWindows, GetCursorPos, GetMessageW,
-        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        PostQuitMessage, PostMessageW, RegisterClassW, SetForegroundWindow, ShowWindow,
-        TrackPopupMenu, TranslateMessage, WNDCLASSW, HICON, HMENU, ICONINFO, MF_SEPARATOR,
-        MF_STRING, MSG, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
-        WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WS_OVERLAPPED,
+        GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        PostQuitMessage, PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
+        TrackPopupMenu, TranslateMessage, GWL_EXSTYLE, WNDCLASSW, HICON, HMENU, ICONINFO, MF_SEPARATOR,
+        MF_STRING, MSG, SW_MINIMIZE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+        WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
     };
 
     static TRAY_TX: Mutex<Option<Sender<TrayEvent>>> = Mutex::new(None);
+    /// egui context used to wake the UI at once when a tray event arrives (no polling timer).
+    static TRAY_WAKE: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
     const TRAY_CALLBACK: u32 = WM_APP + 1;
     const CMD_OPEN: usize = 1;
     const CMD_EXIT: usize = 2;
@@ -64,6 +69,10 @@ mod imp {
             if let Some(tx) = guard.as_ref() {
                 let _ = tx.send(ev);
             }
+        }
+        let wake = TRAY_WAKE.lock().ok().and_then(|g| g.clone());
+        if let Some(ctx) = wake {
+            ctx.request_repaint();
         }
     }
 
@@ -170,6 +179,94 @@ mod imp {
         1
     }
 
+    /// Original extended window style saved while the window sits minimised in the tray.
+    static SAVED_EXSTYLE: AtomicIsize = AtomicIsize::new(0);
+
+    #[repr(C)]
+    struct ITaskbarListVtbl {
+        query_interface: unsafe extern "system" fn(*mut c_void, *const windows_sys::core::GUID, *mut *mut c_void) -> i32,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        hr_init: unsafe extern "system" fn(*mut c_void) -> i32,
+        add_tab: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+        delete_tab: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+    }
+
+    const IID_ITASKBARLIST: windows_sys::core::GUID = windows_sys::core::GUID {
+        data1: 0x56FD_F342,
+        data2: 0xFD6D,
+        data3: 0x11D0,
+        data4: [0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90],
+    };
+
+    /// Add or remove the window's taskbar button without touching the window contents.
+    unsafe fn taskbar_tab(hwnd: HWND, add: bool) {
+        let _ = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let mut obj: *mut c_void = std::ptr::null_mut();
+        let hr = CoCreateInstance(
+            &windows_sys::Win32::UI::Shell::TaskbarList,
+            std::ptr::null_mut(),
+            CLSCTX_ALL,
+            &IID_ITASKBARLIST,
+            &mut obj,
+        );
+        if hr < 0 || obj.is_null() {
+            return;
+        }
+        let vtbl = *(obj as *const *const ITaskbarListVtbl);
+        if ((*vtbl).hr_init)(obj) >= 0 {
+            if add {
+                ((*vtbl).add_tab)(obj, hwnd);
+            } else {
+                ((*vtbl).delete_tab)(obj, hwnd);
+            }
+        }
+        ((*vtbl).release)(obj);
+    }
+
+    /// Hide to the tray. The window is minimised and removed from the taskbar and Alt+Tab.
+    /// A hidden wgpu window spins its render thread at 100% CPU on this backend, so keeping it
+    /// minimised (with no taskbar tab) gives true tray-only behaviour with near-zero CPU.
+    pub fn hide_to_tray() -> bool {
+        let mut search = WindowSearch { pid: std::process::id(), found: None };
+        unsafe {
+            EnumWindows(Some(enum_main_window), &mut search as *mut WindowSearch as LPARAM);
+            if let Some(hwnd) = search.found {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SAVED_EXSTYLE.store(ex, Ordering::SeqCst);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize));
+                taskbar_tab(hwnd, false);
+                ShowWindow(hwnd, SW_MINIMIZE);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Startup hidden state: take the window off the taskbar and cloak it with DWM while
+    /// leaving it visible to the renderer. A minimised window is not painted, and a window
+    /// minimised before the first seconds of rendering never settles on this GPU driver
+    /// (one core stays at 100%). A cloaked, unminimised window idles at zero CPU.
+    pub fn hide_to_tray_startup() -> bool {
+        let mut search = WindowSearch { pid: std::process::id(), found: None };
+        unsafe {
+            EnumWindows(Some(enum_main_window), &mut search as *mut WindowSearch as LPARAM);
+            if let Some(hwnd) = search.found {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                // The hidden launch is created with no taskbar button; remember a normal style
+                // so the tray Open action restores a regular taskbar window.
+                let normal = (ex & !(WS_EX_TOOLWINDOW as isize)) | WS_EX_APPWINDOW as isize;
+                SAVED_EXSTYLE.store(normal, Ordering::SeqCst);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize));
+                taskbar_tab(hwnd, false);
+                let cloak: u32 = 1;
+                DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, &cloak as *const u32 as *const _, 4);
+                return true;
+            }
+        }
+        false
+    }
+
     /// Show, restore and focus this process's main Synapsis window (even when it is hidden
     /// in the tray or minimised).
     pub fn show_main_window() -> bool {
@@ -177,6 +274,13 @@ mod imp {
         unsafe {
             EnumWindows(Some(enum_main_window), &mut search as *mut WindowSearch as LPARAM);
             if let Some(hwnd) = search.found {
+                let no_cloak: u32 = 0;
+                DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, &no_cloak as *const u32 as *const _, 4);
+                let saved = SAVED_EXSTYLE.swap(0, Ordering::SeqCst);
+                if saved != 0 {
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, saved);
+                }
+                taskbar_tab(hwnd, true);
                 if IsIconic(hwnd) != 0 {
                     ShowWindow(hwnd, SW_RESTORE);
                 } else {
@@ -249,11 +353,14 @@ mod imp {
         }
     }
 
-    pub fn spawn_tray() -> Result<Receiver<TrayEvent>, String> {
+    pub fn spawn_tray(ctx: eframe::egui::Context) -> Result<Receiver<TrayEvent>, String> {
         let (tx, rx) = mpsc::channel::<TrayEvent>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         if let Ok(mut guard) = TRAY_TX.lock() {
             *guard = Some(tx);
+        }
+        if let Ok(mut guard) = TRAY_WAKE.lock() {
+            *guard = Some(ctx);
         }
         thread::Builder::new()
             .name("synapsis-tray".into())
@@ -481,12 +588,12 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{apply_autostart, autostart_registered, ensure_startup_flag, show_main_window, spawn_tray};
+pub use imp::{apply_autostart, autostart_registered, ensure_startup_flag, hide_to_tray, hide_to_tray_startup, show_main_window, spawn_tray};
 
 #[cfg(not(windows))]
 mod imp {
     use super::{Receiver, TrayEvent};
-    pub fn spawn_tray() -> Result<Receiver<TrayEvent>, String> {
+    pub fn spawn_tray(_ctx: eframe::egui::Context) -> Result<Receiver<TrayEvent>, String> {
         Err("tray is available on Windows only".into())
     }
     pub fn apply_autostart(_enabled: bool) -> Result<(), String> {
@@ -501,7 +608,13 @@ mod imp {
     pub fn show_main_window() -> bool {
         true
     }
+    pub fn hide_to_tray() -> bool {
+        false
+    }
+    pub fn hide_to_tray_startup() -> bool {
+        false
+    }
 }
 
 #[cfg(not(windows))]
-pub use imp::{apply_autostart, autostart_registered, ensure_startup_flag, show_main_window, spawn_tray};
+pub use imp::{apply_autostart, autostart_registered, ensure_startup_flag, hide_to_tray, hide_to_tray_startup, show_main_window, spawn_tray};

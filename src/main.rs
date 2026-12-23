@@ -407,18 +407,33 @@ fn desktop_bounds() -> (f32, f32, f32, f32) {
 }
 
 fn native_options(renderer: eframe::Renderer, window: Option<WindowState>, hidden: bool) -> eframe::NativeOptions {
+    // The window is always created visible to the renderer. A --startup hidden launch starts
+    // off screen with no taskbar button, then cloaks the window on its first update (DWM cloak
+    // keeps it paintable). A window created hidden (with_visible(false)) or minimised before
+    // the GPU driver settles spins one core at 100% CPU on Windows.
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_min_inner_size([MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT])
         .with_title("Synapsis")
         .with_app_id("synapsis")
-        .with_visible(!hidden);
-    viewport = match window {
-        Some(ws) => viewport
-            .with_inner_size([ws.width, ws.height])
-            .with_position([ws.x, ws.y])
-            .with_maximized(ws.maximized),
-        None => viewport.with_inner_size([DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT]),
-    };
+        .with_visible(true);
+    if hidden {
+        viewport = viewport
+            .with_taskbar(false)
+            .with_position([-32000.0, -32000.0])
+            .with_maximized(false)
+            .with_inner_size([
+                window.map(|w| w.width).unwrap_or(DEFAULT_WINDOW_WIDTH),
+                window.map(|w| w.height).unwrap_or(DEFAULT_WINDOW_HEIGHT),
+            ]);
+    } else {
+        viewport = match window {
+            Some(ws) => viewport
+                .with_inner_size([ws.width, ws.height])
+                .with_position([ws.x, ws.y])
+                .with_maximized(ws.maximized),
+            None => viewport.with_inner_size([DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT]),
+        };
+    }
     let mut options = eframe::NativeOptions {
         renderer,
         viewport,

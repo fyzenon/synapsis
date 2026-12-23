@@ -1,7 +1,7 @@
 //! Cortex-style Performance section: read-only booster summary and per-device performance
 //! controls gathered in one place. Nothing here closes processes or "cleans" the system.
 
-use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Stroke};
+use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke};
 
 use super::theme::*;
 use super::widgets::*;
@@ -14,16 +14,16 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
         egui::Frame::new()
-            .fill(ACCENT)
+            .fill(accent())
             .corner_radius(14)
             .inner_margin(egui::Margin::symmetric(14, 6))
             .show(ui, |ui| {
-                ui.label(RichText::new("GAME BOOSTER").size(11.5).strong().color(DARK_TEXT));
+                ui.label(RichText::new("GAME BOOSTER").size(11.5).strong().color(on_accent()));
             });
-        ui.label(RichText::new("SYSTEM CLEAN").size(11.5).color(Color32::from_rgb(115, 115, 115)));
-        ui.label(RichText::new("SPEED UP").size(11.5).color(Color32::from_rgb(115, 115, 115)));
-        ui.label(RichText::new("DEFRAG").size(11.5).color(Color32::from_rgb(115, 115, 115)));
-        ui.label(RichText::new("MY RIG").size(11.5).color(Color32::from_rgb(115, 115, 115)));
+        ui.label(RichText::new("SYSTEM CLEAN").size(11.5).color(muted_fg()));
+        ui.label(RichText::new("SPEED UP").size(11.5).color(muted_fg()));
+        ui.label(RichText::new("DEFRAG").size(11.5).color(muted_fg()));
+        ui.label(RichText::new("MY RIG").size(11.5).color(muted_fg()));
         ui.label(note(ui, "Only Game Booster is in this build; the grey names are not tools."));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if secondary_button(ui, "Open Devices").clicked() {
@@ -58,9 +58,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     // --- Summary block (Cortex Booster layout: large status line, then buttons/badges) --------
     Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(32, 32, 32)))
-        .corner_radius(CornerRadius::same(6))
+        .fill(surface())
+        .stroke(Stroke::new(1.0_f32, border()))
+        .corner_radius(CornerRadius::same(soft_radius()))
         .inner_margin(Margin::same(22))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -73,7 +73,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             } else {
                 format!("{} devices with DPI or polling controls", devices.len())
             };
-            ui.label(RichText::new(status_line).size(21.0).strong().color(TEXT));
+            ui.label(RichText::new(status_line).size(21.0).strong().color(ink()));
             ui.add_space(2.0);
             ui.label(body(
                 "Cortex-style performance overview: real device DPI, polling and power settings in one place. Read-only process status; no process is closed.",
@@ -82,12 +82,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.horizontal_wrapped(|ui| {
                 let live_now = app.engine.safety.mode() == crate::driver::EngineMode::LiveArmed;
                 if live_now {
-                    badge(ui, "LIVE", ACCENT);
+                    badge(ui, "LIVE", accent());
                 } else {
-                    badge(ui, "SIMULATION", AMBER);
+                    badge(ui, "SIMULATION", amber());
                 }
-                badge(ui, if app.engine.synapse_running() { "SYNAPSE RUNNING" } else { "SYNAPSE CLOSED" }, MUTED);
-                badge(ui, &match &game { Some(g) => format!("GAME: {g}"), None => "NO GAME DETECTED".into() }, if game.is_some() { AMBER } else { ACCENT });
+                badge(ui, if app.engine.synapse_running() { "SYNAPSE RUNNING" } else { "SYNAPSE CLOSED" }, muted_fg());
+                badge(ui, &match &game { Some(g) => format!("GAME: {g}"), None => "NO GAME DETECTED".into() }, if game.is_some() { amber() } else { accent() });
             });
         });
 
@@ -110,16 +110,16 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             let mut open_key: Option<String> = None;
             for (key, name, pid, dpi, line) in &devices {
                 Frame::new()
-                    .fill(Color32::from_rgb(21, 21, 21))
-                    .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
+                    .fill(soft_fill())
+                    .stroke(Stroke::new(1.0_f32, border_soft()))
                     .corner_radius(CornerRadius::same(4))
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(RichText::new(name).size(13.0).strong().color(TEXT));
-                                ui.label(RichText::new(format!("0x{pid:04X} · {dpi} DPI · {line}")).size(10.5).color(MUTED));
+                                ui.label(RichText::new(name).size(13.0).strong().color(ink()));
+                                ui.label(RichText::new(format!("0x{pid:04X} · {dpi} DPI · {line}")).size(10.5).color(muted_fg()));
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if secondary_button(ui, "Open performance tab").clicked() {

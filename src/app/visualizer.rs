@@ -240,7 +240,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             if !can_toggle {
                 toggle.response.on_disabled_hover_text(reason);
             }
-            ui.label(RichText::new(format!("Visualizer is off: {reason}")).size(11.5).color(AMBER));
+            ui.label(RichText::new(format!("Visualizer is off: {reason}")).size(11.5).color(amber()));
         }
         ui.add_space(2.0);
         ui.label(note(ui, "The visualizer follows the default Windows playback endpoint (music, a video or a game). It streams at 25 fps to the wired Kraken V4 (USB 0x056B); the wireless dongle does not take live frames."));
@@ -250,7 +250,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.label(label("TARGET DEVICE"));
             let sel_name = names.iter().find(|(k, _)| *k == app.viz_target).map(|(_, n)| n.clone()).unwrap_or_else(|| "No device".into());
             let mut sel = app.viz_target.clone();
-            egui::ComboBox::from_id_salt("viz_target").selected_text(RichText::new(sel_name).size(12.5).color(TEXT)).width(240.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("viz_target").selected_text(RichText::new(sel_name).size(12.5).color(ink())).width(240.0).show_ui(ui, |ui| {
                 for (key, name) in &names {
                     ui.selectable_value(&mut sel, key.clone(), name);
                 }
@@ -288,7 +288,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 let cx = rect.left() + cell_w * (z as f32 + 0.5);
                 let cy = rect.top() + 44.0;
                 painter.circle_filled(egui::pos2(cx, cy), 16.0, Color32::from_rgb(c[0], c[1], c[2]));
-                painter.circle_stroke(egui::pos2(cx, cy), 16.0, egui::Stroke::new(1.5_f32, Color32::from_rgb(40, 40, 40)));
+                painter.circle_stroke(egui::pos2(cx, cy), 16.0, egui::Stroke::new(1.5_f32, border()));
                 let bar_h = band * 40.0;
                 painter.rect_filled(
                     egui::Rect::from_min_max(egui::pos2(cx - 6.0, rect.bottom() - 8.0 - bar_h), egui::pos2(cx + 6.0, rect.bottom() - 8.0)),
@@ -309,7 +309,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             kv_row(ui, "Audio", "WASAPI loopback, default playback endpoint");
             if let Some(err) = &app.viz_error {
                 ui.add_space(4.0);
-                ui.label(RichText::new(err).size(11.5).color(AMBER));
+                ui.label(RichText::new(err).size(11.5).color(amber()));
             }
             ui.add_space(6.0);
             ui.label(note(ui, "\"Enable for selected apps\" is not shown: the visualizer follows the Windows default playback device while it is on."));

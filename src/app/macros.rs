@@ -83,7 +83,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 
     banner(
         ui,
-        CYAN,
+        cyan(),
         "Macros are notes until a real key binding exists.",
         "This build has no hardware button binding and no macro key hook. A macro created here is saved as a note in your profile only: \"Assigned to\" is a label, not a binding, and no key or mouse button on your hardware runs it. Play live sends the recorded keys and mouse clicks to Windows only when you press it, and it refuses while a game is running.",
     );
@@ -148,9 +148,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         let (sw, _) = ui.allocate_exact_size(egui::vec2(6.0, 38.0), Sense::hover());
                         ui.painter().rect_filled(sw, CornerRadius::same(3), rgb_color(def.color));
                         ui.vertical(|ui| {
-                            ui.add(egui::Label::new(RichText::new(&def.name).size(13.5).strong().color(TEXT)).truncate());
-                            ui.label(RichText::new(def.summary()).size(11.0).color(MUTED));
-                            ui.label(RichText::new(def.repeat.label()).size(10.5).color(MUTED));
+                            ui.add(egui::Label::new(RichText::new(&def.name).size(13.5).strong().color(ink())).truncate());
+                            ui.label(RichText::new(def.summary()).size(11.0).color(muted_fg()));
+                            ui.label(RichText::new(def.repeat.label()).size(10.5).color(muted_fg()));
                         });
                     });
                 });
@@ -181,7 +181,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.horizontal(|ui| {
                         card_heading(ui, "Macro editor");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format!("{} · {}", m.summary(), m.repeat.label())).size(11.5).color(MUTED));
+                            ui.label(RichText::new(format!("{} · {}", m.summary(), m.repeat.label())).size(11.5).color(muted_fg()));
                         });
                     });
                     ui.add_space(4.0);
@@ -199,11 +199,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     }
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Colour").size(12.0).color(MUTED));
+                        ui.label(RichText::new("Colour").size(12.0).color(muted_fg()));
                         for c in COLORS {
                             let selected = m.color == c;
                             let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
-                            ui.painter().rect_filled(rect, CornerRadius::same(6), rgb_color(c));
+                            ui.painter().rect_filled(rect, CornerRadius::same(soft_radius()), rgb_color(c));
                             if selected {
                                 ui.painter().rect_stroke(rect.expand(1.5), CornerRadius::same(7), Stroke::new(1.5_f32, Color32::WHITE), egui::StrokeKind::Outside);
                             }
@@ -218,7 +218,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     });
                     ui.add_space(2.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("Repeat mode").size(12.0).color(MUTED));
+                        ui.label(RichText::new("Repeat mode").size(12.0).color(muted_fg()));
                         let old_mode = m.repeat;
                         let mut mode = old_mode;
                         ComboBox::from_id_salt("macro_repeat_mode").selected_text(mode.label()).width(170.0).show_ui(ui, |ui| {
@@ -231,12 +231,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             changed = true;
                         }
                         if m.repeat == RepeatMode::RepeatCount {
-                            ui.label(RichText::new("Times").size(12.0).color(MUTED));
+                            ui.label(RichText::new("Times").size(12.0).color(muted_fg()));
                             if ui.add(DragValue::new(&mut m.repeat_count).range(1..=99)).changed() {
                                 changed = true;
                             }
                         }
-                        ui.label(RichText::new("Assigned to").size(12.0).color(MUTED)).on_hover_text("Note only. This build has no hardware button binding, so this text does not run the macro.");
+                        ui.label(RichText::new("Assigned to").size(12.0).color(muted_fg())).on_hover_text("Note only. This build has no hardware button binding, so this text does not run the macro.");
                         if ui.add(egui::TextEdit::singleline(&mut m.assigned_to).hint_text("note only, no binding").desired_width(190.0)).changed() {
                             changed = true;
                         }
@@ -257,17 +257,17 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.horizontal(|ui| {
                         card_heading(ui, "Timeline preview");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(format!("{} / {}", format_ms(looped), format_ms(total_ms))).size(11.5).color(MUTED).monospace());
+                            ui.label(RichText::new(format!("{} / {}", format_ms(looped), format_ms(total_ms))).size(11.5).color(muted_fg()).monospace());
                         });
                     });
                     ui.add_space(2.0);
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 54.0), Sense::hover());
                     let painter = ui.painter_at(rect);
-                    painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(10, 10, 10));
-                    painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, BORDER_SOFT), egui::StrokeKind::Inside);
+                    painter.rect_filled(rect, CornerRadius::same(soft_radius()), input_bg());
+                    painter.rect_stroke(rect, CornerRadius::same(soft_radius()), Stroke::new(1.0_f32, border_soft()), egui::StrokeKind::Inside);
                     let inner = rect.shrink2(egui::vec2(8.0, 10.0));
                     if m.events.is_empty() {
-                        painter.text(inner.center(), Align2::CENTER_CENTER, "No events yet", FontId::proportional(12.0), MUTED);
+                        painter.text(inner.center(), Align2::CENTER_CENTER, "No events yet", FontId::proportional(12.0), muted_fg());
                     } else {
                         let scale = inner.width() / total_ms as f32;
                         let mut x = inner.left();
@@ -275,16 +275,16 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             let w = (ev.delay_ms as f32 * scale).max(3.0);
                             let seg = Rect::from_min_size(egui::pos2(x, inner.top()), egui::vec2((w - 1.0).max(2.0), inner.height()));
                             let base = rgb_color(m.color);
-                            let col = if active == Some(i) { ACCENT } else { alpha(base, 130) };
+                            let col = if active == Some(i) { accent() } else { alpha(base, 130) };
                             painter.rect_filled(seg, CornerRadius::same(3), col);
                             if w > 26.0 {
-                                painter.text(seg.left_top() + egui::vec2(4.0, 3.0), Align2::LEFT_TOP, ev.kind.short_kind(), FontId::monospace(8.0), if active == Some(i) { DARK_TEXT } else { Color32::from_rgb(10, 16, 24) });
+                                painter.text(seg.left_top() + egui::vec2(4.0, 3.0), Align2::LEFT_TOP, ev.kind.short_kind(), FontId::monospace(8.0), if active == Some(i) { on_accent() } else { on_accent() });
                             }
                             x += w;
                         }
                         if app.macro_play_started.is_some() {
                             let px = inner.left() + inner.width() * (looped as f32 / total_ms as f32);
-                            painter.line_segment([egui::pos2(px, rect.top() + 4.0), egui::pos2(px, rect.bottom() - 4.0)], Stroke::new(2.0_f32, ACCENT));
+                            painter.line_segment([egui::pos2(px, rect.top() + 4.0), egui::pos2(px, rect.bottom() - 4.0)], Stroke::new(2.0_f32, accent()));
                         }
                     }
                     ui.add_space(6.0);
@@ -318,27 +318,27 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             stop_live = true;
                         }
                         let rec_label = if app.macro_recording { "Stop recording" } else { "Record keys in this window" };
-                        let rec_fill = if app.macro_recording { Color32::from_rgb(84, 28, 34) } else { SURFACE_2 };
-                        let rec_stroke = if app.macro_recording { Stroke::new(1.0_f32, RED) } else { Stroke::new(1.0_f32, BORDER) };
-                        if ui.add(egui::Button::new(RichText::new(rec_label).size(12.5).strong().color(if app.macro_recording { RED } else { TEXT })).fill(rec_fill).stroke(rec_stroke).corner_radius(8).min_size(egui::vec2(0.0, 32.0))).clicked() {
+                        let rec_fill = if app.macro_recording { danger_fill() } else { surface_2() };
+                        let rec_stroke = if app.macro_recording { Stroke::new(1.0_f32, red()) } else { Stroke::new(1.0_f32, border()) };
+                        if ui.add(egui::Button::new(RichText::new(rec_label).size(12.5).strong().color(if app.macro_recording { red() } else { ink() })).fill(rec_fill).stroke(rec_stroke).corner_radius(8).min_size(egui::vec2(0.0, 32.0))).clicked() {
                             record_toggle = true;
                         }
                     });
                     if app.macro_recording {
                         ui.add_space(4.0);
-                        banner(ui, AMBER, "Recording to the open macro.", "Press keys outside text fields. Each key becomes a key-tap step. Mouse and global input are never hooked. Stop recording before editing text fields.");
+                        banner(ui, amber(), "Recording to the open macro.", "Press keys outside text fields. Each key becomes a key-tap step. Mouse and global input are never hooked. Stop recording before editing text fields.");
                     }
                     if m.events.is_empty() {
                         ui.add_space(4.0);
-                        ui.label(RichText::new("Preview playback and Play live are disabled: add at least one event first.").size(11.5).strong().color(AMBER));
+                        ui.label(RichText::new("Preview playback and Play live are disabled: add at least one event first.").size(11.5).strong().color(amber()));
                     }
                     if let Some((i, k)) = &invalid_step {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("Step {} has an invalid key '{}'. It would stop live playback, so Play live is disabled. Use a key name such as A, Enter, ArrowUp, F4 or a chord such as Ctrl+C.", i + 1, k.trim())).size(11.5).strong().color(AMBER));
+                        ui.label(RichText::new(format!("Step {} has an invalid key '{}'. It would stop live playback, so Play live is disabled. Use a key name such as A, Enter, ArrowUp, F4 or a chord such as Ctrl+C.", i + 1, k.trim())).size(11.5).strong().color(amber()));
                     }
                     if let Some(game) = &game_running {
                         ui.add_space(4.0);
-                        ui.label(RichText::new(format!("Play live is blocked now: {game} is running. A live macro cannot start and nothing is sent while a game, linked game, known Call of Duty process or fullscreen foreground app runs.")).size(11.5).strong().color(AMBER));
+                        ui.label(RichText::new(format!("Play live is blocked now: {game} is running. A live macro cannot start and nothing is sent while a game, linked game, known Call of Duty process or fullscreen foreground app runs.")).size(11.5).strong().color(amber()));
                     }
                     ui.add_space(2.0);
                     ui.label(note(ui, "Preview playback animates only inside Synapsis. Live playback uses Windows SendInput and sends real input to the focused window. Play live is always refused while a game, linked game, known Call of Duty process or fullscreen foreground app runs, whether Pause writes in games is ON or OFF; a running live macro stops and releases held keys when a game starts or on Stop live macro. A macro is a note until a real key binding exists: this build adds no binding."));
@@ -368,14 +368,14 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     let events_len = m.events.len();
                     for (i, ev) in m.events.iter_mut().enumerate() {
                         Frame::new()
-                            .fill(Color32::from_rgb(20, 20, 20))
-                            .stroke(Stroke::new(1.0_f32, if active == Some(i) { ACCENT } else { BORDER_SOFT }))
-                            .corner_radius(CornerRadius::same(6))
+                            .fill(input_bg())
+                            .stroke(Stroke::new(1.0_f32, if active == Some(i) { accent() } else { border_soft() }))
+                            .corner_radius(CornerRadius::same(soft_radius()))
                             .inner_margin(Margin::symmetric(10, 6))
                             .show(ui, |ui| {
                                 ui.set_width(right_w - 60.0);
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(format!("{:02}", i + 1)).size(11.0).color(MUTED).monospace());
+                                    ui.label(RichText::new(format!("{:02}", i + 1)).size(11.0).color(muted_fg()).monospace());
                                     let mut delay = ev.delay_ms;
                                     if ui.add(DragValue::new(&mut delay).range(0..=600_000).speed(5).suffix(" ms")).on_hover_text("Delay before this event").changed() {
                                         ev.delay_ms = delay;
@@ -412,17 +412,17 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                             }
                                         }
                                         MacroEventKind::MouseMove(dx, dy) => {
-                                            ui.label(RichText::new("dx").size(11.0).color(MUTED));
+                                            ui.label(RichText::new("dx").size(11.0).color(muted_fg()));
                                             if ui.add(DragValue::new(dx).range(-4000..=4000).prefix("x ")).changed() {
                                                 changed = true;
                                             }
-                                            ui.label(RichText::new("dy").size(11.0).color(MUTED));
+                                            ui.label(RichText::new("dy").size(11.0).color(muted_fg()));
                                             if ui.add(DragValue::new(dy).range(-4000..=4000).prefix("y ")).changed() {
                                                 changed = true;
                                             }
                                         }
                                         MacroEventKind::Scroll(n) => {
-                                            ui.label(RichText::new("notches").size(11.0).color(MUTED));
+                                            ui.label(RichText::new("notches").size(11.0).color(muted_fg()));
                                             if ui.add(DragValue::new(n).range(-20..=20)).changed() {
                                                 changed = true;
                                             }
@@ -437,13 +437,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                         }
                                     }
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.add(egui::Button::new(RichText::new("x").size(14.0).color(TEXT_DIM)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Delete step").clicked() {
+                                        if ui.add(egui::Button::new(RichText::new("x").size(14.0).color(text_dim())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Delete step").clicked() {
                                             del_ev = Some(i);
                                         }
-                                        if i + 1 < events_len && ui.add(egui::Button::new(RichText::new("Dn").size(12.0).color(TEXT_DIM)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Move down").clicked() {
+                                        if i + 1 < events_len && ui.add(egui::Button::new(RichText::new("Dn").size(12.0).color(text_dim())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Move down").clicked() {
                                             move_ev = Some((i, 1));
                                         }
-                                        if i > 0 && ui.add(egui::Button::new(RichText::new("Up").size(12.0).color(TEXT_DIM)).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Move up").clicked() {
+                                        if i > 0 && ui.add(egui::Button::new(RichText::new("Up").size(12.0).color(text_dim())).fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).on_hover_text("Move up").clicked() {
                                             move_ev = Some((i, -1));
                                         }
                                     });
@@ -489,13 +489,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                 });
                             }
                             6 => {
-                                ui.label(RichText::new("dx").size(11.0).color(MUTED));
+                                ui.label(RichText::new("dx").size(11.0).color(muted_fg()));
                                 ui.add(DragValue::new(&mut app.macro_new_x).range(-4000..=4000));
-                                ui.label(RichText::new("dy").size(11.0).color(MUTED));
+                                ui.label(RichText::new("dy").size(11.0).color(muted_fg()));
                                 ui.add(DragValue::new(&mut app.macro_new_y).range(-4000..=4000));
                             }
                             7 => {
-                                ui.label(RichText::new("notches").size(11.0).color(MUTED));
+                                ui.label(RichText::new("notches").size(11.0).color(muted_fg()));
                                 ui.add(DragValue::new(&mut app.macro_new_x).range(-20..=20));
                             }
                             9 => {
@@ -503,7 +503,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             }
                             _ => {}
                         }
-                        ui.label(RichText::new("delay").size(11.0).color(MUTED));
+                        ui.label(RichText::new("delay").size(11.0).color(muted_fg()));
                         ui.add(DragValue::new(&mut app.macro_new_delay).range(0..=600_000).speed(5).suffix(" ms"));
                         if secondary_button(ui, "+ Add step").clicked() {
                             if matches!(nk, 0 | 1 | 2) && crate::core::macro_engine::parse_keystroke(&app.macro_new_key).is_none() {

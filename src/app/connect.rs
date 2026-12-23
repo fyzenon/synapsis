@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, RichText, Sense, Stroke};
+use eframe::egui::{self, Align2, Color32, FontId, RichText, Sense, Stroke};
 
 use super::theme::*;
 use super::widgets::*;
@@ -296,7 +296,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }));
         });
         if !dll_present {
-            ui.label(RichText::new("Disabled: RzChromaBroadcastAPI64.dll was not found in the Razer ChromaBroadcast folder.").size(11.0).color(AMBER));
+            ui.label(RichText::new("Disabled: RzChromaBroadcastAPI64.dll was not found in the Razer ChromaBroadcast folder.").size(11.0).color(amber()));
         }
         ui.add_space(6.0);
         ui.columns(2, |cols| {
@@ -319,7 +319,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             });
             ui.add_space(4.0);
             if let Some(err) = &app.bridge_error {
-                ui.label(RichText::new(err).size(11.5).color(AMBER));
+                ui.label(RichText::new(err).size(11.5).color(amber()));
             }
             ui.label(note(ui, "Partner app id: the Chroma Broadcast API accepts the Works-with-Chroma id MSI Mystic Light 4E3B9618-DB98-4E59-B65E-E842C047F7C7 on this PC (a made-up id returns error 4309). The bridge never invents a colour: each frame comes from a real SDK colour event. Frames go to the wired Kraken V4 (0x056B). If no colour event arrives for 2.5 s, the partner effect ends and Synapsis lighting returns."));
             // Live colours: 5 Chroma Link circles + the 9-LED ring Synapsis sends.
@@ -335,8 +335,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 let cx = rect.left() + 18.0 + i as f32 * 38.0;
                 let cy = rect.top() + 22.0;
                 painter.circle_filled(egui::pos2(cx, cy), 14.0, rgb_color(c));
-                painter.circle_stroke(egui::pos2(cx, cy), 14.0, Stroke::new(1.5_f32, Color32::from_rgb(70, 70, 70)));
-                painter.text(egui::pos2(cx, cy + 22.0), Align2::CENTER_CENTER, format!("CL{}", i + 1), FontId::proportional(10.0), MUTED);
+                painter.circle_stroke(egui::pos2(cx, cy), 14.0, Stroke::new(1.5_f32, border()));
+                painter.text(egui::pos2(cx, cy + 22.0), Align2::CENTER_CENTER, format!("CL{}", i + 1), FontId::proportional(10.0), muted_fg());
             }
             let ring = cols_now.map(|c| chroma_bridge::link_to_ring(&c));
             // Fit the 9-LED ring beside the 5 Chroma Link circles on narrow (1280) layouts.
@@ -347,11 +347,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 let cx = rect.left() + 240.0 + z as f32 * ring_step;
                 let cy = rect.top() + 22.0;
                 painter.circle_filled(egui::pos2(cx, cy), ring_radius, rgb_color(c));
-                painter.circle_stroke(egui::pos2(cx, cy), ring_radius, Stroke::new(1.2_f32, Color32::from_rgb(70, 70, 70)));
-                painter.text(egui::pos2(cx, cy + 20.0), Align2::CENTER_CENTER, format!("{}", z + 1), FontId::proportional(9.5), MUTED);
+                painter.circle_stroke(egui::pos2(cx, cy), ring_radius, Stroke::new(1.2_f32, border()));
+                painter.text(egui::pos2(cx, cy + 20.0), Align2::CENTER_CENTER, format!("{}", z + 1), FontId::proportional(9.5), muted_fg());
             }
-            painter.text(egui::pos2(rect.left() + 92.0, rect.top() + 70.0), Align2::CENTER_CENTER, "Chroma Link CL1..CL5", FontId::proportional(10.0), TEXT_DIM);
-            painter.text(egui::pos2(rect.left() + 240.0 + ring_step * 4.0, rect.top() + 70.0), Align2::CENTER_CENTER, "Kraken V4 ring: 1..9", FontId::proportional(10.0), TEXT_DIM);
+            painter.text(egui::pos2(rect.left() + 92.0, rect.top() + 70.0), Align2::CENTER_CENTER, "Chroma Link CL1..CL5", FontId::proportional(10.0), text_dim());
+            painter.text(egui::pos2(rect.left() + 240.0 + ring_step * 4.0, rect.top() + 70.0), Align2::CENTER_CENTER, "Kraken V4 ring: 1..9", FontId::proportional(10.0), text_dim());
             ui.label(note(ui, "Ring mapping: LED1..9 = CL1 CL2 CL3 CL4 CL5 CL4 CL3 CL2 CL1. CL1 is the base colour and stays at both ends."));
             ui.add_space(4.0);
             if let Some(c) = cols_now {
@@ -372,7 +372,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 ui.label(note(ui, "Nothing yet. Turn the bridge ON, then start a Chroma SDK app that sets Chroma Link colours."));
             } else {
                 for line in &app.bridge_log {
-                    ui.label(RichText::new(line).size(11.0).monospace().color(TEXT_DIM));
+                    ui.label(RichText::new(line).size(11.0).monospace().color(text_dim()));
                 }
             }
         });
@@ -382,7 +382,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.add_space(4.0);
             for (name, ok, detail) in probe {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(if *ok { "FOUND" } else { "MISSING" }).size(10.5).strong().color(if *ok { ACCENT } else { AMBER }));
+                    ui.label(RichText::new(if *ok { "FOUND" } else { "MISSING" }).size(10.5).strong().color(if *ok { accent() } else { amber() }));
                     ui.label(body(format!("{name}: {detail}")));
                 });
             }
@@ -392,7 +392,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             if sdk_present {
                 ui.label(note(ui, "The bridge uses the installed Razer Chroma Connect SDK (Chroma Broadcast API). It does not read or change Razer cloud settings."));
             } else {
-                ui.label(RichText::new("Disabled: the Razer Chroma SDK is not installed on this PC.").size(11.0).color(AMBER));
+                ui.label(RichText::new("Disabled: the Razer Chroma SDK is not installed on this PC.").size(11.0).color(amber()));
             }
             ui.label(note(ui, "Partner app id note: the SDK checks the id against its bundled broadcast.dat list; the Sample and Test ids are rejected with 4309, so Synapsis registers with the accepted MSI Mystic Light id (Init returns 0)."));
         });

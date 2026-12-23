@@ -14,24 +14,24 @@ use crate::driver;
 fn section_header(ui: &mut egui::Ui, text: &str) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 0.0);
-        ui.label(RichText::new("▾").size(10.0).color(MUTED));
-        ui.label(RichText::new(text.to_ascii_uppercase()).size(11.0).strong().color(MUTED));
+        ui.label(RichText::new("▾").size(10.0).color(muted_fg()));
+        ui.label(RichText::new(text.to_ascii_uppercase()).size(11.0).strong().color(muted_fg()));
     });
 }
 
 /// Draw a small battery outline with a fill meter and the percent text. Real values only.
 fn battery_mark(ui: &mut egui::Ui, pct: Option<u8>) {
     if let Some(p) = pct {
-        ui.label(RichText::new(format!("{p}%")).size(11.5).strong().color(TEXT));
+        ui.label(RichText::new(format!("{p}%")).size(11.5).strong().color(ink()));
         let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 11.0), Sense::hover());
         let p = ui.painter();
-        p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0_f32, TEXT_DIM), StrokeKind::Inside);
+        p.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0_f32, text_dim()), StrokeKind::Inside);
         p.rect_filled(
             egui::Rect::from_min_size(rect.min + Vec2::new(2.0, 2.0), Vec2::new((rect.width() - 4.0) * pct.unwrap_or(0) as f32 / 100.0, rect.height() - 4.0)),
             CornerRadius::same(1),
-            if pct.unwrap_or(0) < 20 { RED } else { ACCENT },
+            if pct.unwrap_or(0) < 20 { red() } else { accent() },
         );
-        p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.right() - 1.0, rect.center().y - 2.0), Vec2::new(2.0, 4.0)), 1.0, TEXT_DIM);
+        p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.right() - 1.0, rect.center().y - 2.0), Vec2::new(2.0, 4.0)), 1.0, text_dim());
     }
 }
 
@@ -39,8 +39,8 @@ fn battery_mark(ui: &mut egui::Ui, pct: Option<u8>) {
 fn module_icon(ui: &mut egui::Ui, glyph: &str, diameter: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(diameter, diameter), Sense::hover());
     let c = rect.center();
-    ui.painter().circle_filled(c, diameter * 0.5, ACCENT);
-    ui.painter().text(c, Align2::CENTER_CENTER, glyph, FontId::proportional(diameter * 0.34), Color32::from_rgb(10, 20, 10));
+    ui.painter().circle_filled(c, diameter * 0.5, accent());
+    ui.painter().text(c, Align2::CENTER_CENTER, glyph, FontId::proportional(diameter * 0.34), on_accent());
 }
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
@@ -52,7 +52,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
         for (text, selected) in [("DASHBOARD", true), ("GAMER ROOM", false), ("DEVICES & MODULES", false), ("GLOBAL SHORTCUTS", false)] {
-            let (fill, fg) = if selected { (ACCENT, DARK_TEXT) } else { (Color32::TRANSPARENT, Color32::from_rgb(175, 175, 175)) };
+            let (fill, fg) = if selected { (accent(), on_accent()) } else { (Color32::TRANSPARENT, text_dim()) };
             ui.add_enabled(
                 false,
                 Button::new(RichText::new(text).size(11.5).strong().color(fg))
@@ -81,8 +81,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let status_line = super::machine_status_line(&detected_pids, &app.dongle_link);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
-        ui.label(RichText::new("DETECTED NOW").size(10.0).strong().color(ACCENT));
-        ui.label(RichText::new(status_line.as_str()).size(11.5).color(if any_connected { TEXT_DIM } else { AMBER }));
+        ui.label(RichText::new("DETECTED NOW").size(10.0).strong().color(accent()));
+        ui.label(RichText::new(status_line.as_str()).size(11.5).color(if any_connected { text_dim() } else { amber() }));
     });
     ui.add_space(12.0);
 
@@ -115,9 +115,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 let pct = dev.battery.map(|(p, _)| p);
                 let selected = app.selected_device.as_deref() == Some(dev.key.as_str());
                 let frame = Frame::new()
-                    .fill(SURFACE)
-                    .stroke(Stroke::new(if selected { 1.3_f32 } else { 1.0_f32 }, if selected { ACCENT } else { BORDER }))
-                    .corner_radius(CornerRadius::same(8))
+                    .fill(surface())
+                    .stroke(Stroke::new(if selected { 1.3_f32 } else { 1.0_f32 }, if selected { accent() } else { border() }))
+                    .corner_radius(CornerRadius::same(soft_radius()))
                     .inner_margin(Margin::same(14));
                 let inner = frame.show(ui, |ui| {
                     // The frame is created inside horizontal_wrapped, so its child inherits a
@@ -126,7 +126,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.set_width(card_w - 28.0);
                     ui.set_height(card_h - 28.0);
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(spec.pid_label()).size(10.0).color(MUTED).monospace());
+                        ui.label(RichText::new(spec.pid_label()).size(10.0).color(muted_fg()).monospace());
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             battery_mark(ui, pct);
                         });
@@ -138,8 +138,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         mesh_preview(ui, spec.layout, &colors, mesh_size);
                     });
                     ui.vertical_centered(|ui| {
-                        ui.add(egui::Label::new(RichText::new(display_name.to_ascii_uppercase()).size(12.5).strong().color(TEXT)).truncate());
-                        ui.label(RichText::new(format!("Profile: {}", profile.name)).size(11.5).color(ACCENT));
+                        ui.add(egui::Label::new(RichText::new(display_name.to_ascii_uppercase()).size(12.5).strong().color(ink())).truncate());
+                        ui.label(RichText::new(format!("Profile: {}", profile.name)).size(11.5).color(accent()));
                     });
                     });
                 });
@@ -190,9 +190,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.spacing_mut().item_spacing = egui::vec2(tile_gap, tile_gap);
             for (glyph, title, sub, page) in row {
                 let frame = Frame::new()
-                    .fill(SURFACE)
-                    .stroke(Stroke::new(1.0_f32, BORDER))
-                    .corner_radius(CornerRadius::same(8))
+                    .fill(surface())
+                    .stroke(Stroke::new(1.0_f32, border()))
+                    .corner_radius(CornerRadius::same(soft_radius()))
                     .inner_margin(Margin::same(12));
                 let inner = frame.show(ui, |ui| {
                     ui.set_width(tile_w - 24.0);
@@ -201,8 +201,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.add_space((tile_h * 0.10).clamp(4.0, 22.0));
                         module_icon(ui, glyph, (tile_h * 0.34).clamp(46.0, 76.0));
                         ui.add_space(10.0);
-                        ui.add(egui::Label::new(RichText::new(title.to_ascii_uppercase()).size(11.5).strong().color(TEXT)).wrap());
-                        ui.add(egui::Label::new(RichText::new(sub.as_str()).size(10.0).color(MUTED)).wrap());
+                        ui.add(egui::Label::new(RichText::new(title.to_ascii_uppercase()).size(11.5).strong().color(ink())).wrap());
+                        ui.add(egui::Label::new(RichText::new(sub.as_str()).size(10.0).color(muted_fg())).wrap());
                     });
                 });
                 let resp = ui.interact(inner.response.rect, ui.id().with(("dash-mod", title)), Sense::click());
@@ -228,7 +228,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     card_heading(ui, "CONNECTION");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { ACCENT } else { AMBER });
+                        badge(ui, if live { "LIVE" } else { "OFFLINE" }, if live { accent() } else { amber() });
                     });
                 });
                 ui.label(note(ui, "Writes go to detected Razer hardware. Optional pause-in-games and audio HID blocks live in Settings."));
@@ -236,10 +236,10 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 for (label_text, ok, text) in guard_rows.iter().take(6) {
                     ui.horizontal(|ui| {
                         let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
-                        ui.painter().circle_filled(dot.center(), 3.5, if *ok { ACCENT } else { AMBER });
-                        ui.label(RichText::new(label_text).size(11.5).strong().color(TEXT_DIM));
+                        ui.painter().circle_filled(dot.center(), 3.5, if *ok { accent() } else { amber() });
+                        ui.label(RichText::new(label_text).size(11.5).strong().color(text_dim()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.add(egui::Label::new(RichText::new(text.as_str()).size(11.0).color(if *ok { MUTED } else { AMBER })).truncate());
+                            ui.add(egui::Label::new(RichText::new(text.as_str()).size(11.0).color(if *ok { muted_fg() } else { amber() })).truncate());
                         });
                     });
                 }
@@ -261,9 +261,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
                 for log in logs {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&log.elapsed).size(10.0).color(MUTED).monospace());
+                        ui.label(RichText::new(&log.elapsed).size(10.0).color(muted_fg()).monospace());
                         ui.label(RichText::new(log.level.tag()).size(9.5).strong().color(rgb_color(log.level.color())).monospace());
-                        ui.add(egui::Label::new(RichText::new(log.text).size(11.0).color(TEXT_DIM)).truncate());
+                        ui.add(egui::Label::new(RichText::new(log.text).size(11.0).color(text_dim())).truncate());
                     });
                 }
                 ui.add_space(4.0);

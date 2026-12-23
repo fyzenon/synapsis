@@ -175,6 +175,9 @@ impl DeviceWatcher {
     pub fn start() -> Self {
         DeviceWatcher
     }
+    pub fn start_watching(_ctx: eframe::egui::Context) -> Self {
+        DeviceWatcher
+    }
     pub fn is_armed(&self) -> bool {
         false
     }
