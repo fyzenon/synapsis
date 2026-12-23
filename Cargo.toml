@@ -1,6 +1,6 @@
 [package]
 name = "synapsis"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2021"
 description = "Clean-room Rust control studio for Razer devices, combining Synapse and Chroma workflows."
 license = "MIT"

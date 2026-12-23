@@ -6,6 +6,7 @@ use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Stroke}
 use super::theme::*;
 use super::widgets::*;
 use super::{DeviceDetailTab, RuntimeDevice, SynapsisApp};
+use crate::core::lighting::rd_brush_colour;
 use crate::core::model::*;
 use crate::driver::brands::*;
 
@@ -1121,6 +1122,107 @@ fn rd_segment_leds(from: (f32, f32), to: (f32, f32)) -> Vec<u8> {
     out
 }
 
+/// Horizontal position (0 left edge .. 1 right edge) of each EVision LED slot for the
+/// Synapsis brush animation. Slots without a key stay at 0 and are never painted or streamed.
+fn rd_led_positions(keys: &[RdKey]) -> Vec<f32> {
+    let mut pos = vec![0.0f32; EVISION_LED_COUNT];
+    for k in keys {
+        pos[k.led as usize] = ((k.x + k.w * 0.5) / RD_BOARD_W).clamp(0.0, 1.0);
+    }
+    pos
+}
+
+/// EVision key-table entry of a named key (the code the key sends). Used to find which
+/// live-colour entry (key-table index) lights the LED of that key during an animation.
+fn rd_key_table_code(name: &str) -> Option<[u8; 3]> {
+    let usage = match name {
+        "Esc" => 0x29,
+        "`" => 0x35,
+        "Tab" => 0x2B,
+        "Caps Lock" => 0x39,
+        "Space" => 0x2C,
+        "Backspace" => 0x2A,
+        "Enter" => 0x28,
+        "Menu" => 0x65,
+        "Print Screen" => 0x46,
+        "Scroll Lock" => 0x47,
+        "Pause" => 0x48,
+        "-" => 0x2D,
+        "=" => 0x2E,
+        "[" => 0x2F,
+        "]" => 0x30,
+        "\\" => 0x31,
+        ";" => 0x33,
+        "'" => 0x34,
+        "," => 0x36,
+        "." => 0x37,
+        "/" => 0x38,
+        "Insert" => 0x49,
+        "Home" => 0x4A,
+        "Page Up" => 0x4B,
+        "Delete" => 0x4C,
+        "End" => 0x4D,
+        "Page Down" => 0x4E,
+        "Left arrow" => 0x50,
+        "Down arrow" => 0x51,
+        "Up arrow" => 0x52,
+        "Right arrow" => 0x4F,
+        "Num Lock" => 0x53,
+        "Keypad /" => 0x54,
+        "Keypad *" => 0x55,
+        "Keypad -" => 0x56,
+        "Keypad +" => 0x57,
+        "Keypad Enter" => 0x58,
+        "Keypad 0" => 0x62,
+        "Keypad ." => 0x63,
+        "Left Ctrl" => return Some([0x02, 0x01, 0x01]),
+        "Left Shift" => return Some([0x02, 0x01, 0x02]),
+        "Left Alt" => return Some([0x02, 0x01, 0x04]),
+        "Left Win" => return Some([0x02, 0x01, 0x08]),
+        "Right Ctrl" => return Some([0x02, 0x01, 0x10]),
+        "Right Shift" => return Some([0x02, 0x01, 0x20]),
+        "Right Alt" => return Some([0x02, 0x01, 0x40]),
+        "Fn" => return Some([0x05, 0x02, 0x02]),
+        other => {
+            let b = other.as_bytes();
+            if b.len() == 1 && b[0].is_ascii_uppercase() {
+                0x04 + (b[0] - b'A')
+            } else if b.len() == 1 && (b'1'..=b'9').contains(&b[0]) {
+                0x1E + (b[0] - b'1')
+            } else if other == "0" {
+                0x27
+            } else if let Some(n) = other.strip_prefix('F').and_then(|d| d.parse::<u8>().ok()).filter(|n| (1..=12).contains(n)) {
+                0x3A + n - 1
+            } else if let Some(n) = other.strip_prefix("Keypad ").and_then(|d| d.parse::<u8>().ok()).filter(|n| (1..=9).contains(n)) {
+                0x59 + n - 1
+            } else {
+                return None;
+            }
+        }
+    };
+    Some([0x02, 0x02, usage])
+}
+
+/// Live-colour map for Synapsis-rendered per-key animation. `table` is the 128-entry EVision
+/// key table (entries 0xC0..0x240): live entry i lights the key whose code is entry i. Returns
+/// (live_to_led, led_pos): for each live entry the flash LED slot (row * 21 + col) of that key,
+/// or 255 when the entry is not a keyboard key (media codes, unused matrix entries); and each
+/// LED's horizontal position 0..1 across the board.
+pub(crate) fn rd_live_map(table: &[[u8; 3]]) -> (Vec<u8>, Vec<f32>) {
+    let keys = rd_key_layout();
+    let led_pos = rd_led_positions(&keys);
+    let by_code: Vec<([u8; 3], u8)> = keys.iter().filter_map(|k| rd_key_table_code(k.name).map(|c| (c, k.led))).collect();
+    let live_to_led = table
+        .iter()
+        .map(|e| by_code.iter().find(|(c, _)| c == e).map(|(_, led)| *led).unwrap_or(255))
+        .collect();
+    (live_to_led, led_pos)
+}
+
+fn rd_mode_name(code: u8) -> &'static str {
+    REDDRAGON_MODES.iter().find(|(m, _)| *m == code).map(|(_, n)| *n).unwrap_or("unknown mode")
+}
+
 /// Label colour with enough contrast against the key's LED colour.
 fn rd_key_text_colour(c: Rgb) -> Color32 {
     let luma = (0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32) / 255.0;
@@ -1281,7 +1383,7 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
     section_card(
         ui,
         "Per-key colours",
-        "378 bytes at command 0x10/0x11 (126 LEDs, index = row * 21 + column). Keys sit on the real 104-key full-size ANSI board at their real sizes, each writing its EVision LED slot (Esc 0, F1–F12 1–12, Print Screen 14, Scroll Lock 15, Pause 16, and so on). Only the changed 54-byte packets are sent, then all 126 colours are read back.",
+        "378 bytes at command 0x10/0x11 (126 LEDs, index = row * 21 + column). Keys sit on the real 104-key full-size ANSI board at their real sizes, each writing its EVision LED slot (Esc 0, F1–F12 1–12, Print Screen 14, Scroll Lock 15, Pause 16, and so on). Only the changed 54-byte packets are sent, then all 126 colours are read back. Brush animation: the keyboard itself only stores static per-key colours (mode 20); Breathing, Fade, Wave and Spectrum are drawn by Synapsis and sent as EVision live colour frames (command 0x12, RAM only, 128 entries) at 25 fps.",
         |ui| {
             ui.horizontal(|ui| {
                 ui.label(label("BRUSH"));
@@ -1297,6 +1399,81 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                     fill_action = Some("off");
                 }
             });
+            ui.add_space(8.0);
+            ui.label(label("BRUSH ANIMATION"));
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 5.0);
+                for anim in RdBrushAnim::all() {
+                    let selected = s.reddragon.brush_anim == anim;
+                    let who = if anim.is_synapsis() { "Synapsis" } else { "keyboard" };
+                    let text = format!("{} · {who}", anim.label());
+                    let tip = format!("{}. {}", anim.label(), anim.tagline());
+                    let clicked = pill_choice(ui, &text, selected, &tip);
+                    if clicked && (!selected || (anim.is_synapsis() && s.reddragon.mode != 20)) {
+                        s.reddragon.brush_anim = anim;
+                        if anim.is_synapsis() {
+                            s.reddragon.mode = 20;
+                        }
+                        changed = true;
+                    }
+                }
+            });
+            let brush_anim = s.reddragon.brush_anim;
+            if brush_anim.is_synapsis() {
+                if s.reddragon.mode == 20 {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(label("ANIMATE SPEED"));
+                        let mut speed = s.reddragon.anim_speed.clamp(1, 5) as u32;
+                        if ui.add(egui::Slider::new(&mut speed, 1..=5)).changed() {
+                            s.reddragon.anim_speed = speed as u8;
+                            changed = true;
+                        }
+                        ui.label(note(ui, if speed == 1 { "Slowest (1)" } else if speed == 5 { "Fastest (5)" } else { "1 = slowest, 5 = fastest" }));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(label("ANIMATE OFFSET"));
+                        let mut offset = s.reddragon.anim_offset.min(100) as u32;
+                        if ui.add(egui::Slider::new(&mut offset, 0..=100).suffix("%")).changed() {
+                            s.reddragon.anim_offset = offset as u8;
+                            changed = true;
+                        }
+                        ui.label(note(ui, if offset == 0 { "All keys in step (0%)" } else if offset >= 100 { "One full cycle left to right (100%)" } else { "Delay from the left edge to the right edge" }));
+                    });
+                    ui.label(note(ui, &format!(
+                        "{} is drawn by Synapsis and sent to the keyboard as EVision live colour frames about 25 times a second while Synapsis runs (the keyboard keeps them only in RAM). The keyboard stores the painted colours as static mode 20 and shows them again when Synapsis exits. Animate Speed and Animate Offset belong to the Synapsis animation: the keyboard has no per-key animation, offset or speed (its modes 1-18 are whole-keyboard effects with one header colour and one global speed).",
+                        brush_anim.label()
+                    )));
+                    if rd.mode != 20 {
+                        ui.label(note(ui, &format!(
+                            "Synapsis live stream: not streaming now: the keyboard reports mode {} ({}), not Custom per-key (mode 20). While that lasts the keyboard shows its firmware effect; pick another effect above and then Custom per-key to send mode 20 again.",
+                            rd.mode,
+                            rd_mode_name(rd.mode)
+                        )));
+                    } else if let Some(reason) = app.live_write_disable_reason(key, spec) {
+                        ui.label(note(ui, &format!("Synapsis is not streaming now: {reason}")));
+                    } else if app.rd_live.is_streaming() {
+                        ui.label(note(ui, &format!("Synapsis live stream: {} frames sent (EVision command 0x12, 25 fps, 128 entries).", app.rd_live.frames_sent())));
+                    } else {
+                        ui.label(note(ui, "Synapsis live stream: starting."));
+                    }
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(note(ui, &format!(
+                            "Paused: the selected lighting effect is mode {} ({}) and the keyboard shows that firmware effect instead of the per-key colours. {} runs when the keyboard is in Custom per-key (mode 20).",
+                            s.reddragon.mode,
+                            rd_mode_name(s.reddragon.mode),
+                            brush_anim.label()
+                        )));
+                        if ui.small_button("Switch to Custom per-key (mode 20)").on_hover_text("Send mode 20 to the keyboard and start this Synapsis animation.").clicked() {
+                            s.reddragon.mode = 20;
+                            changed = true;
+                        }
+                    });
+                }
+            } else {
+                ui.label(note(ui, "Static is stored in the keyboard: mode 20 keeps the painted colours with Synapsis closed and sends no animation frames. The keyboard's own animated modes are whole-keyboard effects with one header colour, one global speed and one direction; it has no per-key animation, offset or speed. Pick Breathing, Fade, Wave or Spectrum to have Synapsis animate the painted colours; that switches the keyboard to mode 20."));
+            }
             ui.add_space(6.0);
             let unit = ((ui.available_width() - 4.0) / RD_BOARD_W).clamp(14.0, 46.0);
             let board_w = unit * RD_BOARD_W;
@@ -1366,6 +1543,11 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                 None
             };
 
+            // On-screen preview of the Synapsis brush animation while the keyboard is in
+            // Custom per-key mode (mode 20). Static shows the painted colours.
+            let preview_anim = brush_anim.is_synapsis() && s.reddragon.mode == 20 && rd.mode == 20;
+            let preview_time = app.anim_time;
+            let led_pos = rd_led_positions(&keys);
             let gap = (unit * 0.045).clamp(1.2, 2.2);
             let radius = ((unit * 0.13).round() as u8).clamp(4, 7);
             for k in &keys {
@@ -1374,7 +1556,12 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                     egui::vec2(k.w * unit, k.h * unit),
                 )
                 .shrink(gap);
-                let c = s.reddragon.keys.get(k.led as usize).copied().unwrap_or([0, 0, 0]);
+                let painted = s.reddragon.keys.get(k.led as usize).copied().unwrap_or([0, 0, 0]);
+                let c = if preview_anim {
+                    rd_brush_colour(painted, brush_anim, led_pos.get(k.led as usize).copied().unwrap_or(0.0), preview_time, s.reddragon.anim_speed, s.reddragon.anim_offset)
+                } else {
+                    painted
+                };
                 painter.rect_filled(r, CornerRadius::same(radius), rgb32(c));
                 let lit = c[0] as u16 + c[1] as u16 + c[2] as u16 > 30;
                 let outline = if hover_led == Some(k.led) {
@@ -1397,6 +1584,9 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
             ui.add_space(6.0);
             let lit = keys.iter().filter(|k| s.reddragon.keys.get(k.led as usize).map_or(false, |c| c.iter().any(|b| *b != 0))).count();
             ui.label(note(ui, &format!("{lit} of {} keys are lit. Click a key or press and drag across keys to paint with the brush colour; the keyboard switches to Custom per-key (mode 20) automatically.", keys.len())));
+            if preview_anim {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+            }
             ui.add_space(4.0);
             if ui.small_button("Use brush as effect colour").on_hover_text("Copy the brush colour into the header colour used by the other effects.").clicked() {
                 fill_action = Some("match");
@@ -1421,7 +1611,7 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
         },
     );
     ui.add_space(6.0);
-    ui.label(note(ui, "Per-key colours are stored in the keyboard's custom colour memory (used by mode 20). The header colour for the other effects is the COLOUR control above."));
+    ui.label(note(ui, "Per-key colours are stored in the keyboard's custom colour memory (used by mode 20). The header colour for the other effects is the COLOUR control above. Synapsis-rendered brush animations are live colour frames while Synapsis runs; the keyboard itself has no per-key animation."));
     ui.data_mut(|d| d.insert_temp(brush_id, brush));
     ui.add_space(10.0);
     if changed {
@@ -1841,5 +2031,47 @@ mod tests {
         assert!(rd_segment_leds((1.5, 0.5), (1.5, 0.5)).is_empty());
         // The empty strip below the board has no LEDs: the page shows only real keys.
         assert!(rd_segment_leds((0.7, 7.2), (2.7, 7.2)).is_empty());
+    }
+
+    #[test]
+    fn reddragon_live_map_follows_the_key_table() {
+        // Full 128-entry key table read from the real K582RGB V2 (320F:5000), offset 0xC0..0x240.
+        let hex = "020229 020235 02022B 020239 020102 020101 020253 D0A201 02023A 02021E 020214 020204 020264 020108 020254 D0A202 02023B 02021F 02021A 020216 02021D 020104 020255 D0A203 02023C 020220 020208 020207 02021B 020291 020256 D0A204 02023D 020221 020215 020209 020206 02028B 02025F D0A205 02023E 020222 020217 02020A 020219 02022C 020260 D0A206 02023F 020223 02021C 02020B 020205 02028A 020261 D0A207 020240 020224 020218 02020D 020211 020288 02025C D0A208 020241 020225 02020C 02020E 020210 020290 02025D 020000 020242 020226 020212 02020F 020236 020140 02025E 020000 020243 020227 020213 020233 020237 050202 020257 03EA00 020244 02022D 02022F 020234 020238 020265 02025A 038301 020245 02022E 020230 020232 020287 020110 02025B 03CD00 020246 02022A 020231 020228 020120 020250 020262 03E900 020247 020249 02024C 02024B 020252 020251 020263 020289 020248 02024A 02024D 02024E 020259 02024F 020258 020285";
+        let table: Vec<[u8; 3]> = hex
+            .split_whitespace()
+            .map(|s| [u8::from_str_radix(&s[0..2], 16).unwrap(), u8::from_str_radix(&s[2..4], 16).unwrap(), u8::from_str_radix(&s[4..6], 16).unwrap()])
+            .collect();
+        assert_eq!(table.len(), 128);
+        let (map, pos) = rd_live_map(&table);
+        assert_eq!(map.len(), 128);
+        assert_eq!(pos.len(), 126);
+        let keys = rd_key_layout();
+        let led_of = |n: &str| by_name(&keys, n).led;
+        // Live entry 0 is Escape, 1 is Backquote, 8 is F1, 9 is 1, 126 is Keypad Enter.
+        assert_eq!(map[0], led_of("Esc"));
+        assert_eq!(map[1], led_of("`"));
+        assert_eq!(map[8], led_of("F1"));
+        assert_eq!(map[9], led_of("1"));
+        assert_eq!(map[13], led_of("Left Win"));
+        assert_eq!(map[126], led_of("Keypad Enter"));
+        // Every named key is addressed exactly once by the live table.
+        let mut hit = [0u8; 126];
+        for led in &map {
+            if *led != 255 {
+                hit[*led as usize] += 1;
+            }
+        }
+        for k in &keys {
+            assert_eq!(hit[k.led as usize], 1, "{} is addressed once", k.name);
+        }
+        assert_eq!(map.iter().filter(|l| **l != 255).count(), 104);
+        // Media codes, ISO-only keys and unused matrix entries stay dark in live frames.
+        let dark = [7usize, 12, 15, 23, 29, 31, 37, 39, 47, 53, 55, 61, 63, 69, 71, 79, 87, 95, 99, 100, 103, 111, 119, 127];
+        for (i, led) in map.iter().enumerate() {
+            assert_eq!(*led == 255, dark.contains(&i), "live entry {i}");
+        }
+        // Horizontal position runs only over real keys, left to right.
+        assert!(pos[led_of("Esc") as usize] < pos[led_of("Keypad .") as usize]);
+        assert!((pos[led_of("Esc") as usize] - 0.5 / RD_BOARD_W).abs() < 0.001);
     }
 }

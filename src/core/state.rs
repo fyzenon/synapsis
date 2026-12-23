@@ -1401,7 +1401,9 @@ mod tests {
         let mut s = DeviceSettings::default();
         s.lighting.effect = EffectSpec::preset(EffectKind::Static);
         p.device_settings.insert("det-056B".into(), s);
-        let json = serde_json::to_string(&p).unwrap().replace("\"Static\"", "\"ScreenSync\"");
+        // Only the effect kind carries the removed name; the brush animation field also
+        // serializes as "Static" and must stay untouched.
+        let json = serde_json::to_string(&p).unwrap().replace("\"kind\":\"Static\"", "\"kind\":\"ScreenSync\"");
         fs::write(&file, json).unwrap();
         let imported = import_profile(&file).expect("old profile export imports");
         assert_eq!(imported.name, "Old export");

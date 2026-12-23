@@ -273,6 +273,91 @@ pub fn studio_frame(studio: &Studio, spec: &DeviceSpec, time: f32) -> Vec<Rgb> {
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// RedDragon per-key brush animation (Synapsis-rendered, EVision live colours)
+// ---------------------------------------------------------------------------
+
+/// Hue (0..1) of an RGB colour; 0 for grey and black.
+fn rgb_to_hue(rgb: Rgb) -> f32 {
+    let r = rgb[0] as f32 / 255.0;
+    let g = rgb[1] as f32 / 255.0;
+    let b = rgb[2] as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    if d <= 0.0001 {
+        return 0.0;
+    }
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h / 6.0
+}
+
+/// Brush animation rate in cycles per second for Animate Speed 1 (slowest) ..= 5 (fastest).
+/// At speed 3 one cycle takes about 5.2 s; speed 1 about 12.5 s; speed 5 about 2.2 s.
+pub fn rd_brush_rate(speed: u8) -> f32 {
+    0.08 * 1.55_f32.powi(speed.clamp(1, 5) as i32 - 1)
+}
+
+/// One key of the Synapsis-rendered RedDragon per-key brush animation. `pos` is the key's
+/// horizontal position across the board (0 left edge .. 1 right edge), `time` is in seconds,
+/// `speed` is Animate Speed 1..=5 and `offset` is Animate Offset 0..=100 percent (the phase
+/// lag from the left edge to the right edge: 0 = all keys in step, 100 = one full cycle).
+/// The keyboard has no per-key animation, offset or speed: these frames are sent with EVision
+/// live colours (command 0x12, RAM only) while Synapsis runs. Black (unpainted) keys stay black.
+pub fn rd_brush_colour(painted: Rgb, anim: RdBrushAnim, pos: f32, time: f32, speed: u8, offset: u8) -> Rgb {
+    if painted.iter().all(|b| *b == 0) || anim == RdBrushAnim::Static {
+        return painted;
+    }
+    let rate = rd_brush_rate(speed);
+    let spread = offset.min(100) as f32 / 100.0;
+    // Left keys lead: the same phase reaches keys further right later.
+    let phase = time * rate - pos.clamp(0.0, 1.0) * spread;
+    match anim {
+        RdBrushAnim::Static => painted,
+        RdBrushAnim::Breathing => {
+            let k = 0.12 + 0.88 * (0.5 - 0.5 * (TAU * phase).cos());
+            scale_rgb(painted, k)
+        }
+        RdBrushAnim::Fade => {
+            let u = fract(phase);
+            let k = if u < 0.15 { 1.0 - 0.1 * ((0.15 - u) / 0.15) } else { (1.0 - (u - 0.15) / 0.85).powf(1.3) };
+            scale_rgb(painted, k)
+        }
+        RdBrushAnim::Wave => {
+            let crest = (0.5 + 0.5 * (TAU * phase).cos()).powi(3);
+            let k = 0.20 + 0.80 * crest;
+            add_rgb(scale_rgb(painted, k), [255, 255, 255], 0.22 * crest * crest)
+        }
+        RdBrushAnim::Spectrum => {
+            let h = fract(rgb_to_hue(painted) + phase);
+            hsv_to_rgb(h, 0.85, 1.0)
+        }
+    }
+}
+
+/// Build one 384-byte EVision live-colour frame (128 key-table entries, 3 bytes each, RGB in
+/// key-table order) from the painted 126-slot per-key colours. `live_to_led[i]` is the flash
+/// LED slot (row * 21 + column) lit by live entry i, or 255 when entry i is not a keyboard
+/// key (media codes, unused matrix entries). `led_pos` is each LED's horizontal position.
+pub fn rd_live_frame(keys: &[Rgb], live_to_led: &[u8], led_pos: &[f32], anim: RdBrushAnim, speed: u8, offset: u8, time: f32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(live_to_led.len() * 3);
+    for &led in live_to_led {
+        let idx = led as usize;
+        let c = if led != u8::MAX && idx < keys.len() && idx < led_pos.len() {
+            rd_brush_colour(keys[idx], anim, led_pos[idx], time, speed, offset)
+        } else {
+            [0, 0, 0]
+        };
+        out.extend_from_slice(&c);
+    }
+    out
+}
 
 #[cfg(test)]
 mod tests {
@@ -413,5 +498,91 @@ mod tests {
         let spec = catalog::spec_for_pid(0x056C).unwrap();
         let frame = studio_frame(&Studio::default(), &spec, 2.0);
         assert_eq!(frame.len(), 9);
+    }
+
+    fn sum_rgb(c: Rgb) -> u32 {
+        c[0] as u32 + c[1] as u32 + c[2] as u32
+    }
+
+    #[test]
+    fn rd_brush_static_keeps_the_painted_colour_and_black_stays_black() {
+        let painted = [92, 92, 186];
+        assert_eq!(rd_brush_colour(painted, RdBrushAnim::Static, 0.7, 12.3, 5, 100), painted);
+        for anim in RdBrushAnim::all() {
+            assert_eq!(rd_brush_colour([0, 0, 0], anim, 0.3, 1.0, 3, 40), [0, 0, 0], "{anim:?} keeps unpainted keys dark");
+        }
+    }
+
+    #[test]
+    fn rd_brush_modes_animate_and_respect_speed_and_offset() {
+        let painted = [92, 92, 186];
+        let rates: Vec<f32> = (1..=5u8).map(rd_brush_rate).collect();
+        assert!(rates.windows(2).all(|w| w[1] > w[0]), "speed 1..5 gets faster");
+        for anim in [RdBrushAnim::Breathing, RdBrushAnim::Fade, RdBrushAnim::Wave, RdBrushAnim::Spectrum] {
+            // At 25 fps the colour changes over time.
+            let mut changed = false;
+            let mut prev = rd_brush_colour(painted, anim, 0.3, 0.0, 3, 40);
+            for i in 1..=80 {
+                let cur = rd_brush_colour(painted, anim, 0.3, i as f32 * 0.04, 3, 40);
+                if cur != prev {
+                    changed = true;
+                }
+                prev = cur;
+            }
+            assert!(changed, "{anim:?} repeated one colour for 80 frames");
+            // Speed changes the frame: slower speed = less motion in the same time.
+            assert_ne!(rd_brush_colour(painted, anim, 0.3, 1.0, 1, 40), rd_brush_colour(painted, anim, 0.3, 1.0, 5, 40), "{anim:?} speed");
+            // Offset 0 puts every key in step; offset 100 spreads one full cycle across the board.
+            assert_eq!(rd_brush_colour(painted, anim, 0.1, 0.7, 3, 0), rd_brush_colour(painted, anim, 0.9, 0.7, 3, 0), "{anim:?} offset 0");
+            assert_ne!(rd_brush_colour(painted, anim, 0.0, 0.7, 3, 100), rd_brush_colour(painted, anim, 0.5, 0.7, 3, 100), "{anim:?} offset 100");
+        }
+    }
+
+    #[test]
+    fn rd_brush_wave_crest_moves_left_to_right() {
+        let painted = [92, 92, 186];
+        let rate = rd_brush_rate(3);
+        let peak = |t: f32| -> usize {
+            (0..=100)
+                .max_by_key(|i| sum_rgb(rd_brush_colour(painted, RdBrushAnim::Wave, *i as f32 / 100.0, t, 3, 100)))
+                .unwrap_or(0)
+        };
+        let early = peak(0.25 / rate);
+        let late = peak(0.70 / rate);
+        assert!((20..=30).contains(&early), "crest near 25% at t=0.25 cycle: {early}");
+        assert!((65..=75).contains(&late), "crest near 70% at t=0.70 cycle: {late}");
+    }
+
+    #[test]
+    fn rd_brush_spectrum_cycles_hues_of_lit_keys_only() {
+        let painted = [255, 0, 0];
+        let a = rd_brush_colour(painted, RdBrushAnim::Spectrum, 0.5, 0.0, 3, 0);
+        let b = rd_brush_colour(painted, RdBrushAnim::Spectrum, 0.5, 1.0, 5, 0);
+        assert_ne!(a, b);
+        assert_eq!(rd_brush_colour([0, 0, 0], RdBrushAnim::Spectrum, 0.5, 1.0, 5, 0), [0, 0, 0]);
+    }
+
+    #[test]
+    fn rd_live_frame_maps_live_entries_to_led_slots() {
+        let mut keys = vec![[0, 0, 0]; 126];
+        keys[0] = [92, 92, 186];
+        keys[5] = [255, 128, 0];
+        let mut pos = vec![0.0f32; 126];
+        pos[0] = 0.1;
+        pos[5] = 0.8;
+        // Live entry 0 -> LED 0, entry 1 -> not a key (255), entry 2 -> LED 5.
+        let map = [0u8, 255, 5];
+        // Static: the frame is the painted colours in live order.
+        let still = rd_live_frame(&keys, &map, &pos, RdBrushAnim::Static, 3, 40, 1.0);
+        assert_eq!(still, vec![92, 92, 186, 0, 0, 0, 255, 128, 0]);
+        // Animated: mapped entries follow rd_brush_colour, unmapped entries stay black.
+        let live = rd_live_frame(&keys, &map, &pos, RdBrushAnim::Breathing, 3, 40, 0.9);
+        assert_eq!(live.len(), 9);
+        assert_eq!(&live[0..3], &rd_brush_colour(keys[0], RdBrushAnim::Breathing, 0.1, 0.9, 3, 40));
+        assert_eq!(&live[3..6], &[0, 0, 0]);
+        assert_eq!(&live[6..9], &rd_brush_colour(keys[5], RdBrushAnim::Breathing, 0.8, 0.9, 3, 40));
+        // A full frame is 128 entries x 3 bytes = 384 bytes.
+        let full_map = vec![255u8; 128];
+        assert_eq!(rd_live_frame(&keys, &full_map, &pos, RdBrushAnim::Wave, 3, 40, 0.5).len(), 384);
     }
 }

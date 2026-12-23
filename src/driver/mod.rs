@@ -6,6 +6,7 @@ pub mod audio_endpoints;
 pub mod thx;
 pub mod chroma_bridge;
 pub mod brands;
+pub mod rd_live;
 
 #[cfg(windows)]
 #[path = "platform_windows.rs"]

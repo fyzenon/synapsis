@@ -19,6 +19,9 @@ use crate::core::model::{
 };
 use crate::driver::platform::{self, HidCaps, HidInterface};
 
+use std::cell::{Cell, RefCell};
+use std::sync::Mutex;
+
 pub const LOGITECH_VENDOR_ID: u16 = 0x046D;
 /// USB vendor IDs used by RedDragon products (Holtek, SinoWealth, Areson/Compx, Sonix, EVision).
 pub const REDDRAGON_VENDOR_IDS: &[u16] = &[0x04D9, 0x0C45, 0x258A, 0x25A7, 0x320F, 0x3554];
@@ -121,6 +124,14 @@ pub const EVISION_USAGE_PAGE: u16 = 0xFF1C;
 pub const EVISION_USAGE: u16 = 0x0092;
 /// EVision keyboard matrix has 126 LED/key entries (row * 21 + column).
 pub const EVISION_LED_COUNT: usize = 126;
+/// EVision key table has 128 entries (384 bytes at offset 0xC0). The live colour frame
+/// (command 0x12) has one RGB entry per key-table entry, in key-table order.
+pub const EVISION_KEY_TABLE_ENTRIES: usize = 128;
+/// One live-colour frame: 128 entries x 3 bytes.
+pub const EVISION_LIVE_BYTES: usize = EVISION_KEY_TABLE_ENTRIES * 3;
+/// EVision live colour command (RAM only, dropped after a short idle) and end command.
+pub const EVISION_CMD_LIVE: u8 = 0x12;
+pub const EVISION_CMD_LIVE_END: u8 = 0x13;
 /// EVision lighting mode codes and their English names (RedDragon Lang0409 order).
 pub const REDDRAGON_MODES: &[(u8, &str)] = &[
     (1, "Go with the stream"),
@@ -404,6 +415,9 @@ pub struct RedDragonDevice {
     pub color: Rgb,
     pub keys: Vec<Rgb>,
     pub keys_table: Vec<[u8; 3]>,
+    /// Full 128-entry key table read at scan. Live colour entry i (command 0x12) lights the
+    /// key whose code is entry i, so this table maps live entries to physical keys.
+    pub live_table: Vec<[u8; 3]>,
 }
 
 pub fn is_reddragon_evision_interface(iface: &HidInterface) -> bool {
@@ -1968,7 +1982,43 @@ pub fn evision_packet(cmd: u8, param: u8, offset: u16, data: &[u8]) -> [u8; 64] 
     p
 }
 
+static EVISION_IO: Mutex<()> = Mutex::new(());
+thread_local! {
+    static EVISION_IO_DEPTH: Cell<u32> = Cell::new(0);
+    static EVISION_IO_GUARD: RefCell<Option<std::sync::MutexGuard<'static, ()>>> = RefCell::new(None);
+}
+
+/// Re-entrant EVision I/O lock. One command, or a whole multi-packet operation, holds it so
+/// live colour frames from the animation thread never interleave with flash writes.
+fn evision_lock() -> EvisLock {
+    let depth = EVISION_IO_DEPTH.with(|d| d.get());
+    if depth == 0 {
+        let guard = EVISION_IO.lock().unwrap_or_else(|e| e.into_inner());
+        EVISION_IO_GUARD.with(|slot| *slot.borrow_mut() = Some(guard));
+    }
+    EVISION_IO_DEPTH.with(|d| d.set(depth + 1));
+    EvisLock
+}
+
+struct EvisLock;
+
+impl Drop for EvisLock {
+    fn drop(&mut self) {
+        let depth = EVISION_IO_DEPTH.with(|d| {
+            let n = d.get().saturating_sub(1);
+            d.set(n);
+            n
+        });
+        if depth == 0 {
+            EVISION_IO_GUARD.with(|slot| {
+                let _ = slot.borrow_mut().take();
+            });
+        }
+    }
+}
+
 fn evision_command(path: &str, cmd: u8, param: u8, offset: u16, data: &[u8]) -> Result<Vec<u8>, String> {
+    let _io = evision_lock();
     let req = evision_packet(cmd, param, offset, data);
     let reply = platform::reddragon_hid_exchange(path, &req)?;
     if reply[0] != 0x04 {
@@ -2052,13 +2102,27 @@ pub fn reddragon_read_key_table(path: &str) -> Result<Vec<[u8; 3]>, String> {
     Ok(raw.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
 }
 
+/// Read the full 128-entry key table (384 bytes at offset 0xC0). Entries 126 and 127 hold
+/// Keypad Enter (02 02 58) and Keypad Comma on the K582RGB V2 board; the live colour frame
+/// (command 0x12) uses these same 128 indices.
+pub fn reddragon_read_live_table(path: &str) -> Result<Vec<[u8; 3]>, String> {
+    let _io = evision_lock();
+    let raw = evision_read(path, 0x05, 0xC0, EVISION_LIVE_BYTES)?;
+    if raw.len() < EVISION_LIVE_BYTES {
+        return Err(format!("EVision live key-table read returned {} bytes; expected {}.", raw.len(), EVISION_LIVE_BYTES));
+    }
+    Ok(raw.chunks_exact(3).take(EVISION_KEY_TABLE_ENTRIES).map(|c| [c[0], c[1], c[2]]).collect())
+}
+
 /// Read caps (command 0x03) and the full lighting/key state. The caller only gets a result
 /// when the header validates, so a random vendor collection can never turn on controls.
 pub fn reddragon_read_state(path: &str, vendor_interface: usize) -> Result<RedDragonDevice, String> {
+    let _io = evision_lock();
     let caps = evision_command(path, 0x03, 7, 0, &[])?;
     let hdr = reddragon_read_header(path)?;
     let (mode, brightness, speed, direction, multicolor, color) = parse_evision_header(&hdr)?;
     let table = reddragon_read_key_table(path)?;
+    let live_table = reddragon_read_live_table(path)?;
     let keys = reddragon_read_colors(path)?;
     Ok(RedDragonDevice {
         evision: true,
@@ -2072,11 +2136,13 @@ pub fn reddragon_read_state(path: &str, vendor_interface: usize) -> Result<RedDr
         color,
         keys,
         keys_table: table,
+        live_table,
     })
 }
 
 /// Write the lighting header between begin (0x01) and end (0x02) commands, then read it back.
 pub fn reddragon_write_header(path: &str, s: &RedDragonSettings) -> Result<String, String> {
+    let _io = evision_lock();
     let hdr = evision_header_bytes(s);
     evision_command(path, 0x01, 0, 0, &[]).map_err(|e| format!("EVision begin failed: {e}"))?;
     let res = evision_write(path, 0x06, 0, &hdr);
@@ -2119,6 +2185,7 @@ pub fn reddragon_write_colors_bracket(path: &str, keys: &[Rgb], changed: Option<
     if keys.len() != EVISION_LED_COUNT {
         return Err(format!("Per-key colour list has {} entries; expected 126.", keys.len()));
     }
+    let _io = evision_lock();
     let mut any = false;
     let mut flat = Vec::with_capacity(EVISION_LED_COUNT * 3);
     for c in keys {
@@ -2183,6 +2250,7 @@ pub fn reddragon_write_key_entries(path: &str, changed: &[(usize, [u8; 3])]) -> 
     if changed.is_empty() {
         return Ok("No key-table entry changed.".into());
     }
+    let _io = evision_lock();
     evision_command(path, 0x01, 0, 0, &[]).map_err(|e| format!("EVision begin failed: {e}"))?;
     let mut write_err = None;
     for (idx, entry) in changed {
@@ -2208,6 +2276,41 @@ pub fn reddragon_write_key_entries(path: &str, changed: &[(usize, [u8; 3])]) -> 
         }
     }
     Ok(format!("{} key-table {} written and read back.", changed.len(), if changed.len() == 1 { "entry" } else { "entries" }))
+}
+
+/// Packet layout of a live-colour frame write (command 0x12): (offset, start, length) for
+/// slices of at most 56 bytes, in order.
+pub fn evision_live_chunks(total: usize) -> Vec<(u16, usize, usize)> {
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while pos < total {
+        let n = (total - pos).min(56);
+        out.push((pos as u16, pos, n));
+        pos += n;
+    }
+    out
+}
+
+/// Write one 384-byte live-colour frame (command 0x12, RAM only) in 56-byte packets. The
+/// keyboard drops live colours after a short idle time and goes back to its stored lighting,
+/// so the animation thread re-sends a frame about every 40 ms and ends with command 0x13.
+pub fn reddragon_write_live_frame(path: &str, frame: &[u8]) -> Result<(), String> {
+    if frame.len() != EVISION_LIVE_BYTES {
+        return Err(format!("EVision live frame has {} bytes; expected {}.", frame.len(), EVISION_LIVE_BYTES));
+    }
+    let _io = evision_lock();
+    for (off, start, len) in evision_live_chunks(frame.len()) {
+        evision_command(path, EVISION_CMD_LIVE, len as u8, off, &frame[start..start + len])?;
+    }
+    Ok(())
+}
+
+/// End EVision live colours (command 0x13). The keyboard returns to its stored lighting:
+/// the mode 20 per-key colours or the active firmware effect.
+pub fn reddragon_end_live(path: &str) -> Result<(), String> {
+    let _io = evision_lock();
+    evision_command(path, EVISION_CMD_LIVE_END, 0, 0, &[])?;
+    Ok(())
 }
 
 /// Human-readable label for a 3-byte EVision key-table entry.
@@ -2637,5 +2740,30 @@ mod tests {
         assert_eq!(reddragon_key_label([0x02, 0x02, 0x1E]), "1");
         assert_eq!(reddragon_key_label([0x02, 0x02, 0x14]), "Q");
         assert_eq!(reddragon_key_label([0x02, 0x02, 0x3A]), "F1");
+    }
+
+    #[test]
+    fn live_colour_frame_is_128_entries_in_56_byte_packets() {
+        assert_eq!(EVISION_KEY_TABLE_ENTRIES, 128);
+        assert_eq!(EVISION_LIVE_BYTES, 384);
+        let chunks = evision_live_chunks(EVISION_LIVE_BYTES);
+        assert_eq!(
+            chunks,
+            vec![(0, 0, 56), (56, 56, 56), (112, 112, 56), (168, 168, 56), (224, 224, 56), (280, 280, 56), (336, 336, 48)]
+        );
+        assert_eq!(chunks.iter().map(|(_, _, n)| *n).sum::<usize>(), EVISION_LIVE_BYTES);
+        // Command 0x12 packet: report ID 4, command 0x12, length = data length, little-endian offset.
+        let req = evision_packet(EVISION_CMD_LIVE, 56, 336, &[7u8; 56]);
+        assert_eq!(req[0], 0x04);
+        assert_eq!(req[3], 0x12);
+        assert_eq!(req[4], 56);
+        assert_eq!(req[5], 0x50);
+        assert_eq!(req[6], 0x01);
+        // End command 0x13 carries no data.
+        let end = evision_packet(EVISION_CMD_LIVE_END, 0, 0, &[]);
+        assert_eq!(end[3], 0x13);
+        assert_eq!(end[4], 0);
+        // Keypad Enter is key-table entry 126 (02 02 58) and the label function names it.
+        assert_eq!(reddragon_key_label([0x02, 0x02, 0x58]), "Keypad Enter");
     }
 }

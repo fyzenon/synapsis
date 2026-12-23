@@ -1376,6 +1376,57 @@ impl Default for LogitechSettings {
     }
 }
 
+/// Per-key brush animation on the RedDragon keyboard page. Static is stored in the keyboard
+/// (mode 20); the other modes are drawn by Synapsis and sent to the keyboard as EVision live
+/// colour frames (command 0x12, RAM only) while Synapsis runs, because the keyboard's own
+/// effects are whole-keyboard and use one header colour.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub enum RdBrushAnim {
+    /// Painted colours as stored: the keyboard shows them in Custom per-key mode (mode 20).
+    #[default]
+    Static,
+    /// Synapsis breathes the painted colours in and out.
+    Breathing,
+    /// Synapsis fades each painted key to black and lights it again.
+    Fade,
+    /// Synapsis moves a bright crest across the painted colours.
+    Wave,
+    /// Synapsis turns the hue of every lit painted key around the colour wheel.
+    Spectrum,
+}
+
+impl RdBrushAnim {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Static => "Static",
+            Self::Breathing => "Breathing",
+            Self::Fade => "Fade",
+            Self::Wave => "Wave",
+            Self::Spectrum => "Spectrum",
+        }
+    }
+
+    /// True for the modes Synapsis draws itself with live colour frames.
+    pub fn is_synapsis(self) -> bool {
+        !matches!(self, Self::Static)
+    }
+
+    pub fn tagline(self) -> &'static str {
+        match self {
+            Self::Static => "Keyboard: the painted colours stay steady in Custom per-key mode (mode 20). No frames are sent.",
+            Self::Breathing => "Synapsis: painted colours pulse in and out.",
+            Self::Fade => "Synapsis: painted keys fade to black, then light again.",
+            Self::Wave => "Synapsis: a bright crest moves across the painted colours.",
+            Self::Spectrum => "Synapsis: the hue of every lit key turns around the colour wheel.",
+        }
+    }
+
+    /// Every brush animation mode in menu order.
+    pub fn all() -> [RdBrushAnim; 5] {
+        [Self::Static, Self::Breathing, Self::Fade, Self::Wave, Self::Spectrum]
+    }
+}
+
 /// RedDragon EVision keyboard settings stored per device in the profile.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -1397,6 +1448,12 @@ pub struct RedDragonSettings {
     pub keys_table: Vec<[u8; 3]>,
     /// Key table read first, used as the display name of each key entry.
     pub base_keys: Vec<[u8; 3]>,
+    /// Per-key brush animation: Static (keyboard, mode 20) or one Synapsis draws with live frames.
+    pub brush_anim: RdBrushAnim,
+    /// Synapsis animation speed 1 (slowest) ..= 5 (fastest). Whole-board firmware speed is `speed`.
+    pub anim_speed: u8,
+    /// Synapsis animation offset 0..=100 percent: phase lag from the left edge to the right edge.
+    pub anim_offset: u8,
 }
 
 impl Default for RedDragonSettings {
@@ -1411,6 +1468,9 @@ impl Default for RedDragonSettings {
             keys: Vec::new(),
             keys_table: Vec::new(),
             base_keys: Vec::new(),
+            brush_anim: RdBrushAnim::Static,
+            anim_speed: 3,
+            anim_offset: 40,
         }
     }
 }
@@ -1707,6 +1767,8 @@ impl DeviceSettings {
         }
         self.reddragon.brightness = self.reddragon.brightness.min(5);
         self.reddragon.speed = self.reddragon.speed.min(5);
+        self.reddragon.anim_speed = self.reddragon.anim_speed.clamp(1, 5);
+        self.reddragon.anim_offset = self.reddragon.anim_offset.min(100);
         if !(self.reddragon.mode == 20 || (1..=18).contains(&self.reddragon.mode)) {
             self.reddragon.mode = 6;
         }
@@ -1769,5 +1831,53 @@ mod round20_tests {
         big.apply_to(&mut small, 9);
         assert_eq!(small.paint.len(), 9);
         assert_eq!(small.paint.iter().filter(|p| p.is_some()).count(), 2);
+    }
+}
+
+#[cfg(test)]
+mod brush_anim_tests {
+    use super::*;
+
+    #[test]
+    fn reddragon_brush_defaults_and_state_without_fields_loads_as_static() {
+        let d = RedDragonSettings::default();
+        assert_eq!(d.brush_anim, RdBrushAnim::Static);
+        assert_eq!(d.anim_speed, 3);
+        assert_eq!(d.anim_offset, 40);
+        // State saved before v0.9.2 has no brush animation fields: it loads as Static.
+        let old: RedDragonSettings = serde_json::from_str(r#"{"mode":3,"brightness":2,"speed":5,"direction":255,"color":[92,92,186]}"#).unwrap();
+        assert_eq!(old.mode, 3);
+        assert_eq!(old.brush_anim, RdBrushAnim::Static);
+        assert_eq!(old.anim_speed, 3);
+        assert_eq!(old.anim_offset, 40);
+    }
+
+    #[test]
+    fn brush_animation_settings_clamp() {
+        let mut s = DeviceSettings::default();
+        s.reddragon.anim_speed = 0;
+        s.reddragon.anim_offset = 250;
+        s.clamp();
+        assert_eq!(s.reddragon.anim_speed, 1);
+        assert_eq!(s.reddragon.anim_offset, 100);
+        s.reddragon.anim_speed = 9;
+        s.clamp();
+        assert_eq!(s.reddragon.anim_speed, 5);
+        s.reddragon.anim_speed = 3;
+        s.reddragon.anim_offset = 40;
+        s.clamp();
+        assert_eq!(s.reddragon.anim_speed, 3);
+        assert_eq!(s.reddragon.anim_offset, 40);
+    }
+
+    #[test]
+    fn brush_animation_labels_say_who_draws_them() {
+        assert!(!RdBrushAnim::Static.is_synapsis());
+        assert!(RdBrushAnim::Static.tagline().starts_with("Keyboard:"));
+        for a in [RdBrushAnim::Breathing, RdBrushAnim::Fade, RdBrushAnim::Wave, RdBrushAnim::Spectrum] {
+            assert!(a.is_synapsis());
+            assert!(a.tagline().starts_with("Synapsis:"));
+        }
+        assert_eq!(RdBrushAnim::all().len(), 5);
     }
 }

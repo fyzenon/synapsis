@@ -712,6 +712,8 @@ pub struct SynapsisApp {
     pub data: AppData,
     pub store: Store,
     pub engine: DriverEngine,
+    /// RedDragon per-key brush animation worker (EVision live colours, RAM only, 25 fps).
+    pub rd_live: crate::driver::rd_live::Controller,
     pub devices: Vec<RuntimeDevice>,
     pub page: Page,
     /// Round 16 game clipping engine (replay buffer, recording, hotkeys).
@@ -1149,6 +1151,7 @@ impl SynapsisApp {
             data,
             store,
             engine,
+            rd_live: crate::driver::rd_live::Controller::new(),
             devices: Vec::new(),
             page: Page::Dashboard,
             clipper: crate::clipper::Clipper::new(),
@@ -1957,6 +1960,7 @@ impl SynapsisApp {
                             keys: rd.keys.clone(),
                             keys_table: rd.keys_table.clone(),
                             base_keys: base,
+                            ..RedDragonSettings::default()
                         };
                     }
                 }
@@ -2282,6 +2286,75 @@ impl SynapsisApp {
                         self.err(text);
                     }
                 }
+            }
+        }
+    }
+
+    /// Keep the RedDragon Synapsis-rendered per-key animation stream in step with settings.
+    /// Runs only when the keyboard is confirmed in Custom per-key mode (20), an animation is
+    /// chosen, the device is connected and live writes are allowed (the same guard that lets
+    /// painting and header edits write). Static sends nothing: the keyboard itself shows the
+    /// stored per-key colours in mode 20. The Chroma SDK app banner is a Razer takeover and
+    /// does not block RedDragon EVision writes, so it does not gate this stream either.
+    fn sync_rd_live(&mut self) {
+        let mut want: Option<crate::driver::rd_live::RdLiveJob> = None;
+        for dev in &self.devices {
+            if dev.spec.brand != Brand::RedDragon {
+                continue;
+            }
+            let Some(rd) = dev.brand_data.as_ref().and_then(|b| b.reddragon.as_ref()) else { continue };
+            if !rd.evision || rd.mode != 20 {
+                continue;
+            }
+            let s = self.data.settings_for_device_ref(&dev.key, &dev.spec);
+            let anim = s.reddragon.brush_anim;
+            if !anim.is_synapsis() || s.reddragon.mode != 20 || s.reddragon.keys.len() != crate::driver::brands::EVISION_LED_COUNT {
+                continue;
+            }
+            if self.live_write_disable_reason(&dev.key, &dev.spec).is_some() {
+                continue;
+            }
+            let Some(path) = dev.interfaces.get(rd.vendor_interface).cloned() else { continue };
+            // Decode live positions from the factory key table, so remapped keys keep their
+            // own colours at their own physical place. Entries 126 and 127 (Keypad Enter,
+            // Keypad Comma) come from the full table read at scan.
+            let entries = crate::driver::brands::EVISION_KEY_TABLE_ENTRIES;
+            let leds = crate::driver::brands::EVISION_LED_COUNT;
+            let mut table: Vec<[u8; 3]> = if s.reddragon.base_keys.len() == leds {
+                let mut t = s.reddragon.base_keys.clone();
+                if rd.live_table.len() >= entries {
+                    t.extend_from_slice(&rd.live_table[leds..entries]);
+                }
+                t
+            } else {
+                rd.live_table.clone()
+            };
+            if table.len() < entries {
+                continue;
+            }
+            table.truncate(entries);
+            let (live_to_led, led_pos) = brand_pages::rd_live_map(&table);
+            want = Some(crate::driver::rd_live::RdLiveJob {
+                path,
+                live_to_led,
+                led_pos,
+                keys: s.reddragon.keys.clone(),
+                anim,
+                speed: s.reddragon.anim_speed.clamp(1, 5),
+                offset: s.reddragon.anim_offset.min(100),
+            });
+            break;
+        }
+        self.rd_live.set_job(want);
+        self.log_rd_live_events();
+    }
+
+    /// Write the log lines the RedDragon live animation worker produced since the last call.
+    fn log_rd_live_events(&mut self) {
+        for ev in self.rd_live.poll_events() {
+            match ev {
+                crate::driver::rd_live::RdLiveEvent::Info(msg) => self.engine.log(LogLevel::Info, msg),
+                crate::driver::rd_live::RdLiveEvent::Warn(msg) => self.engine.log(LogLevel::Warn, msg),
             }
         }
     }
@@ -6014,6 +6087,9 @@ impl eframe::App for SynapsisApp {
         self.handle_input(ctx);
         // Coalesced auto-apply of changed settings (leading and trailing write per device).
         self.poll_auto_apply(now);
+        // RedDragon per-key brush animation: stream Synapsis-rendered live colour frames while
+        // an animation is chosen, or end live colours when it stops.
+        self.sync_rd_live();
         // Auto-push the Studio composite frame when it changes and the target can take frames.
         poll_studio_auto(self, now);
 
@@ -6096,9 +6172,12 @@ impl eframe::App for SynapsisApp {
 
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // Close every live path before the process ends: stop the Kraken frame stream, close the
+        // Close every live path before the process ends: end RedDragon live colours (0x13) and
+        // stop the animation worker, stop the Kraken frame stream, close the
         // held Kraken HID session, release any keys held by a running live macro, save state and
         // save the window geometry for the next run.
+        self.rd_live.shutdown();
+        self.log_rd_live_events();
         self.engine.stop_kraken_stream("application closed");
         self.engine.k64_reset_session();
         // Terminate the THX V3 binding and unload its native library while the process is still
