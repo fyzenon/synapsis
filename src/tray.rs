@@ -260,8 +260,8 @@ mod imp {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize));
                 taskbar_tab(hwnd, false);
                 let cloak: u32 = 1;
-                DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, &cloak as *const u32 as *const _, 4);
-                return true;
+                let hr = DwmSetWindowAttribute(hwnd, DWMWA_CLOAK as u32, &cloak as *const u32 as *const _, 4);
+                return hr >= 0;
             }
         }
         false

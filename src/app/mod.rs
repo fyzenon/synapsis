@@ -5108,7 +5108,7 @@ fn draw_logo(ui: &mut egui::Ui) {
     draw_mark(ui, 36.0);
 }
 
-/// Frame pacing: 60 Hz while a stream or preview animation runs, 1 Hz when idle.
+/// Frame pacing: 60 Hz while a stream, macro preview or warm-up runs; otherwise event driven.
 const ACTIVE_FRAME_MS: u64 = 16;
 /// Continuous startup frames let the AMD Vulkan driver worker settle (AMD issue #106).
 const STARTUP_WARMUP_SECS: u64 = 3;
@@ -5184,10 +5184,11 @@ impl eframe::App for SynapsisApp {
             self.start_hidden_startup = false;
             self.hidden_in_tray = true;
             if crate::tray::hide_to_tray_startup() {
+                // Cloaked: move to the saved place so it is ready for tray Open.
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(self.window_state.x, self.window_state.y)));
-            } else {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
+            // If DWM cloak is not available the window stays off screen with no taskbar
+            // button (the hidden launch is created there); never minimise it this early.
             self.trim_working_set();
         }
         // Close button / Alt+F4: hide to tray instead of exiting. Only the tray menu's
@@ -5230,6 +5231,7 @@ impl eframe::App for SynapsisApp {
                 crate::tray::TrayEvent::Open => {
                     self.hidden_in_tray = false;
                     crate::tray::show_main_window();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(self.window_state.x, self.window_state.y)));
                     if self.window_state.maximized {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
                     }

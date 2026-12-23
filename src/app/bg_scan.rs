@@ -94,11 +94,10 @@ impl BgScan {
         Self { tx, rx, in_flight: false, started_at: None, alive, reported_dead: false, pending }
     }
 
-    /// Ask the worker for a new scan unless one is already running. A scan in
-    /// flight longer than SCAN_TIMEOUT is dropped with a warning and a new one
-    /// starts; a stopped worker is reported once and not retried.
     /// Ask for a scan. Returns true when the request was queued; false when a scan is still in
-    /// flight (the caller keeps its due time) or the worker is stopped.
+    /// flight (the caller keeps its due time) or the worker is stopped. A scan in flight
+    /// longer than SCAN_TIMEOUT is dropped with a warning and a new one starts; a stopped
+    /// worker is reported once and not retried.
     pub fn request(&mut self, companion: bool) -> bool {
         if self.in_flight {
             let stale = self

@@ -1134,7 +1134,9 @@ mod tests {
         assert!(contrast(pal.card_selected, pal.surface) >= 1.05, "{label}: selected card");
         assert!(contrast(pal.text, pal.card_selected) >= 4.0, "{label}: text on selected card");
         assert!(contrast(pal.danger_text, pal.danger_fill) >= 4.0, "{label}: danger text");
-        assert!(contrast(pal.tab_selected_text, pal.tab_selected_fill) >= 3.0, "{label}: selected tab");
+        // A transparent selected fill leaves the top bar showing through, so test against it.
+        let selected_tab_bg = if pal.tab_selected_fill == Color32::TRANSPARENT { pal.topbar } else { pal.tab_selected_fill };
+        assert!(contrast(pal.tab_selected_text, selected_tab_bg) >= 3.0, "{label}: selected tab");
         assert!(contrast(pal.sidebar_hover, pal.sidebar) >= 3.0, "{label}: sidebar hover text");
     }
 
