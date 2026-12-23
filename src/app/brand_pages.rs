@@ -1380,6 +1380,7 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
     let brush_id = ui.make_persistent_id(("rd_brush", key));
     let mut brush: Rgb = ui.data_mut(|d| *d.get_temp_mut_or(brush_id, s.reddragon.color));
     let mut fill_action: Option<&'static str> = None;
+    let mut resend_mode20 = false;
     section_card(
         ui,
         "Per-key colours",
@@ -1409,12 +1410,18 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                     let text = format!("{} · {who}", anim.label());
                     let tip = format!("{}. {}", anim.label(), anim.tagline());
                     let clicked = pill_choice(ui, &text, selected, &tip);
-                    if clicked && (!selected || (anim.is_synapsis() && s.reddragon.mode != 20)) {
-                        s.reddragon.brush_anim = anim;
-                        if anim.is_synapsis() {
-                            s.reddragon.mode = 20;
+                    if clicked {
+                        if !selected || (anim.is_synapsis() && s.reddragon.mode != 20) {
+                            s.reddragon.brush_anim = anim;
+                            if anim.is_synapsis() {
+                                s.reddragon.mode = 20;
+                            }
+                            changed = true;
+                        } else if anim.is_synapsis() && s.reddragon.mode == 20 && rd.mode != 20 {
+                            // Saved mode is already 20 but the keyboard reports another mode:
+                            // clicking the selected pill sends the saved header again.
+                            resend_mode20 = true;
                         }
-                        changed = true;
                     }
                 }
             });
@@ -1445,11 +1452,16 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                         brush_anim.label()
                     )));
                     if rd.mode != 20 {
-                        ui.label(note(ui, &format!(
-                            "Synapsis live stream: not streaming now: the keyboard reports mode {} ({}), not Custom per-key (mode 20). While that lasts the keyboard shows its firmware effect; pick another effect above and then Custom per-key to send mode 20 again.",
-                            rd.mode,
-                            rd_mode_name(rd.mode)
-                        )));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(note(ui, &format!(
+                                "Synapsis live stream: not streaming now: the keyboard reports mode {} ({}), not Custom per-key (mode 20). While that lasts the keyboard shows its firmware effect.",
+                                rd.mode,
+                                rd_mode_name(rd.mode)
+                            )));
+                            if ui.small_button("Send mode 20 to the keyboard").on_hover_text("Write the saved lighting header (mode 20 with the painted colours above) to the keyboard again and start this animation.").clicked() {
+                                resend_mode20 = true;
+                            }
+                        });
                     } else if let Some(reason) = app.live_write_disable_reason(key, spec) {
                         ui.label(note(ui, &format!("Synapsis is not streaming now: {reason}")));
                     } else if app.rd_live.is_streaming() {
@@ -1618,6 +1630,9 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
         let slot = app.data.settings_for_device(key, spec);
         *slot = s;
         app.dirty();
+    }
+    if resend_mode20 {
+        app.resend_reddragon_header(key);
     }
     render_brand_sync_card(app, ui);
 }

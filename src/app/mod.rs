@@ -2359,6 +2359,47 @@ impl SynapsisApp {
         }
     }
 
+    /// Write the saved RedDragon lighting header to a keyboard that reports a different mode
+    /// than the saved settings (for example the keyboard still shows an old firmware effect
+    /// while the saved look is Custom per-key with a Synapsis animation). The driver reads the
+    /// header back, the cached device state takes the saved mode, and the live animation can
+    /// start. One click on "Send mode 20 to the keyboard" calls this.
+    pub fn resend_reddragon_header(&mut self, key: &str) {
+        let Some(dev) = self.device(key) else { return };
+        let spec = dev.spec.clone();
+        if spec.brand != Brand::RedDragon {
+            return;
+        }
+        let Some(rd) = dev.brand_data.as_ref().and_then(|b| b.reddragon.clone()) else { return };
+        if !rd.evision {
+            return;
+        }
+        let path = dev.interfaces.get(rd.vendor_interface).cloned();
+        if let Some(reason) = self.live_write_disable_reason(key, &spec) {
+            self.err(format!("{}: {reason}", spec.name));
+            return;
+        }
+        let Some(path) = path else {
+            self.err(format!("{}: The EVision vendor interface path is not available.", spec.name));
+            return;
+        };
+        let s = self.data.settings_for_device_ref(key, &spec);
+        match crate::driver::brands::reddragon_write_header(&path, &s.reddragon) {
+            Ok(msg) => {
+                self.update_brand_cache_after_apply(key, &spec, &s);
+                self.auto_snapshots.insert(key.to_string(), s);
+                self.engine.log(LogLevel::Info, format!("{}: {msg}", spec.name));
+                self.ok(format!("{}: {msg}", spec.name));
+                self.dirty();
+            }
+            Err(err) => {
+                let text = format!("{}: {err}", spec.name);
+                self.engine.log(LogLevel::Warn, format!("RedDragon header resend failed: {text}"));
+                self.err(text);
+            }
+        }
+    }
+
     /// Send only the fields that differ between two settings snapshots. Returns one result per
     /// field group written; each call inside uses a single-setting engine write with read-back.
     fn auto_send_diff(&mut self, dev: &RuntimeDevice, old: &DeviceSettings, new: &DeviceSettings) -> Vec<Result<String, String>> {

@@ -3,9 +3,9 @@
 //! The keyboard stores only static per-key colours (mode 20); its own animated modes are
 //! whole-keyboard effects with one header colour and one global speed. For Breathing, Fade,
 //! Wave and Spectrum on the per-key page, this worker thread renders 128-entry live colour
-//! frames at 25 fps and writes them with command 0x12 (RAM only). The keyboard drops live
-//! colours after a short idle time and goes back to its stored lighting, so frames are re-sent
-//! every 40 ms and command 0x13 ends the live colours when the animation stops.
+//! frames at 25 fps and writes them with command 0x12 (RAM only). The worker re-sends a frame
+//! every 40 ms while the job runs and sends command 0x13 to end the live colours when the
+//! animation stops.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};

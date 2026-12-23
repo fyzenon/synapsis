@@ -129,7 +129,7 @@ pub const EVISION_LED_COUNT: usize = 126;
 pub const EVISION_KEY_TABLE_ENTRIES: usize = 128;
 /// One live-colour frame: 128 entries x 3 bytes.
 pub const EVISION_LIVE_BYTES: usize = EVISION_KEY_TABLE_ENTRIES * 3;
-/// EVision live colour command (RAM only, dropped after a short idle) and end command.
+/// EVision live colour command (RAM only) and end command.
 pub const EVISION_CMD_LIVE: u8 = 0x12;
 pub const EVISION_CMD_LIVE_END: u8 = 0x13;
 /// EVision lighting mode codes and their English names (RedDragon Lang0409 order).
@@ -2292,8 +2292,7 @@ pub fn evision_live_chunks(total: usize) -> Vec<(u16, usize, usize)> {
 }
 
 /// Write one 384-byte live-colour frame (command 0x12, RAM only) in 56-byte packets. The
-/// keyboard drops live colours after a short idle time and goes back to its stored lighting,
-/// so the animation thread re-sends a frame about every 40 ms and ends with command 0x13.
+/// animation thread re-sends a frame about every 40 ms and ends with command 0x13.
 pub fn reddragon_write_live_frame(path: &str, frame: &[u8]) -> Result<(), String> {
     if frame.len() != EVISION_LIVE_BYTES {
         return Err(format!("EVision live frame has {} bytes; expected {}.", frame.len(), EVISION_LIVE_BYTES));
