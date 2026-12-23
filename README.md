@@ -83,7 +83,7 @@ When a newer release exists:
 1. Only assets listed in that release are used, and their URLs must start with `https://github.com/fyzenon/synapsis/releases/download/`.
 2. `synapsis.exe` and `synapsis.exe.sha256` are downloaded over HTTPS (WinHTTP, redirects allowed only after the release URL is validated).
 3. The file must be a Windows executable (MZ header) and its SHA-256 must match the checksum from the same release. The written temp file is hashed again before use.
-4. A small helper waits for Synapsis to exit, copies the new exe over the installed copy, starts it and deletes itself.
+4. A small helper waits for Synapsis to exit, copies the new exe over the installed copy, starts it and deletes itself. The wait loop calls `%SystemRoot%\System32\tasklist.exe`, `find.exe` and `ping.exe` by absolute path, so a Git `usr/bin` entry in PATH cannot shadow Windows `find` and race the copy.
 
 Synapsis is not code-signed, so an update is never installed without the release URL check and the matching SHA-256 checksum. If either fails, the installed app is left unchanged and the error is shown in Settings (and logged).
 

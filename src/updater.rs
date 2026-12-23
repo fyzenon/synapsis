@@ -373,8 +373,13 @@ fn start_restart_helper(cur_exe: &std::path::Path, new_exe: &std::path::Path, di
     use std::os::windows::process::CommandExt;
     let script = dir.join("apply-update.cmd");
     let q = |p: &std::path::Path| p.display().to_string().replace('%', "%%");
+    // Use absolute Windows tools for the PID wait. A PATH entry with Git usr/bin puts GNU find
+    // before find.exe, which broke the wait loop and made the copy race the running app.
+    let tasklist = "%SystemRoot%\\System32\\tasklist.exe";
+    let find = "%SystemRoot%\\System32\\find.exe";
+    let ping = "%SystemRoot%\\System32\\ping.exe";
     let body = format!(
-        "@echo off\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul\r\nif not errorlevel 1 (\r\n  ping -n 2 127.0.0.1 >nul\r\n  goto wait\r\n)\r\ncopy /Y \"{}\" \"{}\" >nul\r\nif errorlevel 1 exit /b 1\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
+        "@echo off\r\n:wait\r\n\"{tasklist}\" /FI \"PID eq {pid}\" /NH 2>nul | \"{find}\" \"{pid}\" >nul\r\nif not errorlevel 1 (\r\n  \"{ping}\" -n 2 127.0.0.1 >nul\r\n  goto wait\r\n)\r\ncopy /Y \"{}\" \"{}\" >nul\r\nif errorlevel 1 exit /b 1\r\nstart \"\" \"{}\"\r\ndel \"%~f0\"\r\n",
         q(new_exe),
         q(cur_exe),
         q(cur_exe)
