@@ -6,6 +6,8 @@ pub mod audio_endpoints;
 pub mod thx;
 pub mod chroma_bridge;
 pub mod brands;
+pub mod mouse_click;
+pub mod raw_input;
 pub mod rd_live;
 
 #[cfg(windows)]
@@ -56,7 +58,7 @@ fn frames_log_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{stem}-frames.log"))
 }
 
-fn append_rotated_log_line_with_cap(path: &Path, line: &str, cap: u64) {
+pub(crate) fn append_rotated_log_line_with_cap(path: &Path, line: &str, cap: u64) {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             let _ = std::fs::create_dir_all(parent);
@@ -427,9 +429,40 @@ impl DriverEngine {
     }
 
     /// Append log lines to a file in the app data folder so the exact frames and replies can
-    /// be read outside the window.
+    /// be read outside the window. Only called when the Debug log switch is on.
     pub fn set_log_file(&mut self, path: PathBuf) {
         self.log_file = Some(path);
+    }
+
+    /// Stop all file logging (Debug log switch off). No file is created or appended after this.
+    pub fn clear_log_file(&mut self) {
+        self.log_file = None;
+    }
+
+    /// Write one line to the debug log file only: not to the in-memory report ring. Used for
+    /// high-rate debug details (key down/up, click fade writes) that would flood the window
+    /// log. Does nothing when Debug log is off.
+    pub fn debug_log(&self, text: &str) {
+        self.append_log_file("DBG", text, false);
+    }
+
+    /// Add a line a background worker already wrote to the debug log file (crash::worker_log)
+    /// to the in-memory log ring only. The file already has the line from the moment it
+    /// happened, so it is not written a second time; this keeps the window log complete when
+    /// the UI next drains the worker event ring.
+    pub fn log_from_worker(&mut self, level: LogLevel, text: impl Into<String>) {
+        self.seq += 1;
+        let entry = LogEntry {
+            seq: self.seq,
+            elapsed: self.elapsed_label(),
+            level,
+            text: text.into(),
+            hex: None,
+        };
+        self.logs.push_back(entry);
+        while self.logs.len() > MAX_LOG_ENTRIES {
+            self.logs.pop_front();
+        }
     }
 
     fn append_log_file(&self, tag: &str, text: &str, stream_frame: bool) {

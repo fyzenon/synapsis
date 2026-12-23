@@ -1,17 +1,19 @@
 //! Console and stdio handling for the Windows GUI-subsystem release build.
 //!
-//! A normal launch (no arguments) never attaches to a console: stdout and stderr are appended
-//! to the application log file, so diagnostics are kept. A launch with command-line arguments
+//! A normal launch (no arguments) never attaches to a console. stdout and stderr go to the
+//! application log file only when the Debug log switch is on; with the switch off (the
+//! default) they go to NUL, so no log file is created. A launch with command-line arguments
 //! keeps inherited or redirected standard handles, or attaches to the parent terminal console
 //! (opening CONOUT$ when needed), so CLI checks print in that terminal. If no terminal can be
-//! reached, stdout and stderr fall back to the log file.
+//! reached, stdout and stderr fall back to the log file when Debug log is on, otherwise NUL.
 
 use std::path::Path;
 
 /// Prepare stdout and stderr before any argument parsing or printing.
-/// `args` are the command-line arguments without the program name.
-pub fn prepare(args: &[String], log_path: &Path) {
-    imp::prepare(args, log_path);
+/// `args` are the command-line arguments without the program name. `debug_log` is the saved
+/// Debug log switch: the log file is opened only when it is true.
+pub fn prepare(args: &[String], log_path: &Path, debug_log: bool) {
+    imp::prepare(args, log_path, debug_log);
 }
 
 #[cfg(windows)]
@@ -87,17 +89,24 @@ mod imp {
         valid(handle).then_some(handle)
     }
 
-    /// Diagnostics sink: the log file, or NUL when the log cannot be created.
+    /// Diagnostics sink when Debug log is on: the log file, or NUL when the log cannot be created.
     fn fallback_sink(log_path: &Path) -> Option<HANDLE> {
         log_handle(log_path).or_else(|| open_device("NUL", GENERIC_WRITE))
     }
 
-    pub fn prepare(args: &[String], log_path: &Path) {
+    /// NUL sink used when Debug log is off: prints never fail and no file is created or appended.
+    fn nul_sink() -> Option<HANDLE> {
+        open_device("NUL", GENERIC_WRITE)
+    }
+
+    pub fn prepare(args: &[String], log_path: &Path, debug_log: bool) {
         if args.is_empty() || args.iter().all(|a| a == "--startup") {
             // Normal launch (double-click, or a terminal with no arguments) and the Windows
             // startup entry (--startup): never attach to a console. The release exe is a GUI
-            // program, so no console window opens. stdout and stderr go to the app log.
-            if let Some(sink) = fallback_sink(log_path) {
+            // program, so no console window opens. stdout and stderr go to the app log only
+            // when Debug log is on; otherwise they go to NUL and no log file is touched.
+            let sink = if debug_log { fallback_sink(log_path) } else { nul_sink() };
+            if let Some(sink) = sink {
                 unsafe {
                     SetStdHandle(STD_OUTPUT_HANDLE, sink);
                     SetStdHandle(STD_ERROR_HANDLE, sink);
@@ -142,9 +151,10 @@ mod imp {
             }
         }
         // No terminal reachable (for example a shortcut with arguments): keep diagnostics in the
-        // log file instead of losing them.
+        // log file when Debug log is on; otherwise send them to NUL (no file is created).
         if !valid(out) || !valid(err) {
-            if let Some(sink) = fallback_sink(log_path) {
+            let sink = if debug_log { fallback_sink(log_path) } else { nul_sink() };
+            if let Some(sink) = sink {
                 if !valid(out) {
                     unsafe { SetStdHandle(STD_OUTPUT_HANDLE, sink) };
                 }
@@ -160,5 +170,5 @@ mod imp {
 mod imp {
     use std::path::Path;
 
-    pub fn prepare(_args: &[String], _log_path: &Path) {}
+    pub fn prepare(_args: &[String], _log_path: &Path, _debug_log: bool) {}
 }

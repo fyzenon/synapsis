@@ -410,6 +410,10 @@ pub struct UserSettings {
     /// pop-up notices; errors are always shown.
     #[serde(default)]
     pub in_app_notices: bool,
+    /// Debug log switch. Off by default: Synapsis does not create or append synapsis.log
+    /// (or synapsis-frames.log) and does not route stdout/stderr to a file.
+    #[serde(default)]
+    pub debug_log: bool,
     /// Last page shown, restored on reopen (Razer-style return to last page).
     pub last_page: String,
     /// Round 16 game clipping settings.
@@ -478,6 +482,7 @@ impl Default for UserSettings {
             start_hidden_in_tray: false,
             connection_notifications: ConnectionNotify::Both,
             in_app_notices: false,
+            debug_log: false,
             last_page: "dashboard".into(),
             clips: ClipSettings::default(),
             global_shortcuts: Vec::new(),
@@ -806,6 +811,19 @@ pub fn default_data_dir() -> PathBuf {
 /// console is available; the main argument loop validates that the flag has a value.
 pub fn data_dir_from_args(args: &[String]) -> PathBuf {
     resolve_data_dir(default_data_dir(), args)
+}
+
+/// True only when state.json in `dir` sets the Debug log switch (`settings.debug_log`).
+/// Read before argument parsing and before any logging, so with the switch off (the default,
+/// and also when the file is missing or unreadable) no log file is created or appended.
+pub fn debug_log_enabled_in(dir: &std::path::Path) -> bool {
+    let read = |path: &std::path::Path| -> Option<bool> {
+        let text = fs::read_to_string(path).ok()?;
+        let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+        value.get("settings")?.get("debug_log")?.as_bool()
+    };
+    let path = dir.join("state.json");
+    read(&path).or_else(|| read(&dir.join("state.json.bak"))).unwrap_or(false)
 }
 
 pub fn resolve_data_dir(default: PathBuf, args: &[String]) -> PathBuf {

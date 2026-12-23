@@ -1426,6 +1426,37 @@ pub fn logitech_apply_zone(path: &str, dev: &LogitechDevice, zone_index: u8, l: 
     Ok(format!("Lighting zone {zone_index} set to {} and read back.", l.effect.label()))
 }
 
+/// Send setZoneEffect (COLOR_LED_EFFECTS 0x8070 function 3) for one zone: live RAM only
+/// (persistence 0), with no read-back. Used for the Color On Click fade frames; the final
+/// restore reads the zone back. `effect_index` is the zone's effect-list index for the effect.
+pub fn logitech_set_zone_raw(
+    path: &str,
+    device_index: u8,
+    feature_index: u8,
+    zone_index: u8,
+    effect_index: u8,
+    l: &MouseZoneLighting,
+) -> Result<(), String> {
+    let block = encode_led_block(l);
+    let mut p = [0u8; 16];
+    p[0] = zone_index;
+    p[1] = effect_index;
+    p[2..12].copy_from_slice(&block[1..11]);
+    p[12] = 0; // volatile RAM only; no onboard profile write
+    hidpp_call(path, device_index, feature_index, 3, &p)
+        .map(|_| ())
+        .map_err(|e| format!("setZoneEffect failed on zone {zone_index}: {e}"))
+}
+
+/// Read the live RAM effect of one 0x8070 zone (function 14, source 0) and return the 16-byte
+/// reply: byte 0 = zone, byte 1 = effect index, bytes 2..5 = colour for a Solid effect.
+pub fn logitech_get_zone_raw(path: &str, device_index: u8, feature_index: u8, zone_index: u8) -> Result<[u8; 16], String> {
+    let mut q = [0u8; 16];
+    q[0] = zone_index;
+    q[1] = 0;
+    hidpp_call(path, device_index, feature_index, 14, &q).map_err(|e| format!("getZoneEffect failed on zone {zone_index}: {e}"))
+}
+
 /// Apply onboard or software mode for a Logitech device. In onboard mode the current settings are
 /// first written into the selected profile (when `write_profile`), then the profile is made
 /// current, the active DPI index is selected and onboard mode is enabled and verified.

@@ -341,6 +341,30 @@ pub fn rd_brush_colour(painted: Rgb, anim: RdBrushAnim, pos: f32, time: f32, spe
     }
 }
 
+/// Blend a base colour toward a highlight colour by `intensity` (0 = base, 1 = highlight).
+/// Used by Synapsis Color On Key Press and Color On Click, which draw whole-number 8-bit RGB
+/// values only (the LED firmware has no gamma curve of its own).
+pub fn rd_press_colour(base: Rgb, press: Rgb, intensity: f32) -> Rgb {
+    let t = intensity.clamp(0.0, 1.0);
+    let mix = |a: u8, b: u8| -> u8 { (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8 };
+    [mix(base[0], press[0]), mix(base[1], press[1]), mix(base[2], press[2])]
+}
+
+/// Overlay key-press highlights on one 384-byte EVision live frame. `active` holds
+/// (live entry index, intensity) for each lit key (0 = base colour, 1 = press colour).
+pub fn rd_press_overlay(frame: &mut [u8], active: &[(u8, f32)], press: Rgb) {
+    for &(idx, intensity) in active {
+        let i = idx as usize * 3;
+        if i + 3 <= frame.len() {
+            let base = [frame[i], frame[i + 1], frame[i + 2]];
+            let c = rd_press_colour(base, press, intensity);
+            frame[i] = c[0];
+            frame[i + 1] = c[1];
+            frame[i + 2] = c[2];
+        }
+    }
+}
+
 /// Build one 384-byte EVision live-colour frame (128 key-table entries, 3 bytes each, RGB in
 /// key-table order) from the painted 126-slot per-key colours. `live_to_led[i]` is the flash
 /// LED slot (row * 21 + column) lit by live entry i, or 255 when entry i is not a keyboard

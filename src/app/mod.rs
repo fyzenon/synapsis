@@ -25,6 +25,7 @@ mod widgets;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -712,8 +713,14 @@ pub struct SynapsisApp {
     pub data: AppData,
     pub store: Store,
     pub engine: DriverEngine,
-    /// RedDragon per-key brush animation worker (EVision live colours, RAM only, 25 fps).
+    /// RedDragon per-key brush animation and Color On Key Press worker (EVision live colours,
+    /// RAM only, 25 fps; sleeps with zero wakeups when no stream is needed).
     pub rd_live: crate::driver::rd_live::Controller,
+    /// Synapsis Color On Click worker (Logitech mouse zones, HID++ 0x8070 live RAM).
+    pub mouse_click: crate::driver::mouse_click::Controller,
+    /// Read-only raw input listener (keyboard + mouse) while a Color On ... switch is on.
+    raw_input: Option<crate::driver::raw_input::Listener>,
+    raw_input_error: Option<String>,
     pub devices: Vec<RuntimeDevice>,
     pub page: Page,
     /// Round 16 game clipping engine (replay buffer, recording, hotkeys).
@@ -1047,7 +1054,11 @@ impl SynapsisApp {
         let window_geometry_known = saved_window.is_some();
         let window_state = saved_window.unwrap_or_default();
         let mut engine = DriverEngine::new();
-        engine.set_log_file(store.dir.join("synapsis.log"));
+        // Debug log switch: the log file is opened only when it is on. With it off (default)
+        // no log file is created or appended by the engine, stdout/stderr, or the panic hook.
+        if data.settings.debug_log {
+            engine.set_log_file(store.dir.join("synapsis.log"));
+        }
         let launch_note = std::env::var("SYNAPSIS_LAUNCH_NOTE").unwrap_or_else(|_| "normal launch (no --startup): window is shown on screen".into());
         if driver::platform::live_transport_supported() {
             engine.log(
@@ -1152,6 +1163,9 @@ impl SynapsisApp {
             store,
             engine,
             rd_live: crate::driver::rd_live::Controller::new(),
+            mouse_click: crate::driver::mouse_click::Controller::new(),
+            raw_input: None,
+            raw_input_error: None,
             devices: Vec::new(),
             page: Page::Dashboard,
             clipper: crate::clipper::Clipper::new(),
@@ -2213,9 +2227,21 @@ impl SynapsisApp {
         for dev in self.listed_devices() {
             let key = dev.key.clone();
             let spec = dev.spec.clone();
-            if !self.auto_snapshots.contains_key(&key) {
-                let s = self.data.settings_for_device_ref(&key, &spec);
-                self.auto_snapshots.insert(key.clone(), s);
+            // Compare against the saved profile settings without cloning them every frame;
+            // snapshots and settings are cloned only when a change is actually pending.
+            let same = match self.auto_snapshots.get(&key) {
+                None => {
+                    let s = self.data.active_profile().device_settings.get(&key).cloned().unwrap_or_default();
+                    self.auto_snapshots.insert(key.clone(), s);
+                    continue;
+                }
+                Some(old) => match self.data.active_profile().device_settings.get(&key) {
+                    Some(new) => old == new,
+                    None => false,
+                },
+            };
+            if same {
+                self.auto_due.remove(&key);
                 continue;
             }
             let old = self.auto_snapshots.get(&key).cloned().unwrap_or_default();
@@ -2290,12 +2316,14 @@ impl SynapsisApp {
         }
     }
 
-    /// Keep the RedDragon Synapsis-rendered per-key animation stream in step with settings.
-    /// Runs only when the keyboard is confirmed in Custom per-key mode (20), an animation is
-    /// chosen, the device is connected and live writes are allowed (the same guard that lets
-    /// painting and header edits write). Static sends nothing: the keyboard itself shows the
-    /// stored per-key colours in mode 20. The Chroma SDK app banner is a Razer takeover and
-    /// does not block RedDragon EVision writes, so it does not gate this stream either.
+    /// Keep the RedDragon live stream in step with settings: the Synapsis brush animation
+    /// (Breathing, Fade, Wave, Spectrum) and/or Color On Key Press. Runs only when the
+    /// keyboard is confirmed in Custom per-key mode (20), the device is connected and live
+    /// writes are allowed (the same guard that lets painting and header edits write). With
+    /// Static and Color On Key Press off, no job is set: the worker sends nothing and sleeps.
+    /// With Color On Key Press on and a Static base, the worker sends frames only while a key
+    /// is lit or fading. The Chroma SDK app banner is a Razer takeover and does not block
+    /// RedDragon EVision writes, so it does not gate this stream either.
     fn sync_rd_live(&mut self) {
         let mut want: Option<crate::driver::rd_live::RdLiveJob> = None;
         for dev in &self.devices {
@@ -2306,9 +2334,13 @@ impl SynapsisApp {
             if !rd.evision || rd.mode != 20 {
                 continue;
             }
-            let s = self.data.settings_for_device_ref(&dev.key, &dev.spec);
+            let Some(s) = self.data.active_profile().device_settings.get(&dev.key) else { continue };
             let anim = s.reddragon.brush_anim;
-            if !anim.is_synapsis() || s.reddragon.mode != 20 || s.reddragon.keys.len() != crate::driver::brands::EVISION_LED_COUNT {
+            let press_on = s.reddragon.key_press_on;
+            if (!anim.is_synapsis() && !press_on)
+                || s.reddragon.mode != 20
+                || s.reddragon.keys.len() != crate::driver::brands::EVISION_LED_COUNT
+            {
                 continue;
             }
             if self.live_write_disable_reason(&dev.key, &dev.spec).is_some() {
@@ -2334,6 +2366,7 @@ impl SynapsisApp {
             }
             table.truncate(entries);
             let (live_to_led, led_pos) = brand_pages::rd_live_map(&table);
+            let scan_map = if press_on { brand_pages::rd_press_scan_map(&table) } else { Vec::new() };
             want = Some(crate::driver::rd_live::RdLiveJob {
                 path,
                 live_to_led,
@@ -2342,6 +2375,15 @@ impl SynapsisApp {
                 anim,
                 speed: s.reddragon.anim_speed.clamp(1, 5),
                 offset: s.reddragon.anim_offset.min(100),
+                press: if press_on {
+                    Some(crate::driver::rd_live::RdPressCfg {
+                        colour: s.reddragon.key_press_color,
+                        fade_ms: s.reddragon.key_press_fade_ms.clamp(100, 5000),
+                    })
+                } else {
+                    None
+                },
+                scan_map,
             });
             break;
         }
@@ -2349,14 +2391,162 @@ impl SynapsisApp {
         self.log_rd_live_events();
     }
 
-    /// Write the log lines the RedDragon live animation worker produced since the last call.
+    /// Write the log lines the RedDragon live worker produced since the last call.
     fn log_rd_live_events(&mut self) {
         for ev in self.rd_live.poll_events() {
+            // The worker already wrote the line to the debug log file at emit time; add the
+            // visible lines to the window log ring without a second file write.
             match ev {
-                crate::driver::rd_live::RdLiveEvent::Info(msg) => self.engine.log(LogLevel::Info, msg),
-                crate::driver::rd_live::RdLiveEvent::Warn(msg) => self.engine.log(LogLevel::Warn, msg),
+                crate::driver::rd_live::RdLiveEvent::Info(msg) => self.engine.log_from_worker(LogLevel::Info, msg),
+                crate::driver::rd_live::RdLiveEvent::Warn(msg) => self.engine.log_from_worker(LogLevel::Warn, msg),
+                crate::driver::rd_live::RdLiveEvent::Debug(_) => {}
             }
         }
+    }
+
+    /// Keep the Logitech Color On Click job in step with settings and the probed 0x8070 zones.
+    /// No job is set (and the worker thread stops) when the switch is off, no zone lists a
+    /// Solid effect, or live writes are blocked.
+    fn sync_mouse_click(&mut self) {
+        let mut want: Option<crate::driver::mouse_click::ClickJob> = None;
+        for dev in &self.devices {
+            if dev.spec.brand != Brand::Logitech {
+                continue;
+            }
+            let Some(ld) = dev.brand_data.as_ref().and_then(|b| b.logitech.as_ref()) else { continue };
+            let Some(s) = self.data.active_profile().device_settings.get(&dev.key) else { continue };
+            if !s.logitech.click_on {
+                continue;
+            }
+            let zones = crate::driver::mouse_click::click_zones(&ld.lighting_zones, &s.logitech.zones);
+            if zones.is_empty() {
+                continue;
+            }
+            if self.live_write_disable_reason(&dev.key, &dev.spec).is_some() {
+                continue;
+            }
+            let Some(feature_index) = ld
+                .features
+                .iter()
+                .find(|(f, _)| *f == crate::driver::brands::FEATURE_COLOR_LED_EFFECTS)
+                .map(|(_, i)| *i)
+            else {
+                continue;
+            };
+            let Some(path) = dev.interface_path().map(|p| p.to_string()) else { continue };
+            want = Some(crate::driver::mouse_click::ClickJob {
+                path,
+                device_index: ld.device_index,
+                feature_index,
+                zones,
+                colour: s.logitech.click_color,
+                fade_ms: s.logitech.click_fade_ms.clamp(100, 5000),
+            });
+            break;
+        }
+        self.mouse_click.set_job(want);
+        self.log_mouse_click_events();
+    }
+
+    /// Write the log lines the Color On Click worker produced since the last call.
+    fn log_mouse_click_events(&mut self) {
+        for ev in self.mouse_click.poll_events() {
+            match ev {
+                crate::driver::mouse_click::ClickEvent::Info(msg) => self.engine.log_from_worker(LogLevel::Info, msg),
+                crate::driver::mouse_click::ClickEvent::Warn(msg) => self.engine.log_from_worker(LogLevel::Warn, msg),
+                crate::driver::mouse_click::ClickEvent::Debug(_) => {}
+            }
+        }
+    }
+
+    /// Start the read-only raw input listener when Color On Key Press or Color On Click is
+    /// switched on, and stop it (thread closed) when both switches are off.
+    fn sync_raw_input(&mut self) {
+        let mut want = false;
+        for dev in &self.devices {
+            let Some(s) = self.data.active_profile().device_settings.get(&dev.key) else { continue };
+            match dev.spec.brand {
+                Brand::RedDragon => {
+                    if s.reddragon.key_press_on {
+                        want = true;
+                    }
+                }
+                Brand::Logitech => {
+                    if s.logitech.click_on {
+                        let zones = dev
+                            .brand_data
+                            .as_ref()
+                            .and_then(|b| b.logitech.as_ref())
+                            .map(|ld| crate::driver::mouse_click::click_zones(&ld.lighting_zones, &s.logitech.zones))
+                            .unwrap_or_default();
+                        if !zones.is_empty() {
+                            want = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if want && self.raw_input.is_none() {
+            let press = self.rd_live.press_handle();
+            let click = self.mouse_click.click_handle();
+            let sink: crate::driver::raw_input::Sink = Arc::new(move |ev: crate::driver::raw_input::RawEvent| match ev {
+                crate::driver::raw_input::RawEvent::Key { scan, e0, e1, down } => press.note_key((scan, e0, e1), down),
+                crate::driver::raw_input::RawEvent::MouseButton { button, down } => click.note_button(button, down),
+            });
+            match crate::driver::raw_input::Listener::start(sink) {
+                Ok(listener) => {
+                    self.raw_input = Some(listener);
+                    self.raw_input_error = None;
+                    self.engine.log(
+                        LogLevel::Info,
+                        "Raw input: read-only listener started (RIDEV_INPUTSINK, keyboard and mouse; it never blocks, suppresses or injects input).",
+                    );
+                }
+                Err(e) => {
+                    if self.raw_input_error.as_deref() != Some(e.as_str()) {
+                        self.engine.log(LogLevel::Warn, format!("Raw input listener did not start: {e}"));
+                        self.err(format!("Color On inputs: the raw input listener did not start: {e}"));
+                    }
+                    self.raw_input_error = Some(e);
+                }
+            }
+        } else if !want && self.raw_input.is_some() {
+            self.raw_input = None; // Drop posts WM_CLOSE and joins the listener thread.
+            self.engine.log(LogLevel::Info, "Raw input: read-only listener stopped (Color On Key Press and Color On Click are both off).");
+        }
+    }
+
+    /// True while the read-only raw input listener thread is running.
+    pub fn raw_input_running(&self) -> bool {
+        self.raw_input.as_ref().map(|l| l.is_running()).unwrap_or(false)
+    }
+
+    /// Last raw input listener start error, when starting failed.
+    pub fn raw_input_error(&self) -> Option<String> {
+        self.raw_input_error.clone()
+    }
+
+    /// Debug log switch: opens or closes the log file at once (engine, crash hook and stdout/
+    /// stderr fallback of the running app). With the switch off no file is created or appended.
+    pub fn set_debug_log(&mut self, on: bool) {
+        if self.data.settings.debug_log == on {
+            return;
+        }
+        self.data.settings.debug_log = on;
+        let path = self.store.dir.join("synapsis.log");
+        if on {
+            self.engine.set_log_file(path.clone());
+            crate::crash::set_log_file(Some(path));
+            self.engine.log(LogLevel::Info, "Debug log ON: synapsis.log recording started in the data folder.");
+            self.ok("Debug log ON: Synapsis writes synapsis.log in the data folder.");
+        } else {
+            self.engine.log(LogLevel::Info, "Debug log OFF: synapsis.log recording stopped.");
+            self.engine.clear_log_file();
+            crate::crash::set_log_file(None);
+            self.ok("Debug log OFF: Synapsis writes no log file.");
+        }
+        self.dirty();
     }
 
     /// Write the saved RedDragon lighting header to a keyboard that reports a different mode
@@ -5970,13 +6160,24 @@ impl eframe::App for SynapsisApp {
             || self.macro_play_started.is_some();
         self.anim_time += elapsed;
         // Background scans: a cheap process scan every 3 s (game detection, auto-switch rules)
-        // and the expensive Razer + Chroma SDK app scan every 12 s. Both pause while hidden in
+        // and the Razer + Chroma SDK app scan every 12 s while a game or Razer Synapse runs.
+        // While the window is idle with none of those, the cadence slows down: the process
+        // scan every 6 s and the companion-app scan every 30 s (that scan lists the modules of
+        // every process and costs about 100 ms). A Chroma SDK app such as a desktop wallpaper
+        // is common while idle and does not keep the fast cadence; a newly started or stopped
+        // Chroma app is still picked up by the next 30 s scan. Both scans pause while hidden in
         // the tray and resume as soon as the window opens.
-        const PROCESS_SCAN_SECS: u64 = 3;
-        const COMPANION_SCAN_SECS: u64 = 12;
+        const PROCESS_SCAN_ACTIVE_SECS: u64 = 3;
+        const PROCESS_SCAN_IDLE_SECS: u64 = 6;
+        const COMPANION_SCAN_ACTIVE_SECS: u64 = 12;
+        const COMPANION_SCAN_IDLE_SECS: u64 = 30;
+        let game_active = self.engine.game_running().is_some();
+        let companion_active = game_active || !self.razer_apps.is_empty();
+        let proc_secs = if game_active { PROCESS_SCAN_ACTIVE_SECS } else { PROCESS_SCAN_IDLE_SECS };
+        let comp_secs = if companion_active { COMPANION_SCAN_ACTIVE_SECS } else { COMPANION_SCAN_IDLE_SECS };
         if !self.hidden_in_tray {
-            let companion_due = now.duration_since(self.last_companion_scan) >= Duration::from_secs(COMPANION_SCAN_SECS);
-            let process_due = now.duration_since(self.last_process_scan) >= Duration::from_secs(PROCESS_SCAN_SECS);
+            let companion_due = now.duration_since(self.last_companion_scan) >= Duration::from_secs(comp_secs);
+            let process_due = now.duration_since(self.last_process_scan) >= Duration::from_secs(proc_secs);
             if companion_due && !self.bg_scan.in_flight() {
                 if self.bg_scan.request(true) {
                     self.last_companion_scan = now;
@@ -6113,10 +6314,12 @@ impl eframe::App for SynapsisApp {
             }
             // Poll rates match what the work needs: 120 ms only while the buffer, a recording or
             // an extra global shortcut is active; otherwise 250 ms for the manual clip hotkeys,
-            // and nothing at all while the window is hidden in the tray.
+            // and nothing at all while the window is hidden in the tray. A replay buffer that
+            // is only armed for games (enabled, no game running, buffer not started) is not
+            // capture activity: it no longer keeps the window repainting 8 times a second.
             if !self.hidden_in_tray {
                 let shortcuts_active = !self.data.settings.global_shortcuts.is_empty();
-                let capture_active = clip_cfg.buffer_enabled || self.clipper.is_buffering() || self.clipper.is_recording() || self.clipper.pending_save();
+                let capture_active = self.clipper.is_buffering() || self.clipper.is_recording() || self.clipper.pending_save();
                 if capture_active || shortcuts_active {
                     clip_repaint = Some(Duration::from_millis(120));
                 } else if ffmpeg.is_some() {
@@ -6128,8 +6331,10 @@ impl eframe::App for SynapsisApp {
         self.handle_input(ctx);
         // Coalesced auto-apply of changed settings (leading and trailing write per device).
         self.poll_auto_apply(now);
-        // RedDragon per-key brush animation: stream Synapsis-rendered live colour frames while
-        // an animation is chosen, or end live colours when it stops.
+        // Color On Key Press / Color On Click: raw input listener lifecycle, mouse click job
+        // and the RedDragon live stream (brush animation and/or key press highlights).
+        self.sync_raw_input();
+        self.sync_mouse_click();
         self.sync_rd_live();
         // Auto-push the Studio composite frame when it changes and the target can take frames.
         poll_studio_auto(self, now);
@@ -6191,8 +6396,8 @@ impl eframe::App for SynapsisApp {
         }
         if !self.hidden_in_tray {
             if !self.bg_scan.in_flight() {
-                let next_proc = Duration::from_secs(PROCESS_SCAN_SECS).saturating_sub(now.duration_since(self.last_process_scan));
-                let next_comp = Duration::from_secs(COMPANION_SCAN_SECS).saturating_sub(now.duration_since(self.last_companion_scan));
+                let next_proc = Duration::from_secs(proc_secs).saturating_sub(now.duration_since(self.last_process_scan));
+                let next_comp = Duration::from_secs(comp_secs).saturating_sub(now.duration_since(self.last_companion_scan));
                 need(next_proc.min(next_comp).max(Duration::from_millis(1)));
             }
             if dongle_present && self.dongle_probe_rx.is_none() {
@@ -6217,6 +6422,11 @@ impl eframe::App for SynapsisApp {
         // stop the animation worker, stop the Kraken frame stream, close the
         // held Kraken HID session, release any keys held by a running live macro, save state and
         // save the window geometry for the next run.
+        // Stop the read-only raw input listener and the Color On Click worker (it restores
+        // the stored mouse zone lighting with read-back) before the live worker ends.
+        self.raw_input = None;
+        self.mouse_click.shutdown();
+        self.log_mouse_click_events();
         self.rd_live.shutdown();
         self.log_rd_live_events();
         self.engine.stop_kraken_stream("application closed");

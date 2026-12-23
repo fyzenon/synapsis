@@ -411,6 +411,64 @@ fn logitech_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
         "Zone 1 is the DPI indicator and zone 2 is the logo on the G502 HERO. In Onboard mode Synapsis writes both 11-byte LED blocks into the active onboard profile and also applies the live effect; in Software mode it applies the live effect only.",
     ));
     ui.add_space(10.0);
+
+    let click_zones = crate::driver::mouse_click::click_zones(&ld.lighting_zones, &s.logitech.zones);
+    let click_available = !click_zones.is_empty();
+    let click_on = s.logitech.click_on;
+    section_card(
+        ui,
+        "Color On Click",
+        "Chroma-Studio-style click effect: a mouse click lights the mouse zones in the chosen colour and fades back. Firmware check on the real G502 HERO (HID++ 2.0, COLOR_LED_EFFECTS 0x8070): two zones, each lists four effects only: Off (0x0000), Solid (0x0001), Breathing (0x000A) and Cycle (0x0003); RGB_EFFECTS 0x8071 is not present and the mouse sends no click events over HID++. Synapsis reads mouse button down and up with Windows raw input (read-only; it never blocks, suppresses or injects input), sets the zones that list a Solid effect to the click colour over HID++ 0x8070 live RAM (no onboard profile write), then fades the colour back to the stored zone lighting and restores the stored effect with read-back. It keeps working while the window is hidden in the tray.",
+        |ui| {
+            if !click_available {
+                ui.label(note(ui, "This mouse reports no lighting zone with a Solid effect, so Color On Click is not available on this device."));
+                return;
+            }
+            let mut on = click_on;
+            if razer_toggle(ui, &mut on, "Color On Click") {
+                s.logitech.click_on = on;
+                changed = true;
+            }
+            if on {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(label("COLOUR"));
+                    if ui.color_edit_button_srgb(&mut s.logitech.click_color).changed() {
+                        changed = true;
+                    }
+                    ui.label(body(rgb_hex(s.logitech.click_color)));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(label("FADE TIME"));
+                    let mut ms = s.logitech.click_fade_ms.clamp(100, 5000);
+                    if ui.add(egui::Slider::new(&mut ms, 100..=5000).suffix(" ms")).changed() {
+                        s.logitech.click_fade_ms = ms;
+                        changed = true;
+                    }
+                    ui.label(note(ui, "The zones light on a mouse button press and fade back to the stored zone lighting over this time."));
+                });
+                ui.add_space(4.0);
+                ui.label(note(ui, "Handler: Synapsis (software), not the mouse firmware. Synapsis reads mouse button down and up with Windows raw input (read-only, never blocks or injects) and writes the zones with HID++ 0x8070; the mouse firmware only applies the Solid colour it is sent. Any of the five mouse buttons starts the effect."));
+                if let Some(reason) = app.live_write_disable_reason(key, spec) {
+                    ui.label(note(ui, &format!("Synapsis is not streaming now: {reason}")));
+                } else if app.raw_input_running() {
+                    ui.label(note(ui, &format!(
+                        "Synapsis raw input: listening for mouse button down and up (read-only). Clicks lit: {}; {} fade frame(s) written; the stored zone lighting is restored with read-back after each fade. Live zones: {}.",
+                        app.mouse_click.clicks(),
+                        app.mouse_click.frames_sent(),
+                        click_zones.len()
+                    )));
+                } else if let Some(err) = app.raw_input_error() {
+                    ui.label(note(ui, &format!("Raw input listener did not start: {err}")));
+                } else {
+                    ui.label(note(ui, "Synapsis raw input: starting the read-only listener."));
+                }
+            } else {
+                ui.label(note(ui, "Off. The mouse keeps its stored zone lighting; Synapsis reads no mouse button events."));
+            }
+        },
+    );
+    ui.add_space(10.0);
     if changed {
         let slot = app.data.settings_for_device(key, spec);
         *slot = s;
@@ -1203,6 +1261,66 @@ fn rd_key_table_code(name: &str) -> Option<[u8; 3]> {
     Some([0x02, 0x02, usage])
 }
 
+/// Scan code (PS/2 set 1 make code, E0 prefix, E1 prefix) of a named key on the layout. The Fn
+/// key is handled inside the keyboard and sends no key event, so it has no scan code.
+fn rd_scan_for_key(name: &str) -> Option<(u16, bool, bool)> {
+    let s = match name {
+        "Esc" => (0x01, false),
+        "F1" => (0x3B, false), "F2" => (0x3C, false), "F3" => (0x3D, false), "F4" => (0x3E, false),
+        "F5" => (0x3F, false), "F6" => (0x40, false), "F7" => (0x41, false), "F8" => (0x42, false),
+        "F9" => (0x43, false), "F10" => (0x44, false), "F11" => (0x57, false), "F12" => (0x58, false),
+        "Print Screen" => (0x37, true), "Scroll Lock" => (0x46, false),
+        "Pause" => return Some((0x1D, false, true)),
+        "`" => (0x29, false),
+        "1" => (0x02, false), "2" => (0x03, false), "3" => (0x04, false), "4" => (0x05, false),
+        "5" => (0x06, false), "6" => (0x07, false), "7" => (0x08, false), "8" => (0x09, false),
+        "9" => (0x0A, false), "0" => (0x0B, false), "-" => (0x0C, false), "=" => (0x0D, false),
+        "Backspace" => (0x0E, false), "Insert" => (0x52, true), "Home" => (0x47, true), "Page Up" => (0x49, true),
+        "Num Lock" => (0x45, false), "Keypad /" => (0x35, true), "Keypad *" => (0x37, false), "Keypad -" => (0x4A, false),
+        "Tab" => (0x0F, false),
+        "Q" => (0x10, false), "W" => (0x11, false), "E" => (0x12, false), "R" => (0x13, false), "T" => (0x14, false),
+        "Y" => (0x15, false), "U" => (0x16, false), "I" => (0x17, false), "O" => (0x18, false), "P" => (0x19, false),
+        "[" => (0x1A, false), "]" => (0x1B, false), "\\" => (0x2B, false),
+        "Delete" => (0x53, true), "End" => (0x4F, true), "Page Down" => (0x51, true),
+        "Keypad 7" => (0x47, false), "Keypad 8" => (0x48, false), "Keypad 9" => (0x49, false), "Keypad +" => (0x4E, false),
+        "Caps Lock" => (0x3A, false),
+        "A" => (0x1E, false), "S" => (0x1F, false), "D" => (0x20, false), "F" => (0x21, false), "G" => (0x22, false),
+        "H" => (0x23, false), "J" => (0x24, false), "K" => (0x25, false), "L" => (0x26, false),
+        ";" => (0x27, false), "'" => (0x28, false), "Enter" => (0x1C, false),
+        "Keypad 4" => (0x4B, false), "Keypad 5" => (0x4C, false), "Keypad 6" => (0x4D, false),
+        "Keypad Enter" => (0x1C, true),
+        "Left Shift" => (0x2A, false),
+        "Z" => (0x2C, false), "X" => (0x2D, false), "C" => (0x2E, false), "V" => (0x2F, false), "B" => (0x30, false),
+        "N" => (0x31, false), "M" => (0x32, false), "," => (0x33, false), "." => (0x34, false), "/" => (0x35, false),
+        "Right Shift" => (0x36, false), "Up arrow" => (0x48, true),
+        "Keypad 1" => (0x4F, false), "Keypad 2" => (0x50, false), "Keypad 3" => (0x51, false),
+        "Left Ctrl" => (0x1D, false), "Left Win" => (0x5B, true), "Left Alt" => (0x38, false), "Space" => (0x39, false),
+        "Right Alt" => (0x38, true), "Menu" => (0x5D, true), "Right Ctrl" => (0x1D, true),
+        "Left arrow" => (0x4B, true), "Down arrow" => (0x50, true), "Right arrow" => (0x4D, true),
+        "Keypad 0" => (0x52, false), "Keypad ." => (0x53, false),
+        _ => return None,
+    };
+    Some((s.0, s.1, false))
+}
+
+/// Scan-code -> live colour entry map for Color On Key Press: for every live entry that
+/// lights a layout key, the key's scan code maps to that live entry. Media entries, empty
+/// table slots and the Fn key (no key event) are not mapped.
+pub(crate) fn rd_press_scan_map(table: &[[u8; 3]]) -> Vec<crate::driver::rd_live::PressScanEntry> {
+    let keys = rd_key_layout();
+    let (live_to_led, _) = rd_live_map(table);
+    let mut out = Vec::new();
+    for (live, &led) in live_to_led.iter().enumerate() {
+        if led == 255 {
+            continue;
+        }
+        let Some(k) = keys.iter().find(|k| k.led == led) else { continue };
+        let Some(scan) = rd_scan_for_key(k.name) else { continue };
+        out.push(crate::driver::rd_live::PressScanEntry { scan, live: live as u8, label: k.label });
+    }
+    out
+}
+
 /// Live-colour map for Synapsis-rendered per-key animation. `table` is the 128-entry EVision
 /// key table (entries 0xC0..0x240): live entry i lights the key whose code is entry i. Returns
 /// (live_to_led, led_pos): for each live entry the flash LED slot (row * 21 + col) of that key,
@@ -1625,6 +1743,91 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
     ui.add_space(6.0);
     ui.label(note(ui, "Per-key colours are stored in the keyboard's custom colour memory (used by mode 20). The header colour for the other effects is the COLOUR control above. Synapsis-rendered brush animations are live colour frames while Synapsis runs; the keyboard itself has no per-key animation."));
     ui.data_mut(|d| d.insert_temp(brush_id, brush));
+    ui.add_space(10.0);
+
+    let press_on = s.reddragon.key_press_on;
+    section_card(
+        ui,
+        "Color On Key Press",
+        "Chroma-Studio-style reactive effect: a pressed key lights in the chosen colour and fades back. Firmware check on the real K582RGB V2: no key-press reactive mode and no key-event report in the EVision vendor protocol; stored modes 1-18 are whole-keyboard effects and mode 20 is static per-key. Synapsis reads key down and key up with Windows raw input (read-only; it never blocks, suppresses or injects input, so typing and games are not affected) and lights only the pressed key over the per-key layout with EVision live colour frames (command 0x12, RAM only) while Synapsis runs. It keeps working while the window is hidden in the tray.",
+        |ui| {
+            let mut on = press_on;
+            if razer_toggle(ui, &mut on, "Color On Key Press") {
+                s.reddragon.key_press_on = on;
+                if on && s.reddragon.mode != 20 {
+                    // The highlight is drawn over the per-key layout, so the saved look switches
+                    // to Custom per-key (mode 20); auto-apply writes it to the keyboard at once.
+                    s.reddragon.mode = 20;
+                }
+                changed = true;
+            }
+            if on {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(label("COLOUR"));
+                    if ui.color_edit_button_srgb(&mut s.reddragon.key_press_color).changed() {
+                        changed = true;
+                    }
+                    ui.label(body(rgb_hex(s.reddragon.key_press_color)));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(label("FADE TIME"));
+                    let mut ms = s.reddragon.key_press_fade_ms.clamp(100, 5000);
+                    if ui.add(egui::Slider::new(&mut ms, 100..=5000).suffix(" ms")).changed() {
+                        s.reddragon.key_press_fade_ms = ms;
+                        changed = true;
+                    }
+                    ui.label(note(ui, "The key stays in the press colour while it is held, then fades back to its painted colour over this time."));
+                });
+                ui.add_space(4.0);
+                ui.label(note(ui, "Handler: Synapsis (software), not the keyboard firmware. Synapsis reads key down and key up with Windows raw input (read-only, never blocks or injects) and sends the live colour frames; the keyboard only stores the static mode 20 colours and sends no key events. The Fn key is handled inside the keyboard and sends no key event, so it does not light on press."));
+                if s.reddragon.mode != 20 {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(note(ui, &format!(
+                            "Paused: the selected lighting effect is mode {} ({}) and the keyboard shows that firmware effect instead of the per-key colours. Color On Key Press runs when the keyboard is in Custom per-key (mode 20).",
+                            s.reddragon.mode,
+                            rd_mode_name(s.reddragon.mode)
+                        )));
+                        if ui.small_button("Switch to Custom per-key (mode 20)").on_hover_text("Send mode 20 to the keyboard and start Color On Key Press.").clicked() {
+                            s.reddragon.mode = 20;
+                            changed = true;
+                        }
+                    });
+                } else if rd.mode != 20 {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(note(ui, &format!(
+                            "Synapsis live stream: not streaming now: the keyboard reports mode {} ({}), not Custom per-key (mode 20). While that lasts the keyboard shows its firmware effect.",
+                            rd.mode,
+                            rd_mode_name(rd.mode)
+                        )));
+                        if ui.small_button("Send mode 20 to the keyboard").on_hover_text("Write the saved lighting header (mode 20 with the painted colours above) to the keyboard again and start Color On Key Press.").clicked() {
+                            resend_mode20 = true;
+                        }
+                    });
+                } else if let Some(reason) = app.live_write_disable_reason(key, spec) {
+                    ui.label(note(ui, &format!("Synapsis is not streaming now: {reason}")));
+                } else if app.raw_input_running() {
+                    if app.rd_live.is_streaming() {
+                        ui.label(note(ui, &format!(
+                            "Synapsis live stream: {} frames sent (EVision command 0x12, 25 fps, 128 entries); {} key(s) lit or fading.",
+                            app.rd_live.frames_sent(),
+                            app.rd_live.lit_keys()
+                        )));
+                    } else if s.reddragon.brush_anim.is_synapsis() {
+                        ui.label(note(ui, "Synapsis live stream: starting."));
+                    } else {
+                        ui.label(note(ui, "Synapsis raw input: listening for key down and key up (read-only). No frames are sent while no key is lit; the keyboard shows its stored mode 20 colours."));
+                    }
+                } else if let Some(err) = app.raw_input_error() {
+                    ui.label(note(ui, &format!("Raw input listener did not start: {err}")));
+                } else {
+                    ui.label(note(ui, "Synapsis raw input: starting the read-only listener."));
+                }
+            } else {
+                ui.label(note(ui, "Off. The keyboard keeps its stored lighting; Synapsis reads no key events."));
+            }
+        },
+    );
     ui.add_space(10.0);
     if changed {
         let slot = app.data.settings_for_device(key, spec);
@@ -2088,5 +2291,46 @@ mod tests {
         // Horizontal position runs only over real keys, left to right.
         assert!(pos[led_of("Esc") as usize] < pos[led_of("Keypad .") as usize]);
         assert!((pos[led_of("Esc") as usize] - 0.5 / RD_BOARD_W).abs() < 0.001);
+    }
+
+    #[test]
+    fn color_on_key_press_maps_scan_codes_to_live_entries() {
+        // Full 128-entry key table read from the real K582RGB V2 (320F:5000), offset 0xC0..0x240.
+        let hex = "020229 020235 02022B 020239 020102 020101 020253 D0A201 02023A 02021E 020214 020204 020264 020108 020254 D0A202 02023B 02021F 02021A 020216 02021D 020104 020255 D0A203 02023C 020220 020208 020207 02021B 020291 020256 D0A204 02023D 020221 020215 020209 020206 02028B 02025F D0A205 02023E 020222 020217 02020A 020219 02022C 020260 D0A206 02023F 020223 02021C 02020B 020205 02028A 020261 D0A207 020240 020224 020218 02020D 020211 020288 02025C D0A208 020241 020225 02020C 02020E 020210 020290 02025D 020000 020242 020226 020212 02020F 020236 020140 02025E 020000 020243 020227 020213 020233 020237 050202 020257 03EA00 020244 02022D 02022F 020234 020238 020265 02025A 038301 020245 02022E 020230 020232 020287 020110 02025B 03CD00 020246 02022A 020231 020228 020120 020250 020262 03E900 020247 020249 02024C 02024B 020252 020251 020263 020289 020248 02024A 02024D 02024E 020259 02024F 020258 020285";
+        let table: Vec<[u8; 3]> = hex
+            .split_whitespace()
+            .map(|s| [u8::from_str_radix(&s[0..2], 16).unwrap(), u8::from_str_radix(&s[2..4], 16).unwrap(), u8::from_str_radix(&s[4..6], 16).unwrap()])
+            .collect();
+        let (map, _) = rd_live_map(&table);
+        let entries = rd_press_scan_map(&table);
+        // 103 of the 104 layout keys have a scan code: every key except Fn (handled inside the
+        // keyboard, no key event).
+        assert_eq!(entries.len(), 103);
+        assert!(rd_scan_for_key("Fn").is_none());
+        let keys = rd_key_layout();
+        let mut seen = std::collections::HashSet::new();
+        for e in &entries {
+            assert!(seen.insert(e.scan), "scan code {:?} is mapped once", e.scan);
+            let led = map[e.live as usize];
+            let k = keys.iter().find(|k| k.led == led).unwrap_or_else(|| panic!("live entry {} lights no key", e.live));
+            assert_eq!(k.label, e.label, "live entry {} label", e.live);
+            assert_eq!(rd_scan_for_key(k.name), Some(e.scan), "scan code of {}", k.name);
+        }
+        // Known keys: D = 0x20, Up arrow = extended 0x48, Keypad 8 = 0x48, Pause = E1 1D,
+        // Right Ctrl = extended 0x1D, Left Win = extended 0x5B, Keypad Enter = extended 0x1C.
+        let scan_by_name = |name: &str| {
+            let led = keys.iter().find(|k| k.name == name).unwrap_or_else(|| panic!("key {name}")).led;
+            entries.iter().find(|e| map[e.live as usize] == led).map(|e| e.scan)
+        };
+        assert_eq!(scan_by_name("D"), Some((0x20, false, false)));
+        assert_eq!(scan_by_name("Up arrow"), Some((0x48, true, false)));
+        assert_eq!(scan_by_name("8"), Some((0x09, false, false)));
+        assert_eq!(scan_by_name("Keypad 8"), Some((0x48, false, false)));
+        assert_eq!(scan_by_name("Pause"), Some((0x1D, false, true)));
+        assert_eq!(scan_by_name("Left Ctrl"), Some((0x1D, false, false)));
+        assert_eq!(scan_by_name("Right Ctrl"), Some((0x1D, true, false)));
+        assert_eq!(scan_by_name("Left Win"), Some((0x5B, true, false)));
+        assert_eq!(scan_by_name("Enter"), Some((0x1C, false, false)));
+        assert_eq!(scan_by_name("Keypad Enter"), Some((0x1C, true, false)));
     }
 }
