@@ -6,7 +6,8 @@ use super::theme::*;
 use crate::core::Rgb;
 use super::widgets::*;
 use super::SynapsisApp;
-use crate::core::macro_engine::{format_ms, MacroButton, MacroDef, MacroEvent, MacroEventKind, RepeatMode};
+use crate::core::macro_engine::{format_ms, MacroButton, MacroDef, MacroEvent, MacroEventKind, MacroTrigger, RepeatMode};
+use crate::driver::LogLevel;
 
 const COLORS: [Rgb; 6] = [
     [68, 240, 138],
@@ -66,7 +67,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         ui,
         "Macros",
         "Macros",
-        "Build keystroke, mouse and text sequences. A macro created here is a note until a real key binding exists; Play live sends real input to Windows.",
+        "Build keystroke, mouse and text sequences. Bind a macro to a real trigger key or mouse button; Play once, Repeat N times, Hold to repeat and Toggle all run real input through Windows SendInput.",
         |ui| {
             if primary_button(ui, "+ New macro").clicked() {
                 create_new = true;
@@ -84,8 +85,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     banner(
         ui,
         cyan(),
-        "Macros are notes until a real key binding exists.",
-        "This build has no hardware button binding and no macro key hook. A macro created here is saved as a note in your profile only: \"Assigned to\" is a label, not a binding, and no key or mouse button on your hardware runs it. Play live sends the recorded keys and mouse clicks to Windows only when you press it, and it refuses while a game is running.",
+        "Macros run from a real trigger key or mouse button.",
+        "Set a Trigger on a macro: a key combination (Ctrl, Alt and/or Shift plus one letter A-Z or digit 0-9) or a mouse button. Synapsis polls it every 50 ms while the app runs, including in the background. Play once and Repeat N times start one run; Hold to repeat loops while the trigger is held and stops when it is released; Toggle starts on the first press and stops on the next. Trigger input and Play live send real keyboard and mouse input to Windows, and both are always refused while a game, linked game, known Call of Duty process or fullscreen foreground app runs. Do not put the trigger key inside the same macro: its own output can press the trigger again.",
     );
     ui.add_space(10.0);
 
@@ -117,12 +118,15 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let mut preview_stop = false;
     let mut record_toggle = false;
     let mut name_editing = false;
-    if matches!(m.repeat, RepeatMode::HoldToRepeat | RepeatMode::Toggle) {
-        // Hold/Toggle need a hardware trigger this build does not have. Move an older saved
-        // value to Repeat N times so the dropdown only shows modes that really work.
-        m.repeat = RepeatMode::RepeatCount;
-        changed = true;
-    }
+    let trigger_problem: Option<String> = match &m.trigger {
+        MacroTrigger::None if m.repeat.needs_trigger() => {
+            Some("Hold to repeat and Toggle need a trigger key or mouse button. Set a Trigger, or choose Play once / Repeat N times.".into())
+        }
+        MacroTrigger::Key { .. } if !m.trigger.key_valid() => {
+            Some("Trigger key must be one letter A-Z or digit 0-9.".into())
+        }
+        _ => None,
+    };
     let invalid_step: Option<(usize, String)> = m.events.iter().enumerate().find_map(|(i, ev)| match &ev.kind {
         MacroEventKind::KeyTap(k) | MacroEventKind::KeyDown(k) | MacroEventKind::KeyUp(k) => {
             if crate::core::macro_engine::parse_keystroke(k).is_none() {
@@ -236,11 +240,58 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                                 changed = true;
                             }
                         }
-                        ui.label(RichText::new("Assigned to").size(12.0).color(muted_fg())).on_hover_text("Note only. This build has no hardware button binding, so this text does not run the macro.");
-                        if ui.add(egui::TextEdit::singleline(&mut m.assigned_to).hint_text("note only, no binding").desired_width(190.0)).changed() {
+                    });
+                    ui.add_space(2.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Trigger").size(12.0).color(muted_fg())).on_hover_text("Polled with GetAsyncKeyState every 50 ms while Synapsis runs, including in the background.");
+                        let old_kind = match &m.trigger { MacroTrigger::None => 0usize, MacroTrigger::Key { .. } => 1, MacroTrigger::Mouse { .. } => 2 };
+                        let mut kind = old_kind;
+                        ComboBox::from_id_salt("macro_trigger_kind").selected_text(["None", "Key combo", "Mouse button"][old_kind]).width(130.0).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut kind, 0, "None");
+                            ui.selectable_value(&mut kind, 1, "Key combo");
+                            ui.selectable_value(&mut kind, 2, "Mouse button");
+                        });
+                        if kind != old_kind {
+                            m.trigger = match kind {
+                                0 => MacroTrigger::None,
+                                1 => MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: "J".into() },
+                                _ => MacroTrigger::Mouse { button: MacroButton::Left },
+                            };
                             changed = true;
                         }
+                        match &mut m.trigger {
+                            MacroTrigger::None => {
+                                ui.label(note(ui, "No trigger: use the Play live button."));
+                            }
+                            MacroTrigger::Key { ctrl, alt, shift, key } => {
+                                if ui.checkbox(ctrl, "Ctrl").changed() { changed = true; }
+                                if ui.checkbox(alt, "Alt").changed() { changed = true; }
+                                if ui.checkbox(shift, "Shift").changed() { changed = true; }
+                                let mut text = key.clone();
+                                if ui.add(egui::TextEdit::singleline(&mut text).hint_text("A-Z / 0-9").desired_width(46.0).char_limit(1)).changed() {
+                                    *key = text.chars().find(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase().to_string()).unwrap_or_default();
+                                    changed = true;
+                                }
+                            }
+                            MacroTrigger::Mouse { button } => {
+                                let old_b = *button;
+                                let mut b = old_b;
+                                ComboBox::from_id_salt("macro_trigger_mouse").selected_text(old_b.label()).width(130.0).show_ui(ui, |ui| {
+                                    for opt in MacroButton::all() {
+                                        ui.selectable_value(&mut b, opt, opt.label());
+                                    }
+                                });
+                                if b != old_b {
+                                    *button = b;
+                                    changed = true;
+                                }
+                            }
+                        }
                     });
+                    if let Some(problem) = &trigger_problem {
+                        ui.add_space(2.0);
+                        ui.label(RichText::new(problem.as_str()).size(11.5).strong().color(amber()));
+                    }
                 });
 
             ui.add_space(10.0);
@@ -293,6 +344,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         Some("Add at least one event to play live.".into())
                     } else if let Some((i, k)) = &invalid_step {
                         Some(format!("Step {} has an invalid key '{}'. Use A, Enter, ArrowUp, F4 or a chord like Ctrl+C.", i + 1, k.trim()))
+                    } else if let Some(problem) = &trigger_problem {
+                        Some(problem.clone())
                     } else if let Some(game) = &game_running {
                         Some(format!("Play live is blocked while {game} runs. Nothing is sent."))
                     } else {
@@ -307,7 +360,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         }
                         let live_resp = secondary_button_with(ui, "Play live", live_block_reason.is_none(), live_block_reason.as_deref().unwrap_or(""));
                         let live_resp = if live_block_reason.is_none() {
-                            live_resp.on_hover_text("Sends real keyboard and mouse input to Windows. Always refused while a game, linked game, known Call of Duty process or fullscreen foreground app runs; nothing is sent then. No hardware button runs it.")
+                            live_resp.on_hover_text("Sends real keyboard and mouse input to Windows. Always refused while a game, linked game, known Call of Duty process or fullscreen foreground app runs; nothing is sent then. Hold to repeat and Toggle loop until Stop live macro is pressed or their trigger ends.")
                         } else {
                             live_resp
                         };
@@ -326,7 +379,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     });
                     if app.macro_recording {
                         ui.add_space(4.0);
-                        banner(ui, amber(), "Recording to the open macro.", "Press keys outside text fields. Each key becomes a key-tap step. Mouse and global input are never hooked. Stop recording before editing text fields.");
+                        banner(ui, amber(), "Recording to the open macro.", "Press keys outside text fields. Each key becomes a key-tap step. Recording captures keys typed in this window only; it does not record the global trigger. Stop recording before editing text fields.");
                     }
                     if m.events.is_empty() {
                         ui.add_space(4.0);
@@ -341,7 +394,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         ui.label(RichText::new(format!("Play live is blocked now: {game} is running. A live macro cannot start and nothing is sent while a game, linked game, known Call of Duty process or fullscreen foreground app runs.")).size(11.5).strong().color(amber()));
                     }
                     ui.add_space(2.0);
-                    ui.label(note(ui, "Preview playback animates only inside Synapsis. Live playback uses Windows SendInput and sends real input to the focused window. Play live is always refused while a game, linked game, known Call of Duty process or fullscreen foreground app runs, whether Pause writes in games is ON or OFF; a running live macro stops and releases held keys when a game starts or on Stop live macro. A macro is a note until a real key binding exists: this build adds no binding."));
+                    ui.label(note(ui, "Preview playback animates only inside Synapsis. Live playback and triggers use Windows SendInput and send real input to the focused window. Play live and triggers are always refused while a game, linked game, known Call of Duty process or fullscreen foreground app runs, whether Pause writes in games is ON or OFF; a running live macro stops and releases held keys when a game starts or on Stop live macro. Play once runs one pass; Repeat N times runs the set number; Hold to repeat loops while the trigger is held and stops on release; Toggle loops until the trigger is pressed again or Stop live macro is pressed."));
                 });
 
             ui.add_space(10.0);
@@ -564,6 +617,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     }
     if stop_live {
         app.engine.cancel_macro();
+        app.macro_trigger_owner = None;
         app.info("Live macro stop requested. Held keys and buttons are released.");
     }
     if live_clicked {
@@ -583,4 +637,140 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         app.dirty();
         app.info("Macro deleted.");
     }
+}
+
+#[cfg(windows)]
+fn vk_down(vk: i32) -> bool {
+    extern "system" {
+        fn GetAsyncKeyState(vk: i32) -> i16;
+    }
+    unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
+}
+
+#[cfg(not(windows))]
+fn vk_down(_vk: i32) -> bool {
+    false
+}
+
+/// True while the macro's real trigger key combination or mouse button is held. Modifiers
+/// must match exactly, so a no-modifier trigger does not fire while Ctrl, Alt or Shift is held.
+fn trigger_held(trigger: &MacroTrigger) -> bool {
+    match trigger {
+        MacroTrigger::None => false,
+        MacroTrigger::Key { ctrl, alt, shift, key } => {
+            if !trigger.key_valid() {
+                return false;
+            }
+            if *ctrl != vk_down(0x11) || *alt != vk_down(0x12) || *shift != vk_down(0x10) {
+                return false;
+            }
+            let Some(ch) = key.chars().next() else { return false };
+            vk_down(ch.to_ascii_uppercase() as i32)
+        }
+        MacroTrigger::Mouse { button } => {
+            let vk = match button {
+                MacroButton::Left => 0x01,
+                MacroButton::Right => 0x02,
+                MacroButton::Middle => 0x04,
+                MacroButton::Back => 0x05,
+                MacroButton::Forward => 0x06,
+            };
+            vk_down(vk)
+        }
+    }
+}
+
+/// Poll every macro trigger every 50 ms and work the real modes: fixed triggers start one run,
+/// Hold to repeat starts while held and stops on release, Toggle starts and stops on presses.
+/// The live-macro worker re-checks the game guard before every event; presses while a game
+/// runs are refused by `play_macro_live` and nothing is sent.
+pub fn tick_macro_triggers(app: &mut SynapsisApp, _ctx: &egui::Context, now: std::time::Instant) {
+    if now.duration_since(app.last_macro_trigger_poll) < std::time::Duration::from_millis(50) {
+        return;
+    }
+    app.last_macro_trigger_poll = now;
+    let macros = app.data.macros.clone();
+    if !app.engine.macro_running() {
+        if let Some(owner) = app.macro_trigger_owner.take() {
+            if let Some(m) = macros.iter().find(|m| m.id == owner) {
+                app.engine.log(LogLevel::Info, format!("Macro '{}' trigger run ended; trigger ownership cleared.", m.name));
+            }
+        }
+    }
+    let mut next_down: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for m in &macros {
+        let held = trigger_held(&m.trigger);
+        let was = app.macro_trigger_down.get(&m.id).copied().unwrap_or(false);
+        next_down.insert(m.id.clone(), held);
+        if !m.trigger.is_bound() || !m.trigger.key_valid() {
+            continue;
+        }
+        let pressed = held && !was;
+        let released = !held && was;
+        if !pressed && !released {
+            continue;
+        }
+        let owner_here = app.macro_trigger_owner.as_deref() == Some(m.id.as_str());
+        match m.repeat {
+            RepeatMode::HoldToRepeat => {
+                if pressed && !app.engine.macro_running() {
+                    if m.events.is_empty() {
+                        app.engine.log(LogLevel::Warn, format!("Macro '{}' trigger {} ignored: the macro has no events.", m.name, m.trigger.label()));
+                    } else {
+                        match app.engine.play_macro_live(m, &app.data) {
+                            Ok(()) => {
+                                app.macro_trigger_owner = Some(m.id.clone());
+                                app.engine.log(LogLevel::Info, format!("Macro '{}' started by trigger {} (hold to repeat).", m.name, m.trigger.label()));
+                            }
+                            Err(e) => app.err(format!("Macro '{}' trigger {}: {e}", m.name, m.trigger.label())),
+                        }
+                    }
+                } else if released && app.engine.macro_running() && owner_here {
+                    app.engine.cancel_macro();
+                    app.macro_trigger_owner = None;
+                    app.engine.log(LogLevel::Info, format!("Macro '{}' trigger {} released; hold run stopped.", m.name, m.trigger.label()));
+                }
+            }
+            RepeatMode::Toggle => {
+                if pressed {
+                    if app.engine.macro_running() {
+                        if owner_here {
+                            app.engine.cancel_macro();
+                            app.macro_trigger_owner = None;
+                            app.engine.log(LogLevel::Info, format!("Macro '{}' toggled off by trigger {}.", m.name, m.trigger.label()));
+                        }
+                    } else if m.events.is_empty() {
+                        app.engine.log(LogLevel::Warn, format!("Macro '{}' trigger {} ignored: the macro has no events.", m.name, m.trigger.label()));
+                    } else {
+                        match app.engine.play_macro_live(m, &app.data) {
+                            Ok(()) => {
+                                app.macro_trigger_owner = Some(m.id.clone());
+                                app.engine.log(LogLevel::Info, format!("Macro '{}' toggled on by trigger {}.", m.name, m.trigger.label()));
+                            }
+                            Err(e) => app.err(format!("Macro '{}' trigger {}: {e}", m.name, m.trigger.label())),
+                        }
+                    }
+                }
+            }
+            RepeatMode::PlayOnce | RepeatMode::RepeatCount => {
+                if pressed && !app.engine.macro_running() {
+                    if m.events.is_empty() {
+                        app.engine.log(LogLevel::Warn, format!("Macro '{}' trigger {} ignored: the macro has no events.", m.name, m.trigger.label()));
+                    } else {
+                        match app.engine.play_macro_live(m, &app.data) {
+                            Ok(()) => {
+                                app.macro_trigger_owner = Some(m.id.clone());
+                                app.engine.log(LogLevel::Info, format!("Macro '{}' started by trigger {} ({}).", m.name, m.trigger.label(), m.repeat.label()));
+                            }
+                            Err(e) => app.err(format!("Macro '{}' trigger {}: {e}", m.name, m.trigger.label())),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !app.engine.macro_running() {
+        app.macro_trigger_owner = None;
+    }
+    app.macro_trigger_down = next_down;
 }

@@ -455,8 +455,9 @@ impl EffectKind {
         }
     }
 
-    pub fn all_quick() -> [EffectKind; 12] {
+    pub fn all_quick() -> [EffectKind; 13] {
         [
+            Self::Off,
             Self::Static,
             Self::Breathing,
             Self::Spectrum,

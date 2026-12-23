@@ -24,6 +24,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }
         },
     );
+    if let Some(scan_note) = &app.chroma_scan_note {
+        ui.label(note(ui, scan_note));
+    }
     ui.add_space(8.0);
 
     let apps = app.chroma_apps.clone();

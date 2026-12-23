@@ -1860,6 +1860,8 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                 let tip = if thx_ok {
                     "THX Spatial Audio uses the THX V3 native API with HID 0x9E/0x1E firmware speaker EQ status sync. The switch saves the profile value; press Apply to write it, or use the DEMO tab to apply it directly."
+                } else if crate::driver::thx::thx_supported_pid(spec.pid) {
+                    "The THX V3 container was not found on this PC, so the THX controls are hidden. This headset supports THX Spatial Audio; start Razer THX Spatial Audio (or its service) and rescan HID."
                 } else {
                     "THX Spatial Audio is not available for this device. Stereo only."
                 };
@@ -2106,7 +2108,7 @@ fn enhancement_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             card_heading_row(ui, "AUDIO ENHANCEMENT", "THX V3 audio enhancements need the THX container.");
-            ui.label(note(ui, "THX V3 audio enhancements are not available for this device in this build. No controls are shown."));
+            ui.label(note(ui, if crate::driver::thx::thx_supported_pid(spec.pid) { "The THX V3 container was not found on this PC. This headset supports THX audio enhancements, but no controls are shown until the THX Spatial Audio service is available." } else { "THX V3 audio enhancements are not available for this device in this build. No controls are shown." }));
         });
         return;
     }
@@ -2497,7 +2499,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                 });
                 ui.add_space(8.0);
                 if !thx_ok {
-                    ui.label(note(ui, "THX V3 capture enhancements are not available for this device in this build."));
+                    ui.label(note(ui, if crate::driver::thx::thx_supported_pid(spec.pid) { "The THX V3 container was not found on this PC. This headset supports THX capture enhancements, but no controls are shown until the THX Spatial Audio service is available." } else { "THX V3 capture enhancements are not available for this device in this build." }));
                 } else {
                     match enh {
                         0 => {
@@ -2558,9 +2560,12 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                     let mut hz = a.mic_highpass_hz as f32;
                     if razer_slider(ui, &mut hz, 20.0, 400.0, 360.0, "20 Hz", "400 Hz", 0) {
                         a.mic_highpass_hz = hz.round().clamp(20.0, 400.0) as u16;
+                        // Moving the frequency slider turns the real high-pass filter on too,
+                        // so the setting is not stored while the device filter stays off.
+                        a.mic_highpass_filter = true;
                         changed = true;
                     }
-                    ui.label(note(ui, "Cuts low rumble (THX V3 SetCaptureHighpass + Hz level, read back with the getters)."));
+                    ui.label(note(ui, "Cuts low rumble. Moving the slider turns the filter on at that frequency (THX V3 SetCaptureHighpass + Hz level, read back with the getters)."));
                 }
             });
             ui.add_space(12.0);

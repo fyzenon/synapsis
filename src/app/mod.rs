@@ -95,7 +95,7 @@ impl Page {
             ],
         ),
         (
-            "PERFORMANCE",
+            "BOOSTER & CLIPS",
             &[(Page::Performance, "PERFORMANCE"), (Page::Clips, "CLIPS")],
         ),
         (
@@ -729,6 +729,8 @@ pub struct SynapsisApp {
 
     // Round 19: Chroma Apps override, Visualizer state, extra global shortcuts.
     pub chroma_override: bool,
+    /// Result of the last Chroma Apps scan, shown on the Chroma Apps page.
+    pub chroma_scan_note: Option<String>,
     pub viz_on: bool,
     pub viz_loop: Option<crate::loopback::Loopback>,
     pub viz_target: String,
@@ -779,6 +781,11 @@ pub struct SynapsisApp {
     pub macro_play_started: Option<Instant>,
     pub macro_recording: bool,
     pub macro_record_last: Instant,
+    /// Per-macro trigger key/button state for edge detection (50 ms poll).
+    pub macro_trigger_down: HashMap<String, bool>,
+    /// Macro started by a trigger (Hold, Toggle or fixed trigger) so release/stop can cancel it.
+    pub macro_trigger_owner: Option<String>,
+    last_macro_trigger_poll: Instant,
     pub linked_name: String,
     pub linked_exe: String,
     pub linked_profile: String,
@@ -1143,6 +1150,7 @@ impl SynapsisApp {
             studio_save_name: String::new(),
             studio_frames_pushed: 0,
             chroma_override: false,
+            chroma_scan_note: None,
             viz_on: false,
             viz_loop: None,
             viz_target: String::new(),
@@ -1187,6 +1195,9 @@ impl SynapsisApp {
             macro_play_started: None,
             macro_recording: false,
             macro_record_last: Instant::now(),
+            macro_trigger_down: HashMap::new(),
+            macro_trigger_owner: None,
+            last_macro_trigger_poll: Instant::now() - Duration::from_secs(5),
             linked_name: String::new(),
             linked_exe: String::new(),
             linked_profile: String::new(),
@@ -1447,6 +1458,16 @@ impl SynapsisApp {
     /// Rescan Razer and Chroma SDK apps right now (Chroma Apps page button).
     pub fn scan_companion_apps_pub(&mut self) {
         self.scan_companion_apps(true);
+        let chroma_n = self.chroma_apps.len();
+        let names: Vec<String> = self.chroma_apps.iter().map(|a| format!("{} (pid {})", a.name, a.pid)).collect();
+        let msg = if chroma_n == 0 {
+            "Chroma Apps scan complete: no running app controls lighting through the Chroma SDK.".to_string()
+        } else {
+            format!("Chroma Apps scan complete: {} controlling lighting — {}.", if chroma_n == 1 { "1 app" } else { "apps" }, names.join(", "))
+        };
+        self.chroma_scan_note = Some(msg.clone());
+        self.engine.log(LogLevel::Info, format!("Manual scan: {msg}"));
+        self.info(msg);
     }
 
     /// Read-only scan for Razer apps that may interfere and for Chroma SDK apps that control
@@ -1504,6 +1525,13 @@ impl SynapsisApp {
                 format!("Chroma SDK app controlling lighting: {}. Synapsis lighting controls are paused until it stops.", names.join(", ")),
             );
         }
+        let n = self.chroma_apps.len();
+        self.chroma_scan_note = Some(if n == 0 {
+            "Last scan: no running app controls lighting through the Chroma SDK.".to_string()
+        } else {
+            let names: Vec<String> = self.chroma_apps.iter().map(|a| format!("{} (pid {})", a.name, a.pid)).collect();
+            format!("Last scan: {} controlling lighting — {}.", if n == 1 { "1 app" } else { "apps" }, names.join(", "))
+        });
     }
 
     /// Apply finished background scans on the UI thread with the same calls the
@@ -1546,7 +1574,10 @@ impl SynapsisApp {
         self.studio_selected_layer = self.data.studio.layers.first().map(|l| l.id.clone());
         self.macro_play_started = None;
         self.macro_recording = false;
+        self.macro_trigger_down.clear();
+        self.macro_trigger_owner = None;
         self.profile_new_app.clear();
+        self.chroma_scan_note = None;
         self.profile_report = None;
         self.chroma_sync_report = None;
         self.audio_status = None;
@@ -2985,10 +3016,122 @@ impl SynapsisApp {
             return Err("Device no longer exists.".into());
         };
         let settings = self.data.settings_for_device(key, &dev.spec).clone();
+        if matches!(dev.spec.brand, Brand::Logitech | Brand::RedDragon) {
+            return self.push_brand_effect_result(key, &dev, &settings);
+        }
         let iface = self.interface_for(key);
         self.engine
             .apply_lighting(&dev.spec, &settings, iface.as_ref(), &self.data)
             .map(|msg| format!("{}: {msg}", dev.spec.name))
+    }
+
+    /// Push the Chroma Effects target to a Logitech mouse or RedDragon keyboard through its
+    /// verified brand lighting command. The device firmware has only a subset of the effect
+    /// modes; the returned text names the real firmware mode sent and says plainly when an
+    /// effect was sent as a base colour because the device has no mode for it.
+    fn push_brand_effect_result(&mut self, key: &str, dev: &RuntimeDevice, settings: &DeviceSettings) -> Result<String, String> {
+        if let Some(reason) = self.chroma_takeover_reason() {
+            return Err(reason);
+        }
+        let spec = dev.spec.clone();
+        if !spec.capabilities.lighting {
+            return Err(format!("{} has no verified lighting control in this build.", spec.name));
+        }
+        if let Some(reason) = self.live_write_disable_reason(key, &spec) {
+            return Err(reason);
+        }
+        let light = &settings.lighting;
+        let fx = &light.effect;
+        let off = !light.enabled || fx.kind == EffectKind::Off;
+        let mut new_settings = settings.clone();
+        match spec.brand {
+            Brand::Logitech => {
+                let Some(ld) = dev.brand_data.as_ref().and_then(|b| b.logitech.clone()) else {
+                    return Err(format!("{} did not answer the Logitech HID++ protocol.", spec.name));
+                };
+                let Some(path) = dev.interface_path().map(|s| s.to_string()) else {
+                    return Err("No live HID interface is selected for this device; nothing can be sent.".into());
+                };
+                if ld.lighting_zones.is_empty() {
+                    return Err(format!("{} reported no 0x8070 lighting zones.", spec.name));
+                }
+                let (mapped, why) = if off {
+                    (MouseZoneEffect::Off, "lights off".to_string())
+                } else {
+                    match fx.kind {
+                        EffectKind::Static => (MouseZoneEffect::Static, "Solid".to_string()),
+                        EffectKind::Breathing => (MouseZoneEffect::Breathing, "Breathing".to_string()),
+                        EffectKind::Spectrum | EffectKind::Wheel => (MouseZoneEffect::Cycle, format!("{} sent as Cycle", fx.kind.label())),
+                        other => (MouseZoneEffect::Static, format!("{} sent as a Solid base colour (this mouse has no {} firmware mode)", other.label(), other.label())),
+                    }
+                };
+                if new_settings.logitech.zones.len() < ld.lighting_zones.len() {
+                    new_settings.logitech.zones = ld.lighting_zones.iter().map(|z| z.current.clone().unwrap_or_default()).collect();
+                }
+                let mut msgs: Vec<String> = Vec::new();
+                for (zi, z) in ld.lighting_zones.iter().enumerate() {
+                    if zi >= new_settings.logitech.zones.len() {
+                        continue;
+                    }
+                    let slot = &mut new_settings.logitech.zones[zi];
+                    slot.effect = mapped;
+                    slot.color = fx.params.color1;
+                    slot.intensity = light.brightness.clamp(1, 100) as u8;
+                    if slot.period_ms == 0 {
+                        slot.period_ms = 8000;
+                    }
+                    msgs.push(crate::driver::brands::logitech_apply_zone(&path, &ld, z.index, slot)?);
+                }
+                if msgs.is_empty() {
+                    return Err(format!("{} has no editable 0x8070 lighting zone.", spec.name));
+                }
+                let slot = self.data.settings_for_device(key, &spec);
+                *slot = new_settings.clone();
+                self.update_brand_cache_after_apply(key, &spec, &new_settings);
+                self.auto_snapshots.insert(key.to_string(), new_settings);
+                self.dirty();
+                Ok(format!("{}: {}. {}", spec.name, why, msgs.join(" ")))
+            }
+            Brand::RedDragon => {
+                let Some(rd) = dev.brand_data.as_ref().and_then(|b| b.reddragon.clone()) else {
+                    return Err(format!("{} did not answer the RedDragon EVision protocol.", spec.name));
+                };
+                if !rd.evision {
+                    return Err(format!("{} has no EVision lighting interface.", spec.name));
+                }
+                let Some(path) = dev.interfaces.get(rd.vendor_interface).cloned() else {
+                    return Err("The EVision vendor interface path is not available.".into());
+                };
+                let (mode, why) = if off {
+                    (6u8, "lights off (Normally on, brightness 0)".to_string())
+                } else {
+                    match fx.kind {
+                        EffectKind::Static => (6u8, "Static sent as Normally on".to_string()),
+                        EffectKind::Breathing => (5u8, "Breathing".to_string()),
+                        EffectKind::Spectrum => (1u8, "Spectrum Cycling sent as Go with the stream".to_string()),
+                        other => (6u8, format!("{} sent as a Normally on solid base colour (RedDragon EVision has no mode named {} here)", other.label(), other.label())),
+                    }
+                };
+                new_settings.reddragon.mode = mode;
+                new_settings.reddragon.color = fx.params.color1;
+                new_settings.reddragon.brightness = if off {
+                    0
+                } else {
+                    ((light.brightness as u32 * 4 + 99) / 100).clamp(1, 4) as u8
+                };
+                new_settings.reddragon.speed = (((2.0 - fx.params.speed) / 1.5) * 5.0).round().clamp(0.0, 5.0) as u8;
+                new_settings.reddragon.direction = 0;
+                new_settings.reddragon.multicolor = 0;
+                let readback = crate::driver::brands::reddragon_write_header(&path, &new_settings.reddragon)?;
+                let slot = self.data.settings_for_device(key, &spec);
+                *slot = new_settings.clone();
+                self.update_brand_cache_after_apply(key, &spec, &new_settings);
+                self.auto_snapshots.insert(key.to_string(), new_settings);
+                self.dirty();
+                Ok(format!("{}: {}. {}", spec.name, why, readback))
+            }
+            _ => unreachable!("brand push is only used for Logitech and RedDragon"),
+        }
     }
 
     pub fn push_lighting_key(&mut self, key: &str) {
@@ -4943,7 +5086,9 @@ impl SynapsisApp {
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 ui.set_width(width);
-                                let takeover = self.chroma_apps.first().cloned();
+                                // The user override resumes Synapsis lighting: no takeover banner
+                                // and no grayed-out controls while the override is on.
+                                let takeover = if self.chroma_override { None } else { self.chroma_apps.first().cloned() };
                                 let lighting_page = match self.page {
                                     Page::Effects | Page::Studio | Page::Devices => true,
                                     _ => false,
@@ -4996,6 +5141,15 @@ impl SynapsisApp {
 /// `apply_lighting` can send: keyboards and mice follow the OpenRazer facts table, Kraken V4 uses
 /// the 64-byte protocol, and other devices need the catalog lighting capability.
 fn lighting_push_capability_reason(spec: &DeviceSpec, effect: &EffectSpec, enabled: bool) -> Option<String> {
+    if matches!(spec.brand, Brand::Logitech | Brand::RedDragon) {
+        // These brands use their own verified lighting protocols (HID++ 0x8070 / EVision),
+        // not the OpenRazer facts table.
+        return if spec.capabilities.lighting {
+            None
+        } else {
+            Some(format!("{} has no verified lighting control in this build.", spec.name))
+        };
+    }
     if k64_pid_supported(spec.pid) || is_keyboard_or_mouse(spec) {
         lighting_facts_skip_reason(spec, effect, enabled)
     } else if spec.capabilities.lighting {
@@ -5038,6 +5192,14 @@ fn performance_capability_reason(spec: &DeviceSpec) -> Option<String> {
 fn lighting_facts_skip_reason(spec: &DeviceSpec, effect: &EffectSpec, enabled: bool) -> Option<String> {
     if k64_pid_supported(spec.pid) {
         return None;
+    }
+    if matches!(spec.brand, Brand::Logitech | Brand::RedDragon) {
+        // Brand lighting uses the verified HID++ 0x8070 zones / EVision header commands.
+        return if spec.capabilities.lighting {
+            None
+        } else {
+            Some(format!("{} has no verified lighting control in this build.", spec.name))
+        };
     }
     if is_keyboard_or_mouse(spec) {
         let Some(f) = device_facts(spec) else {
@@ -5335,6 +5497,7 @@ impl eframe::App for SynapsisApp {
         if let Some(err) = self.engine.take_macro_error() {
             self.err(err);
         }
+        macros::tick_macro_triggers(self, ctx, now);
         // Round 21: bridge and visualizer ticks are guarded; a panic stops that feature only.
         if let Err(msg) = crate::crash::guard("Chroma Connect bridge", || {
             crate::crash::maybe_panic("bridge");
@@ -5431,7 +5594,7 @@ impl eframe::App for SynapsisApp {
             // and nothing at all while the window is hidden in the tray.
             if !self.hidden_in_tray {
                 let shortcuts_active = !self.data.settings.global_shortcuts.is_empty();
-                let capture_active = clip_cfg.buffer_enabled || self.clipper.is_buffering() || self.clipper.is_recording();
+                let capture_active = clip_cfg.buffer_enabled || self.clipper.is_buffering() || self.clipper.is_recording() || self.clipper.pending_save();
                 if capture_active || shortcuts_active {
                     clip_repaint = Some(Duration::from_millis(120));
                 } else if ffmpeg.is_some() {
@@ -5489,6 +5652,9 @@ impl eframe::App for SynapsisApp {
         }
         if self.window_dirty {
             need(Duration::from_millis(800).saturating_sub(now.duration_since(self.window_last_save)).max(Duration::from_millis(1)));
+        }
+        if self.data.macros.iter().any(|m| m.trigger.is_bound()) {
+            need(Duration::from_millis(50).saturating_sub(now.duration_since(self.last_macro_trigger_poll)).max(Duration::from_millis(1)));
         }
         if self.store.dirty {
             if let Some(last) = self.store.last_saved {

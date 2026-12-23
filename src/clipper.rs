@@ -1066,6 +1066,9 @@ pub struct Clipper {
     pub force_save_clip: bool,
     /// Set by an extra global shortcut to run the recording hotkey action once.
     pub force_toggle_record: bool,
+    /// "Save clip now" pressed while the buffer was off or still filling: the buffer starts
+    /// (even when Settings would wait for a game) and the clip saves as soon as it is ready.
+    pending_save: Option<Instant>,
 }
 
 impl Default for Clipper {
@@ -1093,7 +1096,25 @@ impl Clipper {
             last_removed: Vec::new(),
             force_save_clip: false,
             force_toggle_record: false,
+            pending_save: None,
         }
+    }
+
+    /// Ask the clip engine to save a clip now. If the replay buffer is off or still filling,
+    /// the next ticks start/arm it and save automatically once enough video is buffered.
+    pub fn request_save_clip(&mut self) {
+        self.force_save_clip = true;
+    }
+
+    pub fn pending_save(&self) -> bool {
+        self.pending_save.is_some()
+    }
+
+    pub fn buffer_bytes(&self) -> usize {
+        self.buffer
+            .as_ref()
+            .and_then(|b| b.ring.lock().ok().map(|r| r.data.len()))
+            .unwrap_or(0)
     }
 
     pub fn is_buffering(&self) -> bool {
@@ -1189,14 +1210,19 @@ impl Clipper {
         if self.last_poll.elapsed() >= Duration::from_millis(250) {
             self.last_poll = now;
             self.active_game = game_for_exe(foreground_exe().as_deref());
-            if cfg.buffer_enabled {
+            // "Save clip now" needs the replay buffer even when Settings would wait for a game
+            // or keep the buffer off; it runs until the requested clip is saved.
+            let save_wanted = self.pending_save.is_some() || self.force_save_clip;
+            if cfg.buffer_enabled || save_wanted {
                 let game = self.active_game.clone();
-                let want = !cfg.games_only || game.is_some();
+                let want = !cfg.games_only || game.is_some() || save_wanted;
                 if want && self.buffer.is_none() {
                     match ffmpeg {
                         Some(ff) => match self.start_buffer(cfg, data_dir, ff) {
                             Ok(()) => {
-                                let what = if cfg.games_only {
+                                let what = if save_wanted {
+                                    format!("Replay buffer started for Save clip now. The clip saves automatically once enough video is buffered (up to {} s).", cfg.seconds)
+                                } else if cfg.games_only {
                                     format!("Game clipping armed: {}. The buffer keeps the last {} s in memory.", game.as_deref().unwrap_or("game"), cfg.seconds)
                                 } else {
                                     format!("Replay buffer running for everything. It keeps the last {} s in memory.", cfg.seconds)
@@ -1215,7 +1241,7 @@ impl Clipper {
                             }
                         }
                     }
-                } else if !want && self.buffer.is_some() {
+                } else if !want && self.buffer.is_some() && !save_wanted {
                     self.stop_buffer();
                     self.buffer_armed_reason = "Waiting for a known game in the foreground.".into();
                     self.push(NoticeKind::Info, format!("Replay buffer paused: no known game in the foreground ({}).", foreground_exe().unwrap_or_else(|| "desktop".into())));
@@ -1225,7 +1251,9 @@ impl Clipper {
                 self.buffer_armed_reason = "Buffer is off in Settings.".into();
             }
             if self.buffer.is_some() {
-                self.buffer_armed_reason = if cfg.games_only {
+                self.buffer_armed_reason = if self.pending_save.is_some() {
+                    "Running for Save clip now".into()
+                } else if cfg.games_only {
                     format!("Armed for {}", self.active_game.clone().unwrap_or_else(|| "game".into()))
                 } else {
                     "Running for everything".into()
@@ -1244,13 +1272,31 @@ impl Clipper {
                     down_r = true;
                 }
                 if down_c && !self.hotkey_down[0] {
-                    match self.save_clip(cfg, data_dir, ff) {
-                        Ok((path, info)) => {
-                            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                            self.push(NoticeKind::Saved, format!("Clip saved: {} ({:.1} s, {:.1} MB)", name, info.seconds, info.size_bytes as f32 / (1024.0 * 1024.0)));
-                            self.push_cap_removed();
+                    if self.buffer_bytes() >= 64 * 1024 {
+                        match self.save_clip(cfg, data_dir, ff) {
+                            Ok((path, info)) => {
+                                self.pending_save = None;
+                                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                self.push(NoticeKind::Saved, format!("Clip saved: {} ({:.1} s, {:.1} MB)", name, info.seconds, info.size_bytes as f32 / (1024.0 * 1024.0)));
+                                self.push_cap_removed();
+                            }
+                            Err(e) => {
+                                self.pending_save = None;
+                                self.push(NoticeKind::Error, format!("Clip not saved: {e}"));
+                            }
                         }
-                        Err(e) => self.push(NoticeKind::Error, format!("Clip not saved: {e}")),
+                    } else if self.buffer.is_some() || self.buffer_failed.is_none() {
+                        if self.pending_save.is_none() {
+                            self.pending_save = Some(Instant::now());
+                            let msg = if self.buffer.is_some() {
+                                format!("Save clip now: waiting for the replay buffer to collect video (up to {} s kept). The clip saves automatically in a few seconds.", cfg.seconds)
+                            } else {
+                                format!("Save clip now: the replay buffer is starting. The clip saves automatically as soon as it has enough video (up to {} s kept).", cfg.seconds)
+                            };
+                            self.push(NoticeKind::Info, msg);
+                        }
+                    } else {
+                        self.push(NoticeKind::Error, "Clip not saved: the replay buffer could not start. See the Replay buffer banner.");
                     }
                 }
                 if down_r && !self.hotkey_down[1] {
@@ -1271,6 +1317,29 @@ impl Clipper {
                     }
                 }
                 self.hotkey_down = [down_c, down_r];
+            }
+        }
+        // Pending "Save clip now": save as soon as the replay buffer holds enough video.
+        if let Some(since) = self.pending_save {
+            if since.elapsed() > Duration::from_secs(20) {
+                self.pending_save = None;
+                self.push(NoticeKind::Error, "Clip not saved: the replay buffer did not collect enough video within 20 s. Check the Replay buffer tile and try again.");
+            } else if self.buffer_bytes() >= 64 * 1024 {
+                if let Some(ff) = ffmpeg {
+                    match self.save_clip(cfg, data_dir, ff) {
+                        Ok((path, info)) => {
+                            self.pending_save = None;
+                            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                            self.push(NoticeKind::Saved, format!("Clip saved: {} ({:.1} s, {:.1} MB)", name, info.seconds, info.size_bytes as f32 / (1024.0 * 1024.0)));
+                            self.push_cap_removed();
+                        }
+                        Err(e) if e.contains("not collected enough") => {}
+                        Err(e) => {
+                            self.pending_save = None;
+                            self.push(NoticeKind::Error, format!("Clip not saved: {e}"));
+                        }
+                    }
+                }
             }
         }
         self.take_notices()

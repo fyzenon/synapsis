@@ -28,6 +28,54 @@ impl MacroButton {
     }
 }
 
+/// Real global trigger for a macro: a keyboard combination polled with GetAsyncKeyState, a
+/// mouse button, or none. A trigger without any modifier uses the bare key. `key` is one
+/// letter A-Z or digit 0-9, stored upper case.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", content = "value")]
+pub enum MacroTrigger {
+    None,
+    Key { ctrl: bool, alt: bool, shift: bool, key: String },
+    Mouse { button: MacroButton },
+}
+
+impl Default for MacroTrigger {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+impl MacroTrigger {
+    pub fn is_bound(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    pub fn key_valid(&self) -> bool {
+        match self {
+            Self::Key { key, .. } => {
+                let mut ch = key.chars();
+                matches!((ch.next(), ch.next()), (Some(c), None) if c.is_ascii_alphanumeric())
+            }
+            _ => true,
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Self::None => "No trigger (Play live button only)".into(),
+            Self::Key { ctrl, alt, shift, key } => {
+                let mut s = String::new();
+                if *ctrl { s.push_str("Ctrl+"); }
+                if *alt { s.push_str("Alt+"); }
+                if *shift { s.push_str("Shift+"); }
+                s.push_str(&key.to_ascii_uppercase());
+                s
+            }
+            Self::Mouse { button } => button.label().to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum MacroEventKind {
     KeyTap(String),
@@ -105,11 +153,24 @@ impl RepeatMode {
         }
     }
 
-    /// Modes that work in this build without a hardware button binding. HoldToRepeat and
-    /// Toggle need a physical trigger to hold or toggle, which this build does not have, so
-    /// they are not offered. Older saved values are moved to RepeatCount by the editor.
-    pub fn all() -> [RepeatMode; 2] {
-        [Self::PlayOnce, Self::RepeatCount]
+    /// All four modes are real: PlayOnce and RepeatCount play a fixed number of passes;
+    /// HoldToRepeat and Toggle loop until the trigger is released / pressed again or Stop is
+    /// pressed.
+    pub fn all() -> [RepeatMode; 4] {
+        [Self::PlayOnce, Self::RepeatCount, Self::HoldToRepeat, Self::Toggle]
+    }
+
+    /// Number of passes for one start, or None to loop until cancelled.
+    pub fn repeats(self, repeat_count: u32) -> Option<u32> {
+        match self {
+            Self::PlayOnce => Some(1),
+            Self::RepeatCount => Some(repeat_count.max(1)),
+            Self::HoldToRepeat | Self::Toggle => None,
+        }
+    }
+
+    pub fn needs_trigger(self) -> bool {
+        matches!(self, Self::HoldToRepeat | Self::Toggle)
     }
 }
 
@@ -122,7 +183,10 @@ pub struct MacroDef {
     pub events: Vec<MacroEvent>,
     pub repeat: RepeatMode,
     pub repeat_count: u32,
+    /// Legacy free-text note field kept so older profiles load unchanged.
     pub assigned_to: String,
+    /// Real key or mouse-button trigger polled globally while Synapsis runs.
+    pub trigger: MacroTrigger,
     pub color: [u8; 3],
 }
 
@@ -136,6 +200,7 @@ impl Default for MacroDef {
             repeat: RepeatMode::PlayOnce,
             repeat_count: 2,
             assigned_to: String::new(),
+            trigger: MacroTrigger::None,
             color: [68, 240, 138],
         }
     }
@@ -347,5 +412,46 @@ mod tests {
         assert_eq!(parse_keystroke("Ctrl+Shift+C"), Some((0x03, 0x06)));
         assert_eq!(parse_keystroke("Alt+F4"), Some((0x04, 0x3D)));
         assert_eq!(hid_usage_for_key("Space"), Some(0x2C));
+    }
+
+    #[test]
+    fn repeat_modes_are_all_real_and_map_passes() {
+        assert_eq!(RepeatMode::all().len(), 4);
+        assert!(RepeatMode::all().contains(&RepeatMode::HoldToRepeat));
+        assert!(RepeatMode::all().contains(&RepeatMode::Toggle));
+        assert_eq!(RepeatMode::PlayOnce.repeats(9), Some(1));
+        assert_eq!(RepeatMode::RepeatCount.repeats(0), Some(1));
+        assert_eq!(RepeatMode::RepeatCount.repeats(4), Some(4));
+        assert_eq!(RepeatMode::HoldToRepeat.repeats(4), None);
+        assert_eq!(RepeatMode::Toggle.repeats(4), None);
+        assert!(RepeatMode::HoldToRepeat.needs_trigger());
+        assert!(RepeatMode::Toggle.needs_trigger());
+        assert!(!RepeatMode::PlayOnce.needs_trigger());
+    }
+
+    #[test]
+    fn trigger_labels_validation_and_serde_default() {
+        let t = MacroTrigger::Key { ctrl: true, alt: false, shift: true, key: "j".into() };
+        assert!(t.is_bound());
+        assert!(t.key_valid());
+        assert_eq!(t.label(), "Ctrl+Shift+J");
+        assert_eq!(MacroTrigger::None.label(), "No trigger (Play live button only)");
+        assert!(!MacroTrigger::None.is_bound());
+        assert_eq!(MacroTrigger::Mouse { button: MacroButton::Back }.label(), "Back button");
+        assert!(!MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: String::new() }.key_valid());
+        assert!(!MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: "AB".into() }.key_valid());
+        assert!(!MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: "!".into() }.key_valid());
+        assert!(MacroTrigger::Key { ctrl: false, alt: false, shift: false, key: "7".into() }.key_valid());
+        let mut m = MacroDef::new("b", "B");
+        assert_eq!(m.trigger, MacroTrigger::None);
+        m.trigger = t.clone();
+        let s = serde_json::to_string(&m).unwrap();
+        let back: MacroDef = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.trigger, t);
+        // Older profiles saved without a trigger field load with no trigger.
+        let mut v = serde_json::to_value(MacroDef::new("a", "A")).unwrap();
+        v.as_object_mut().unwrap().remove("trigger");
+        let old: MacroDef = serde_json::from_value(v).unwrap();
+        assert_eq!(old.trigger, MacroTrigger::None);
     }
 }

@@ -441,6 +441,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             card_heading_row(ui, "RELEASE NOTES", "What changed in recent rounds of this build.");
             ui.add_space(6.0);
             for (tag, text) in [
+                ("v0.6.0", "MIC high-pass slider turns the filter on and writes THX SetCaptureHighpass plus HighpassHz with read-back. Save clip now and the save-clip shortcut arm the replay buffer and save a clip. Macros have real Key combo and Mouse triggers with Play once, Repeat N, Hold and Toggle modes. Profiles Add program ties a profile to an app; auto-switch loads it and restores the previous profile. Shortcut actions fire on the global hotkey. Chroma Apps Scan now lists the controlling app and locks lighting while it runs; Chroma Effects shows all 13 cards and applies each to G502 and RedDragon with read-back."),
                 ("v0.5.1", "System color follows a Windows app theme change while the window is already focused; Settings card notes keep normal word spacing when a long line wraps."),
                 ("Round 20", "Chroma Connect bridge (Chroma Broadcast event notifications to the wired Kraken V4), Studio saved effects on the Devices tab, saved strokes fixed, Linked Games search and drag order, Language / Release Notes / Migration / Dynamic Lighting settings, Sound tab links."),
                 ("Round 19", "Chroma Apps page, Chroma Visualizer (WASAPI loopback), Studio Eraser/Line/Rect and playback range, Sensa HD page, Gamer Room, Devices & Modules, Global Shortcuts, Sound tab Volume Mixer and Game Profiles."),

@@ -350,15 +350,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         match ffmpeg.clone() {
             Some(ff) => {
                 if save_now {
-                    match app.clipper.save_clip(&cfg, &app.store.dir, &ff) {
-                        Ok((path, info)) => {
-                            let msg = format!("Clip saved: {} ({:.1} s, {})", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), info.seconds, human_size(info.size_bytes));
-                            app.notify_clip_saved(&msg);
-                            log_cap_removed(app);
-                            refresh_clips(app);
-                        }
-                        Err(e) => app.err(format!("Clip not saved: {e}")),
-                    }
+                    // The clip engine handles this in its tick: it saves at once when the
+                    // buffer has video, or starts/fills the buffer and saves automatically.
+                    app.clipper.request_save_clip();
                 }
                 if toggle_record {
                     if app.clipper.is_recording() {

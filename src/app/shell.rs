@@ -251,6 +251,7 @@ pub fn shortcuts(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     ui.add_space(8.0);
 
     let mut list = app.data.settings.global_shortcuts.clone();
+    let snapshot = list.clone();
     let mut changed = false;
     let mut remove: Option<usize> = None;
 
@@ -276,7 +277,12 @@ pub fn shortcuts(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
                 let mut key = sc.key.clone();
                 if ui.add(egui::TextEdit::singleline(&mut key).desired_width(32.0).char_limit(1)).changed() {
-                    sc.key = key.to_ascii_uppercase();
+                    // Only one letter A-Z is a valid shortcut key; anything else never fires.
+                    sc.key = key
+                        .chars()
+                        .find(|c| c.is_ascii_alphabetic())
+                        .map(|c| c.to_ascii_uppercase().to_string())
+                        .unwrap_or_default();
                     changed = true;
                 }
                 let old_action = sc.action.clone();
@@ -294,6 +300,16 @@ pub fn shortcuts(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     remove = Some(i);
                 }
             });
+            let key_ok = sc.key.len() == 1 && sc.key.chars().all(|c| c.is_ascii_uppercase());
+            let any_mod = sc.ctrl || sc.alt || sc.shift;
+            let dup = snapshot[..i].iter().position(|o| {
+                o.ctrl == sc.ctrl && o.alt == sc.alt && o.shift == sc.shift && !sc.key.is_empty() && o.key.eq_ignore_ascii_case(&sc.key)
+            });
+            if !key_ok || !any_mod {
+                ui.label(RichText::new("Not active: choose at least one of Ctrl, Alt or Shift and one letter A-Z.").size(11.5).color(amber()));
+            } else if let Some(j) = dup {
+                ui.label(RichText::new(format!("Not active: same keys as Shortcut {}.", j + 1)).size(11.5).color(amber()));
+            }
         }
         ui.add_space(6.0);
         if secondary_button(ui, "+ Add shortcut").clicked() {
@@ -314,7 +330,7 @@ pub fn shortcuts(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         card_heading_row(ui, "HOW IT WORKS", "Polled with GetAsyncKeyState every 100 ms.");
-        ui.label(note(ui, "Each shortcut fires once when the key combination goes down. \"Save clip\" and \"Start/stop recording\" run the same actions as the clip hotkeys; \"Open Synapsis window\" restores the window from the tray."));
+        ui.label(note(ui, "Each shortcut fires once when the key combination goes down. Only one letter A-Z and at least one of Ctrl, Alt or Shift is accepted; a shortcut without both shows a warning and never fires. \"Save clip\" runs the Save clip now action (it starts the replay buffer when needed and saves automatically); \"Start/stop recording\" starts or stops a manual recording; \"Open Synapsis window\" restores the window from the tray."));
     });
 }
 

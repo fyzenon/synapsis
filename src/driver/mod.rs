@@ -3081,10 +3081,12 @@ impl DriverEngine {
             }
         }
         // Repeat mode is honored: Play once runs one pass, Repeat N times runs repeat_count
-        // passes. Legacy Hold/Toggle values run one pass (the editor moves them to RepeatCount).
-        let repeats = match def.repeat {
-            crate::core::macro_engine::RepeatMode::RepeatCount => def.repeat_count.max(1),
-            _ => 1,
+        // passes. Hold to repeat and Toggle loop until cancelled (trigger release, trigger
+        // press again or Stop live macro).
+        let repeat_limit = def.repeat.repeats(def.repeat_count);
+        let repeat_text = match repeat_limit {
+            Some(n) => format!("{} x {n} pass(es)", def.repeat.label()),
+            None => format!("{} until stopped", def.repeat.label()),
         };
         let guard_data = data.clone();
         self.macro_cancel.store(false, Ordering::SeqCst);
@@ -3098,7 +3100,7 @@ impl DriverEngine {
         self.log(
             LogLevel::Ok,
             format!(
-                "Live macro '{}' started ({} events x {repeats} repeat(s)). It stops if a game starts, or when you press Stop live macro.",
+                "Live macro '{}' started ({} events, {repeat_text}). It stops if a game starts, when the trigger ends for Hold to repeat, or when you press Stop live macro.",
                 def.name,
                 def.events.len(),
             ),
@@ -3116,7 +3118,17 @@ impl DriverEngine {
                 cancel.load(Ordering::SeqCst) || !live_macro_guard_ok(guard_data, latch)
             };
             let mut worker_error: Option<String> = None;
-            'playback: for _ in 0..repeats {
+            let mut pass = 0u32;
+            'playback: loop {
+                if let Some(limit) = repeat_limit {
+                    if pass >= limit {
+                        break;
+                    }
+                }
+                pass = pass.saturating_add(1);
+                if stopped(&cancel, &guard_data, &mut fullscreen_latch) {
+                    break 'playback;
+                }
                 for (ev_idx, event) in def.events.iter().enumerate() {
                     let mut remaining = event.delay_ms as u64;
                     while remaining > 0 {
@@ -4075,7 +4087,7 @@ mod tests {
         assert!(!k64_effect_streams(EffectKind::Static));
         assert!(k64_effect_streams(EffectKind::Wave));
         for kind in EffectKind::all_quick() {
-            if kind != EffectKind::Static {
+            if !matches!(kind, EffectKind::Off | EffectKind::Static) {
                 assert!(k64_effect_streams(kind), "{kind:?} should stream");
             }
         }

@@ -150,8 +150,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                             // What makes the light on this target: Static is one direct frame; every
                             // animated effect, including Wave, is streamed by the app on the wired Kraken V4.
                             let k64_target = crate::driver::k64_pid_supported(spec.pid);
-                            let (tag, tag_col) = if k64_target {
+                            let brand_target = matches!(spec.brand, Brand::Logitech | Brand::RedDragon);
+                            let (tag, tag_col) = if *kind == EffectKind::Off {
+                                ("DEVICE", cyan())
+                            } else if k64_target {
                                 if *kind == EffectKind::Static { ("DEVICE", cyan()) } else { ("APP STREAM", amber()) }
+                            } else if brand_target {
+                                ("FIRMWARE", cyan())
                             } else if kind.is_software_rendered() {
                                 ("APP", amber())
                             } else {
@@ -171,7 +176,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
             });
             ui.add_space(8.0);
-            ui.label(note(ui, "Static sends one frame. Every animated effect, including Wave, is rendered by the app and streamed at 25 fps on the held wired Kraken V4 session while this page stays open."));
+            ui.label(note(ui, "Off sends the lighting-off command. Static sends one frame. Every animated effect, including Wave, is rendered by the app and streamed at 25 fps on the held wired Kraken V4 session while this page stays open. Logitech and RedDragon lighting use firmware modes; a push states when an effect is sent as the nearest firmware mode (for example Static base colour) because the device has no mode for it."));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if secondary_button(ui, "Open Chroma Studio").clicked() {
@@ -430,6 +435,20 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             iface_path.as_deref(),
             if picked_card { "effect changed" } else { "effect settings changed" },
         );
+        // Brand lighting (Logitech HID++ 0x8070 zones / RedDragon EVision header) is not part of
+        // the Razer auto-apply path, so apply the chosen effect through the brand command now.
+        if matches!(spec.brand, Brand::Logitech | Brand::RedDragon) {
+            match app.push_lighting_key_result(&target_key) {
+                Ok(msg) => {
+                    app.engine.log(crate::driver::LogLevel::Info, format!("Chroma Effects: {msg}"));
+                    app.ok(msg);
+                }
+                Err(err) => {
+                    app.engine.log(crate::driver::LogLevel::Warn, format!("Chroma Effects failed for {}: {err}", spec.name));
+                    app.err(err);
+                }
+            }
+        }
     }
     if push_clicked {
         app.push_lighting_key(&target_key);

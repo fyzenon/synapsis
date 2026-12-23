@@ -356,7 +356,7 @@ mod tests {
     fn every_animated_quick_effect_changes_on_every_25fps_frame() {
         let spec = catalog::spec_for_pid(0x056B).unwrap();
         for kind in EffectKind::all_quick() {
-            if kind == EffectKind::Static {
+            if matches!(kind, EffectKind::Off | EffectKind::Static) {
                 continue;
             }
             let fx = EffectSpec::preset(kind);

@@ -316,3 +316,61 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         });
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sine_pcm(hz: f32, amp: f32, frames: usize) -> Vec<u8> {
+        let mut pcm = Vec::with_capacity(frames * 8);
+        for i in 0..frames {
+            let t = i as f32 / 48_000.0;
+            let s = (std::f32::consts::TAU * hz * t).sin() * amp;
+            pcm.extend_from_slice(&s.to_le_bytes());
+            pcm.extend_from_slice(&s.to_le_bytes());
+        }
+        pcm
+    }
+
+    #[test]
+    fn analyze_pcm_reacts_only_to_real_signal() {
+        let mut bands = [0f32; 9];
+        let mut peak = 0f32;
+        // No input data gives no reading and no invented bars.
+        analyze_pcm(&[], &mut bands, &mut peak);
+        assert_eq!(peak, 0.0);
+        assert!(bands.iter().all(|v| *v == 0.0));
+        // A real 1 kHz sine at -6 dBFS drives the peak and the 1 kHz band.
+        let pcm = sine_pcm(1000.0, 0.5, 4096);
+        for _ in 0..3 {
+            analyze_pcm(&pcm, &mut bands, &mut peak);
+        }
+        assert!(peak > 0.3, "peak {peak}");
+        let (top, _) = bands
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .unwrap();
+        assert_eq!(BAND_HZ[top], 1000.0, "top band {} Hz, bands {bands:?}", BAND_HZ[top]);
+        // A 4 kHz tone moves the peak band to 4 kHz.
+        let pcm4 = sine_pcm(4000.0, 0.5, 4096);
+        let mut b4 = [0f32; 9];
+        let mut p4 = 0f32;
+        for _ in 0..3 {
+            analyze_pcm(&pcm4, &mut b4, &mut p4);
+        }
+        let (top4, _) = b4
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .unwrap();
+        assert_eq!(BAND_HZ[top4], 4000.0, "top band {} Hz, bands {b4:?}", BAND_HZ[top4]);
+        // Silence decays to zero.
+        let silent = vec![0u8; 4096 * 8];
+        for _ in 0..40 {
+            analyze_pcm(&silent, &mut bands, &mut peak);
+        }
+        assert!(peak < 0.01, "silent peak {peak}");
+        assert!(bands.iter().all(|v| *v < 0.02), "silent bands {bands:?}");
+    }
+}
