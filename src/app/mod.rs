@@ -71,28 +71,43 @@ pub enum Page {
 }
 
 impl Page {
-    pub const GROUPS: [(&'static str, &'static [Page]); 4] = [
+    /// Left sidebar sections: existing page names, grouped under four headings.
+    pub const SIDEBAR_GROUPS: [(&'static str, &'static [(Page, &'static str)]); 4] = [
         (
             "SYNAPSE",
-            &[Page::Dashboard, Page::Devices, Page::Linked],
+            &[
+                (Page::Dashboard, "DASHBOARD"),
+                (Page::Devices, "DEVICES"),
+                (Page::Modules, "MODULES"),
+                (Page::Linked, "LINKED GAMES"),
+            ],
         ),
-        ("CHROMA", &[Page::Effects, Page::Studio, Page::Connect]),
-        ("PERFORMANCE", &[Page::Performance]),
-        ("AUTOMATION & SYSTEM", &[Page::Profiles, Page::Macros, Page::DriverLab]),
+        (
+            "CHROMA",
+            &[
+                (Page::Effects, "CHROMA EFFECTS"),
+                (Page::Studio, "CHROMA STUDIO"),
+                (Page::Visualizer, "VISUALIZER"),
+                (Page::ChromaApps, "CHROMA APPS"),
+                (Page::Connect, "CHROMA CONNECT"),
+                (Page::Sensa, "SENSA HD"),
+                (Page::GamerRoom, "GAMER ROOM"),
+            ],
+        ),
+        (
+            "PERFORMANCE",
+            &[(Page::Performance, "PERFORMANCE"), (Page::Clips, "CLIPS")],
+        ),
+        (
+            "AUTOMATION & SYSTEM",
+            &[
+                (Page::Profiles, "PROFILES"),
+                (Page::Shortcuts, "SHORTCUTS"),
+                (Page::Macros, "MACROS"),
+                (Page::DriverLab, "DRIVER LAB"),
+            ],
+        ),
     ];
-
-    #[allow(dead_code)]
-    pub fn top_tabs() -> [(Page, &'static str); 7] {
-        [
-            (Page::Dashboard, "SYNAPSE"),
-            (Page::Devices, "DEVICES"),
-            (Page::Linked, "LINKED GAMES"),
-            (Page::Effects, "CHROMA"),
-            (Page::Studio, "STUDIO"),
-            (Page::Performance, "PERFORMANCE"),
-            (Page::Settings, "SETTINGS"),
-        ]
-    }
 
     pub fn key(self) -> &'static str {
         match self {
@@ -982,10 +997,24 @@ impl SynapsisApp {
         let window_state = saved_window.unwrap_or_default();
         let mut engine = DriverEngine::new();
         engine.set_log_file(store.dir.join("synapsis.log"));
+        let launch_note = std::env::var("SYNAPSIS_LAUNCH_NOTE").unwrap_or_else(|_| "normal launch (no --startup): window is shown on screen".into());
         if driver::platform::live_transport_supported() {
-            engine.log(LogLevel::Info, "Synapsis started. Scans are read-only; selected actions send HID reports to detected devices.");
+            engine.log(
+                LogLevel::Info,
+                format!("Synapsis v{} started. Launch: {launch_note}. Scans are read-only; selected actions send HID reports to detected devices.", APP_VERSION),
+            );
         } else {
-            engine.log(LogLevel::Warn, "Synapsis started, but live HID transport is not available on this OS.");
+            engine.log(
+                LogLevel::Warn,
+                format!("Synapsis v{} started, but live HID transport is not available on this OS. Launch: {launch_note}.", APP_VERSION),
+            );
+        }
+        // Keep the single HKCU Run entry current: it must pass --startup so a normal launch
+        // never hides the window. Only the entry that already points at this exe is updated.
+        match crate::tray::ensure_startup_flag(data.settings.start_with_windows) {
+            Ok(true) => engine.log(LogLevel::Info, "Startup entry: updated the single HKCU Run value to pass --startup."),
+            Ok(false) => {}
+            Err(err) => engine.log(LogLevel::Warn, format!("Startup entry: could not add --startup to HKCU Run: {err}")),
         }
         if let Some(ws) = saved_window {
             engine.log(
@@ -4440,7 +4469,7 @@ impl SynapsisApp {
             .resizable(false)
             .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin::symmetric(10, 8)))
             .show(ctx, |ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+                ui.spacing_mut().item_spacing = egui::vec2(4.0, 1.0);
                 ui.horizontal(|ui| {
                     draw_mark(ui, 24.0);
                     ui.vertical(|ui| {
@@ -4452,54 +4481,62 @@ impl SynapsisApp {
                 ui.painter().rect_filled(rect, 0.0, BORDER_SOFT);
                 ui.add_space(1.0);
 
-                // Modules list: same order a Razer user expects across the three apps.
+                // Grouped sidebar: section headings with their tabs indented below them.
+                // The profile selector stays pinned at the bottom; the tab list scrolls only
+                // when the window is too short to show every section.
                 ui.add_space(4.0);
-                let items: [(Page, &str); 17] = [
-                    (Page::Dashboard, "DASHBOARD"),
-                    (Page::Devices, "DEVICES"),
-                    (Page::Modules, "MODULES"),
-                    (Page::Linked, "LINKED GAMES"),
-                    (Page::GamerRoom, "GAMER ROOM"),
-                    (Page::Clips, "CLIPS"),
-                    (Page::Effects, "CHROMA EFFECTS"),
-                    (Page::Studio, "CHROMA STUDIO"),
-                    (Page::Visualizer, "VISUALIZER"),
-                    (Page::ChromaApps, "CHROMA APPS"),
-                    (Page::Connect, "CHROMA CONNECT"),
-                    (Page::Sensa, "SENSA HD"),
-                    (Page::Performance, "PERFORMANCE"),
-                    (Page::Profiles, "PROFILES"),
-                    (Page::Shortcuts, "SHORTCUTS"),
-                    (Page::Macros, "MACROS"),
-                    (Page::DriverLab, "DRIVER LAB"),
-                ];
-                for (page, label_text) in items {
-                    let selected = self.page == page;
-                    let fg = if selected { ACCENT } else { Color32::from_rgb(175, 175, 175) };
-                    let fill = if selected { Color32::from_rgb(30, 42, 27) } else { Color32::TRANSPARENT };
-                    let resp = ui.add_sized(
-                        [ui.available_width(), 29.0],
-                        Button::new(RichText::new(label_text).size(12.0).strong().color(fg))
-                            .fill(fill)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(3),
-                    );
-                    if selected {
-                        let r = resp.rect;
-                        ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(r.left(), r.top() + 4.0), egui::pos2(r.left() + 2.0, r.bottom() - 4.0)), 0.0, ACCENT);
-                    }
-                    if resp.clicked() && !selected {
-                        go = Some(page);
-                    }
-                }
+                let nav_h = (ui.available_height() - 48.0).max(120.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("side_nav")
+                    .max_height(nav_h)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        for (gi, (section, pages)) in Page::SIDEBAR_GROUPS.iter().enumerate() {
+                            if gi > 0 {
+                                ui.add_space(4.0);
+                            }
+                            ui.horizontal(|ui| {
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(*section).size(10.0).strong().color(MUTED));
+                            });
+                            for (page, label_text) in pages.iter() {
+                                let selected = self.page == *page;
+                                let fg = if selected { ACCENT } else { Color32::from_rgb(175, 175, 175) };
+                                let fill = if selected { Color32::from_rgb(30, 42, 27) } else { Color32::TRANSPARENT };
+                                ui.horizontal(|ui| {
+                                    ui.add_space(12.0);
+                                    // Fixed 21 px rows keep all 17 tabs visible at normal window height
+                                    // while the 12 pt tab text stays unchanged.
+                                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 21.0), Sense::click());
+                                    if selected {
+                                        ui.painter().rect_filled(rect, 3.0, fill);
+                                        ui.painter().rect_filled(
+                                            egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 3.0), egui::pos2(rect.left() + 2.0, rect.bottom() - 3.0)),
+                                            0.0,
+                                            ACCENT,
+                                        );
+                                    }
+                                    let text_color = if resp.hovered() && !selected { Color32::from_rgb(225, 225, 225) } else { fg };
+                                    ui.painter().text(
+                                        egui::pos2(rect.left() + 10.0, rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        *label_text,
+                                        FontId::proportional(12.0),
+                                        text_color,
+                                    );
+                                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !selected {
+                                        go = Some(*page);
+                                    }
+                                });
+                            }
+                        }
+                    });
 
-                // Simple sidebar: brand and the module list only, plus one compact profile
-                // selector at the bottom. Device rows, safety text and duplicate counts are
-                // left to the Dashboard, Devices page and status bar.
-                let rest = ui.available_height();
-                if rest > 56.0 {
-                    ui.add_space(rest - 56.0);
-                }
+                // Simple sidebar: grouped tabs above, plus one compact profile selector at the
+                // bottom. Device rows, safety text and duplicate counts are left to the
+                // Dashboard, Devices page and status bar.
+                ui.add_space(4.0);
                 ui.label(RichText::new("PROFILE").size(10.5).strong().color(MUTED));
                 let old = self.data.active_profile_id.clone();
                 let mut sel = old.clone();
@@ -5654,5 +5691,21 @@ mod tests {
         let failed_line = ApplyLine::new("Razer Kraken V4 (Wired)", "Studio frame", push_error_status("HID write timed out."), "HID write timed out.");
         let report = ApplyReport { title: "Last push result".into(), lines: vec![refused_line, failed_line] };
         assert_eq!(report.counts(), (0, 1, 1));
+    }
+
+    #[test]
+    fn sidebar_groups_keep_all_seventeen_tabs_once() {
+        let mut seen = Vec::new();
+        for (section, pages) in Page::SIDEBAR_GROUPS {
+            assert!(!section.is_empty());
+            assert!(!pages.is_empty());
+            for (page, label) in pages {
+                assert!(!label.is_empty());
+                assert!(!seen.contains(page), "page {label} listed twice");
+                seen.push(*page);
+            }
+        }
+        assert_eq!(seen.len(), 17, "all 17 sidebar tabs are grouped");
+        assert!(!seen.contains(&Page::Settings));
     }
 }

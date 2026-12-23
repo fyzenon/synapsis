@@ -73,7 +73,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             card_heading_row(
                 ui,
                 "AUTO-LAUNCH",
-                "An explicit --page or --hidden launch overrides the hidden-start setting for checks.",
+                "Start with Windows adds one HKCU Run entry that passes --startup. The hidden option applies only to that startup launch; opening synapsis.exe directly always shows the window. An explicit --page or --hidden launch overrides it for checks.",
             );
             ui.add_space(8.0);
             let mut sw = app.data.settings.start_with_windows;
@@ -98,7 +98,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 app.data.settings.start_hidden_in_tray = sh;
                 app.engine.log(LogLevel::Info, format!("Settings: Start hidden in the tray {}.", if sh { "ON" } else { "OFF" }));
                 app.dirty();
-                app.ok(if sh { "Start hidden in the tray ON: next normal launch opens only the tray icon." } else { "Start hidden in the tray OFF: next launch opens the window." });
+                app.ok(if sh { "Start hidden in the tray ON: Windows startup opens only the tray icon. Opening synapsis.exe directly still shows the window." } else { "Start hidden in the tray OFF: Windows startup opens the window too." });
             }
             ui.add_space(6.0);
             card_note(ui, "Synapsis closes to the tray; use Exit Synapsis in the tray menu to stop it fully.");

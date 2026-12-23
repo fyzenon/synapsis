@@ -27,7 +27,13 @@ mod imp {
     /// Returns true when this process may open the GUI window. Returns false after raising the
     /// window of the instance that already owns the single-instance mutex.
     pub fn acquire() -> bool {
-        let name: Vec<u16> = "Local\\Synapsis.SingleInstance\0".encode_utf16().collect();
+        // Check hook: SYNAPSIS_INSTANCE_MUTEX gives a check launch its own single-instance name so
+        // it can run beside an already open copy. Normal launches use the shared name below.
+        let mutex = match std::env::var("SYNAPSIS_INSTANCE_MUTEX") {
+            Ok(v) if !v.trim().is_empty() => format!("Local\\{}", v.trim()),
+            _ => "Local\\Synapsis.SingleInstance".to_string(),
+        };
+        let name: Vec<u16> = mutex.encode_utf16().chain(std::iter::once(0)).collect();
         let handle = unsafe { CreateMutexW(std::ptr::null(), FALSE, name.as_ptr()) };
         if handle.is_null() {
             // Could not create the mutex: fail open so the app can still start.

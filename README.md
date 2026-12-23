@@ -20,6 +20,13 @@ One row is shown per physical device. All HID interfaces and top-level collectio
 
 The Logitech Performance page has clear DPI, Report rate and Onboard memory sections. DPI limits and the slider step come from the device's own `ADJUSTABLE_DPI` (`0x2201`) `getSensorDpiList` reply (for a G502 HERO: 100–25600 DPI in 50 DPI steps). The slider snaps to that step, an EXACT DPI number box accepts typed values in the device range, and the active value is shown in large text. Saved stages appear as chips; click a chip to make it active and edit its DPI. Changes apply live and coalesced with read-back. Razer mouse pages use the same stage editor with the range from the device facts.
 
+## What's new in v0.4.0
+
+- **Grouped sidebar**: the left sidebar now has four section headings (SYNAPSE, CHROMA, PERFORMANCE, AUTOMATION & SYSTEM) with each existing tab indented below its heading. Page names, larger text, the cleaned-up look, the profile selector at the bottom and the rounded-square lighting tiles are unchanged. All 17 tabs fit at the normal window size (checked in a live window at 1360×912); the tab list scrolls only when the window is too short to show every section.
+- **Startup visibility fix**: the window starts hidden only when Windows launches the startup entry, which now passes `--startup`. Opening `synapsis.exe` directly (double-click, shortcut or command line) always shows the window, even when **Start hidden in the tray** is ON. There is still one HKCU Run entry and one **Exit Synapsis** tray command. The old HKCU Run value is updated in place to `"<exe>" --startup`. The release exe stays a GUI-subsystem program, so no console window opens.
+- **Lighting verified again**: both devices are detected with real lighting controls. Every mouse zone control and every keyboard lighting control was set on the real devices, read back, and the original look was restored (see Notes).
+- **Updater proved end to end**: a fresh v0.3.0 build (new code compiled with version 0.3.0) checked for updates, downloaded v0.4.0, verified its SHA-256, swapped its exe with the restart helper, restarted, and reported v0.4.0. `--update-check` is tested too. New CLI option: `--update-install` runs the same update path as the Settings button without a click.
+
 ## Settings apply automatically
 
 There are no Push, Apply or Read buttons. Every setting change goes straight to the device, like Razer Synapse:
@@ -33,7 +40,7 @@ There are no Push, Apply or Read buttons. Every setting change goes straight to 
 
 The "mic on" chime used to play because the headset was reinitialized on every push. The THX V3 device is now initialized once per process, and capture/render bindings are set once. Microphone volume and mute write one Windows endpoint value each, with a read-back of only that value, and never reset the default device. The chime never plays for a setting change.
 
-## Logitech G502 HERO / G HUB parity (v0.3.0)
+## Logitech G502 HERO / G HUB parity (v0.3.0, lighting re-verified in v0.4.0)
 
 Tested on a real G502 HERO (`046D:C08B`, HID++ device index 0xFF, report rate 1000 Hz, active DPI 3200):
 
@@ -44,7 +51,7 @@ Tested on a real G502 HERO (`046D:C08B`, HID++ device index 0xFF, report rate 10
 - **Software mode**: DPI and report rate use live HID++ commands (0x2201 `setSensorDpi` / 0x8060) and lighting uses live 0x8070. Button remaps need onboard memory, so the Controls page shows them read-only with a clear message in Software mode.
 - HID++ 0x8071 RGB effects are not used. HID++ macros (0x8100 macro format) are not implemented, and G HUB software-mode button remaps and macros need a software input hook that Synapsis does not run; these are stated on the Controls page. G HUB's `lighting_sleep` idle-lighting setting has no verified device command here and is software-only. This wired mouse has no battery or power-saving controls. G HUB button-card guidance is not needed: the onboard profile bytes are authoritative and match the G HUB configuration read on this PC.
 
-## RedDragon K582RGB V2 / RedDragon software parity (v0.3.0)
+## RedDragon K582RGB V2 / RedDragon software parity (v0.3.0, lighting re-verified in v0.4.0)
 
 Tested on the real keyboard (`320F:5000`, EVision layout 1, vendor HID collection usage page `0xFF1C`, usage `0x0092`, 64-byte reports):
 
@@ -81,6 +88,9 @@ When a newer release exists:
 Synapsis is not code-signed, so an update is never installed without the release URL check and the matching SHA-256 checksum. If either fails, the installed app is left unchanged and the error is shown in Settings (and logged).
 
 CLI check without download: `synapsis.exe --update-check`.
+CLI install (same download, hash check, helper and restart as the Settings button): `synapsis.exe --update-install`.
+
+v0.4.0 end-to-end test: a fresh v0.3.0 build (new code compiled with version 0.3.0, not the released v0.3.0 exe) reported `Update available: v0.4.0` with `--update-check`, ran `--update-install` (the same `perform_update` path as Settings > Check For Updates), downloaded the release assets, matched the SHA-256 from `synapsis.exe.sha256`, started the restart helper, had its exe replaced, restarted and logged `Synapsis v0.4.0 started`; `--version` and `--update-check` then reported v0.4.0 / up to date. The Settings button and tray menu click themselves were not clicked.
 
 ## Build and run
 
@@ -101,12 +111,16 @@ synapsis [OPTIONS]
   --help               Show help and exit
   --version            Print the version and exit
   --update-check       Check GitHub releases and print the result (no install)
+  --update-install     Download, verify, swap the exe and restart (same as the button)
   --self-check         Run headless checks in a temporary data folder
   --scan               Read-only HID enumeration and process snapshot
   --data-dir <PATH>    Use PATH for state instead of %APPDATA%/Synapsis
   --page <NAME>        Start on a page: dashboard, devices, effects, studio,
                        performance, macros, linked, profiles, connect,
                        driver-lab or settings
+  --startup            Used by the HKCU Run entry: hides the window only when Start
+                       hidden in the tray is ON. Other launches always show it
+  --hidden             Check override: start hidden in the tray for one launch
 ```
 
 ## Notes
@@ -116,4 +130,7 @@ synapsis [OPTIONS]
 - Microsoft Defender SmartScreen may warn about the unsigned exe. Compare the SHA-256 of the downloaded `synapsis.exe` with `synapsis.exe.sha256` from the same release.
 - Protocol details, status notes and verification scripts are in `docs/` and `STATUS.md`.
 - v0.3.0 real-hardware verification (set, read back, confirmed, original restored and re-read): Logitech G502 HERO profile 1 save/CRC/read-back with DPI stages 1200/2400/3200/6400, active DPI stage, DPI-shift stage byte, report rate 500 Hz, both lighting zone blocks, normal and G-Shift button entries, live Solid/Breathing/Cycle zone effects (colour, period, intensity), profile 2 enable/select/disable, profile rename, software-mode DPI/report-rate/lighting writes and switching back to onboard mode. RedDragon K582: lighting header static and Custom per-key modes plus the original mode restored, brightness, speed, direction, multicolour flag, RGB colour, 126 per-key colour packets (including mode 20 in the same write bracket), key-table remap and Windows-key disable. Final restore check: mouse profile 1 and directory byte-for-byte, profile 1 active, onboard mode on, live DPI 3200, report rate 1000 Hz, both zones Cycle 8000 ms at 100%; keyboard header `03 02 05 FF 00 A0 A0 A4`, 126 colours and 126 key-table entries byte-for-byte.
-- Not verified: physical button, key, tilt and sniper presses (software cannot generate them, so remaps and DPI shift still need a hand check), actual LED colours by eye (verified by device read-back only), RedDragon macros / hardware profiles / report rate (no documented layout-1 command, controls intentionally not shown), and the GUI layout was not visually reviewed.
+- v0.4.0 real-hardware verification: mouse lighting detected as 2 zones, each listing effect IDs 0/1/10/3. For every zone, Off, Solid (colour), Breathing (colour, period, intensity) and Cycle (period, intensity) were set, read back and matched, and the active onboard profile LED blocks matched the live values with a valid CRC. Keyboard lighting detected over EVision; all 19 preset modes, brightness 0–4, speed 0–5, direction 0–3, multicolour 0/1, header RGB colours, click-one-key with auto mode 20, Fill all, All off and Use brush as effect colour were set and read back. Original look restored and re-read: mouse both zones Cycle 8000 ms at 100%, profile 1 and directory byte-for-byte, onboard mode, profile 1, DPI 3200, 1000 Hz; keyboard mode 3, brightness 2, speed 5, direction 255, flag 0, RGB 160,160,164, 126 colours (17 lit) and key table byte-for-byte.
+- v0.4.0 startup check on this PC (a separate check instance ran beside the open old app): normal launch with Start hidden in the tray ON showed the window; `--startup` with the setting ON stayed hidden in the tray; `--startup` with the setting OFF (temporary data folder) showed the window. HKCU Run holds one Synapsis value: `"C:\Users\joema\Downloads\synapsis\dist\synapsis.exe" --startup`. The release exe is a Windows GUI-subsystem (2) program, so no console window opens.
+- Not verified: physical button, key, tilt and sniper presses (software cannot generate them, so remaps and DPI shift still need a hand check), actual LED colours by eye (verified by device read-back only), RedDragon macros / hardware profiles / report rate (no documented layout-1 command, controls intentionally not shown), the keyboard Lighting page and the short-window scroll were not viewed by eye, the Settings > Check For Updates button and tray Check For Updates menu item were not clicked (the same updater code was run with `--update-install`), and the updater test used a fresh v0.3.0 build rather than the released v0.3.0 exe.
+- Visual check in v0.4.0: a live 1360×912 window showed the grouped sidebar with all four section headings, all 17 tabs indented and visible above the profile selector, and the G502 HERO Lighting page with Zone 1 (DPI indicator) and Zone 2 (Logo), Off / Solid / Breathing / Cycle, Cycle period 8000 ms and intensity 100%.

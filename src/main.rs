@@ -40,8 +40,14 @@ OPTIONS:
     --page <NAME>        Start the GUI on a page: dashboard, devices, effects,
                          studio, performance, macros, linked, profiles, connect,
                          driver-lab or settings.
-    --hidden             Start with only the tray icon (window hidden). Same as the
-                         Settings > Start hidden in the tray option for one launch.
+    --startup            Used only by the Windows startup entry (HKCU Run). With
+                         Settings > Start hidden in the tray ON, the window stays in the
+                         tray; with it OFF, the window is shown. Without --startup every
+                         launch, including double-clicking synapsis.exe, shows the window.
+    --hidden             Check override: start with only the tray icon (window hidden)
+                         for this one launch.
+    --update-install     Download and verify the latest release, then start the restart
+                         helper (same path as Settings > Check For Updates).
 
 CHECKS (not features; see README section Checks):
     --watch-check        Headless check of the live hotplug watch: starts the HID
@@ -81,6 +87,9 @@ ENVIRONMENT:
                          HID scans read the file instead of SetupAPI, so attach and
                          detach can be exercised on a machine whose devices cannot
                          be unplugged. Leave it unset in normal use.
+    SYNAPSIS_INSTANCE_MUTEX (check only) Use a separate single-instance name so a
+                         check launch can run beside an open Synapsis. Leave it
+                         unset in normal use.
 
 SAFETY:
     Live mode is the normal mode for detected Razer hardware. Device scans are
@@ -106,6 +115,7 @@ fn main() -> ExitCode {
     }
     let mut start_page: Option<String> = None;
     let mut start_hidden = false;
+    let mut startup_launch = false;
     let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -136,6 +146,21 @@ fn main() -> ExitCode {
             }
             "--hidden" => {
                 start_hidden = true;
+            }
+            "--startup" => {
+                startup_launch = true;
+            }
+            "--update-install" => {
+                return match synapsis::updater::cli_install() {
+                    Ok(msg) => {
+                        println!("{msg}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("Update install failed: {err}");
+                        ExitCode::from(1)
+                    }
+                };
             }
             "--update-check" => {
                 return match synapsis::updater::cli_check() {
@@ -237,16 +262,31 @@ fn main() -> ExitCode {
     if let Some(page) = start_page {
         std::env::set_var("SYNAPSIS_START_PAGE", page);
     }
-    // Start hidden with only the tray icon when --hidden is given, or when the saved
-    // "Start hidden in the tray" setting is ON and no explicit --page launch was requested.
-    if !start_hidden && !args.iter().any(|a| a == "--page") {
+    // Hidden start applies only to the Windows startup entry (--startup) when the saved
+    // "Start hidden in the tray" setting is ON. A normal launch (double-click, shortcut or
+    // `synapsis.exe` with no arguments) always shows the window. --hidden is a check override.
+    let explicit_page = args.iter().any(|a| a == "--page");
+    let launch_note: String;
+    if start_hidden {
+        launch_note = "explicit --hidden launch: window starts hidden in the tray".into();
+    } else if startup_launch && !explicit_page {
         let saved = Store::new(data_dir.clone()).load();
         if saved.settings.start_hidden_in_tray {
             start_hidden = true;
+            launch_note = "Windows startup (--startup) with Start hidden in the tray ON: window starts hidden in the tray".into();
+        } else {
+            launch_note = "Windows startup (--startup) with Start hidden in the tray OFF: window is shown on screen".into();
         }
+    } else if startup_launch && explicit_page {
+        launch_note = "--startup with an explicit --page: window is shown on screen".into();
+    } else {
+        launch_note = "normal launch (no --startup): window is shown on screen even when Start hidden in the tray is ON".into();
     }
+    std::env::set_var("SYNAPSIS_LAUNCH_NOTE", &launch_note);
     if start_hidden {
         std::env::set_var("SYNAPSIS_START_HIDDEN", "1");
+    } else {
+        std::env::remove_var("SYNAPSIS_START_HIDDEN");
     }
     // One GUI instance per Windows session: a second launch raises the first window and exits
     // without creating a second window or a second HID session. CLI flags returned above.

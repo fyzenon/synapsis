@@ -393,6 +393,18 @@ fn start_restart_helper(_cur_exe: &std::path::Path, _new_exe: &std::path::Path, 
     Err("Updates are supported on Windows only.".into())
 }
 
+/// CLI `--update-install`: same download, SHA-256 verification and restart helper as
+/// Settings > Check For Updates. On success the helper replaces the exe after this process
+/// exits and starts the new version.
+pub fn cli_install() -> Result<String, String> {
+    let (msg, restart) = perform_update()?;
+    if restart {
+        Ok(format!("{msg} The restart helper is waiting for this process to exit."))
+    } else {
+        Ok(msg)
+    }
+}
+
 /// CLI `--update-check`: check only, never download or install.
 pub fn cli_check() -> Result<String, String> {
     let rel = fetch_latest()?;

@@ -93,9 +93,10 @@ mod imp {
     }
 
     pub fn prepare(args: &[String], log_path: &Path) {
-        if args.is_empty() {
-            // Normal launch (double-click, or a terminal with no arguments): never attach to a
-            // console. stdout and stderr go to the app log so nothing printed is lost.
+        if args.is_empty() || args.iter().all(|a| a == "--startup") {
+            // Normal launch (double-click, or a terminal with no arguments) and the Windows
+            // startup entry (--startup): never attach to a console. The release exe is a GUI
+            // program, so no console window opens. stdout and stderr go to the app log.
             if let Some(sink) = fallback_sink(log_path) {
                 unsafe {
                     SetStdHandle(STD_OUTPUT_HANDLE, sink);

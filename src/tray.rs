@@ -371,7 +371,9 @@ mod imp {
         let name = wide(RUN_VALUE);
         if enabled {
             let exe = std::env::current_exe().map_err(|e| format!("could not find exe path: {e}"))?;
-            let command = format!("\"{}\"", exe.display());
+            // The startup entry passes --startup so the app can tell a Windows startup launch
+            // from a normal double-click. There is one Run value, so no duplicate entry exists.
+            let command = format!("\"{}\" --startup", exe.display());
             let data = wide(&command);
             let hkey = open_run_key(KEY_SET_VALUE, true)?;
             let err = unsafe {
@@ -381,7 +383,7 @@ mod imp {
                     0,
                     REG_SZ,
                     data.as_ptr() as *const u8,
-                    ((data.len().saturating_sub(1)) * 2) as u32,
+                    (data.len() * 2) as u32,
                 )
             };
             unsafe { RegCloseKey(hkey) };
@@ -412,14 +414,11 @@ mod imp {
         Ok(())
     }
 
-    /// True when the Run value exists and points at this executable.
-    pub fn autostart_registered() -> bool {
+    /// Read the current HKCU Run value for Synapsis, if the entry exists.
+    fn read_run_value() -> Option<String> {
         use windows_sys::Win32::System::Registry::{RegQueryValueExW, KEY_READ};
         let name = wide(RUN_VALUE);
-        let hkey = match open_run_key(KEY_READ, false) {
-            Ok(k) => k,
-            Err(_) => return false,
-        };
+        let hkey = open_run_key(KEY_READ, false).ok()?;
         let mut ty = 0u32;
         let mut size = 0u32;
         let err = unsafe {
@@ -427,7 +426,7 @@ mod imp {
         };
         if err != 0 || size == 0 {
             unsafe { RegCloseKey(hkey) };
-            return false;
+            return None;
         }
         let mut buf = vec![0u8; size as usize];
         let err = unsafe {
@@ -442,17 +441,47 @@ mod imp {
         };
         unsafe { RegCloseKey(hkey) };
         if err != 0 {
-            return false;
+            return None;
         }
         let u16s: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        let value = String::from_utf16_lossy(&u16s);
+        // REG_SZ data can include the terminating NUL in the returned size; strip it so the
+        // --startup flag test and the path check see the clean command line.
+        Some(String::from_utf16_lossy(&u16s).trim_end_matches('\0').to_string())
+    }
+
+    /// True when a Run value points at this executable.
+    fn run_value_matches_own(value: &str) -> bool {
         let own = std::env::current_exe().map(|p| p.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         !own.is_empty() && value.to_ascii_lowercase().contains(&own)
+    }
+
+    fn run_value_has_startup_flag(value: &str) -> bool {
+        value.split_whitespace().any(|a| a.trim_matches('"').eq_ignore_ascii_case("--startup"))
+    }
+
+    /// True when the Run value exists and points at this executable.
+    pub fn autostart_registered() -> bool {
+        read_run_value().map(|v| run_value_matches_own(&v)).unwrap_or(false)
+    }
+
+    /// When "Start Synapsis with Windows" is ON and the single Run value already points at this
+    /// exe but was written by an older version without `--startup`, rewrite that same value
+    /// once with `--startup`. Returns true when the value was updated.
+    pub fn ensure_startup_flag(start_with_windows: bool) -> Result<bool, String> {
+        if !start_with_windows {
+            return Ok(false);
+        }
+        let Some(value) = read_run_value() else { return Ok(false) };
+        if !run_value_matches_own(&value) || run_value_has_startup_flag(&value) {
+            return Ok(false);
+        }
+        apply_autostart(true)?;
+        Ok(true)
     }
 }
 
 #[cfg(windows)]
-pub use imp::{apply_autostart, autostart_registered, show_main_window, spawn_tray};
+pub use imp::{apply_autostart, autostart_registered, ensure_startup_flag, show_main_window, spawn_tray};
 
 #[cfg(not(windows))]
 mod imp {
@@ -466,10 +495,13 @@ mod imp {
     pub fn autostart_registered() -> bool {
         false
     }
+    pub fn ensure_startup_flag(_start_with_windows: bool) -> Result<bool, String> {
+        Ok(false)
+    }
     pub fn show_main_window() -> bool {
         true
     }
 }
 
 #[cfg(not(windows))]
-pub use imp::{apply_autostart, autostart_registered, show_main_window, spawn_tray};
+pub use imp::{apply_autostart, autostart_registered, ensure_startup_flag, show_main_window, spawn_tray};
