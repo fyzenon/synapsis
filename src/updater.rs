@@ -301,6 +301,9 @@ pub(crate) fn http_get(url: &str) -> Result<Vec<u8>, String> {
         if session.is_null() {
             return Err("WinHttpOpen failed.".into());
         }
+        // Bound every phase so a dead connection cannot hang the caller forever: DNS 10 s,
+        // connect 15 s, send 30 s, receive 30 s.
+        WinHttpSetTimeouts(session, 10_000, 15_000, 30_000, 30_000);
         let connect = WinHttpConnect(session, host_w.as_ptr(), 443, 0);
         if connect.is_null() {
             WinHttpCloseHandle(session);
@@ -387,6 +390,236 @@ pub(crate) fn http_get(url: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Windows: plain text for a WinHTTP error code (GetLastError after a failed WinHTTP call).
+#[cfg(windows)]
+fn winhttp_error_text(code: u32) -> String {
+    use windows_sys::Win32::Networking::WinHttp::*;
+    match code {
+        ERROR_WINHTTP_TIMEOUT => "the server stopped sending data (timed out)".into(),
+        ERROR_WINHTTP_NAME_NOT_RESOLVED => "the address could not be found (DNS lookup failed)".into(),
+        ERROR_WINHTTP_CANNOT_CONNECT => "cannot connect to the server".into(),
+        ERROR_WINHTTP_CONNECTION_ERROR => "the connection was lost".into(),
+        ERROR_WINHTTP_INVALID_SERVER_RESPONSE => "the server sent an invalid response".into(),
+        ERROR_WINHTTP_SECURE_FAILURE => "the HTTPS certificate check failed".into(),
+        ERROR_WINHTTP_OPERATION_CANCELLED => "the download was cancelled".into(),
+        _ => format!("network error {code}"),
+    }
+}
+
+/// Windows: HTTPS download of a large file (the FFmpeg ZIP) written straight to `dest`.
+/// `on_progress` gets the bytes written so far and the total size from Content-Length (0 when
+/// the server sends no size); it returns false to cancel. `cancel` is also polled every 60 ms
+/// by a watchdog thread that closes the request handle, so Cancel aborts even a blocked call
+/// (TLS handshake, response headers, a stalled read) at once. Explicit timeouts bound DNS
+/// (10 s), connect (15 s), send (30 s) and every read / the response headers (`idle`), so a
+/// stalled server fails with a clear error and the caller can try the next source. The partial
+/// file is removed on error or cancel. Returns the number of bytes written.
+#[cfg(windows)]
+pub(crate) fn http_download(
+    url: &str,
+    dest: &std::path::Path,
+    idle: std::time::Duration,
+    cancel: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    on_progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<u64, String> {
+    use std::io::Write;
+    use std::ptr::null_mut;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use windows_sys::Win32::Networking::WinHttp::*;
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| format!("Refused non-HTTPS URL: {url}"))?;
+    let (host, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    if host.is_empty() || host.contains('@') {
+        return Err("URL host is not valid.".into());
+    }
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let idle_ms: i32 = idle.as_millis().clamp(1000, 120_000) as i32;
+    let agent = wide("Synapsis-Updater");
+    let host_w = wide(host);
+    let path_w = wide(path);
+    let headers_w = wide("User-Agent: Synapsis-Updater\r\nAccept: application/vnd.github+json\r\nAccept: application/octet-stream\r\n");
+    unsafe {
+        let session = WinHttpOpen(
+            agent.as_ptr(),
+            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            null_mut(),
+            null_mut(),
+            0,
+        );
+        if session.is_null() {
+            return Err("WinHttpOpen failed.".into());
+        }
+        WinHttpSetTimeouts(session, 10_000, 15_000, 30_000, idle_ms);
+        let connect = WinHttpConnect(session, host_w.as_ptr(), 443, 0);
+        if connect.is_null() {
+            WinHttpCloseHandle(session);
+            return Err(format!("Cannot connect to {host}."));
+        }
+        let req = WinHttpOpenRequest(
+            connect,
+            wide("GET").as_ptr(),
+            path_w.as_ptr(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            WINHTTP_FLAG_SECURE,
+        );
+        if req.is_null() {
+            WinHttpCloseHandle(connect);
+            WinHttpCloseHandle(session);
+            return Err("WinHttpOpenRequest failed.".into());
+        }
+        let error_code = || std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
+        let is_cancelled = |code: u32| code == ERROR_WINHTTP_OPERATION_CANCELLED;
+        // Cancel watchdog: a blocked WinHTTP call (TLS handshake, response headers, a stalled
+        // read) cannot see the Cancel button, so this thread closes the request handle to abort
+        // the pending call (it then returns error 12017). While data is flowing, on_progress
+        // stops the download between chunks instead. The handle is closed exactly once: both
+        // sides claim it with this flag.
+        let req_closed = Arc::new(AtomicBool::new(false));
+        let watchdog_done = Arc::new(AtomicBool::new(false));
+        let req_addr = req as usize;
+        let closed_wd = req_closed.clone();
+        let done_wd = watchdog_done.clone();
+        let cancel_wd = cancel.clone();
+        let mut watchdog = std::thread::Builder::new()
+            .name("synapsis-download-cancel".into())
+            .spawn(move || loop {
+                if done_wd.load(Ordering::Acquire) {
+                    break;
+                }
+                if cancel_wd.load(Ordering::Relaxed) {
+                    if !done_wd.load(Ordering::Acquire)
+                        && closed_wd.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok()
+                    {
+                        WinHttpCloseHandle(req_addr as *mut core::ffi::c_void);
+                    }
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            })
+            .ok();
+        let mut close = || {
+            watchdog_done.store(true, Ordering::Release);
+            if let Some(h) = watchdog.take() {
+                let _ = h.join();
+            }
+            if req_closed.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                WinHttpCloseHandle(req);
+            }
+            WinHttpCloseHandle(connect);
+            WinHttpCloseHandle(session);
+        };
+        // GitHub asset downloads redirect to a signed storage URL.
+        let policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+        WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &policy as *const u32 as *const core::ffi::c_void, 4);
+        let header_timeout: u32 = idle_ms as u32;
+        WinHttpSetOption(req, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, &header_timeout as *const u32 as *const core::ffi::c_void, 4);
+        if WinHttpSendRequest(req, headers_w.as_ptr(), u32::MAX, null_mut(), 0, 0, 0) == 0 {
+            let code = error_code();
+            close();
+            if is_cancelled(code) {
+                return Err("Download cancelled.".into());
+            }
+            return Err(format!("Download from {host} failed: {}.", winhttp_error_text(code)));
+        }
+        if WinHttpReceiveResponse(req, null_mut()) == 0 {
+            let code = error_code();
+            close();
+            if is_cancelled(code) {
+                return Err("Download cancelled.".into());
+            }
+            return Err(format!("Download from {host} failed: {}.", winhttp_error_text(code)));
+        }
+        let mut status: u32 = 0;
+        let mut status_len: u32 = 4;
+        let ok_status = WinHttpQueryHeaders(
+            req,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            null_mut(),
+            &mut status as *mut u32 as *mut core::ffi::c_void,
+            &mut status_len,
+            null_mut(),
+        );
+        if ok_status == 0 || status != 200 {
+            close();
+            return Err(format!("Download from {host} failed: HTTP status {status}."));
+        }
+        let mut total: u64 = 0;
+        let mut total_len: u32 = 8;
+        if WinHttpQueryHeaders(
+            req,
+            WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER64,
+            null_mut(),
+            &mut total as *mut u64 as *mut core::ffi::c_void,
+            &mut total_len,
+            null_mut(),
+        ) == 0
+        {
+            total = 0;
+        }
+        let mut file = match std::fs::File::create(dest) {
+            Ok(f) => f,
+            Err(e) => {
+                close();
+                return Err(format!("Cannot create {}: {e}.", dest.display()));
+            }
+        };
+        if !on_progress(0, total) {
+            drop(file);
+            close();
+            let _ = std::fs::remove_file(dest);
+            return Err("Download cancelled.".into());
+        }
+        let mut done: u64 = 0;
+        let mut buf = vec![0u8; 65536];
+        loop {
+            let mut read: u32 = 0;
+            let r = WinHttpReadData(req, buf.as_mut_ptr() as *mut core::ffi::c_void, buf.len() as u32, &mut read);
+            if r == 0 {
+                let code = error_code();
+                drop(file);
+                close();
+                let _ = std::fs::remove_file(dest);
+                if is_cancelled(code) {
+                    return Err("Download cancelled.".into());
+                }
+                return Err(format!("Download from {host} failed after {done} bytes: {}.", winhttp_error_text(code)));
+            }
+            if read == 0 {
+                break;
+            }
+            if let Err(e) = file.write_all(&buf[..read as usize]) {
+                drop(file);
+                close();
+                let _ = std::fs::remove_file(dest);
+                return Err(format!("Cannot write {}: {e}.", dest.display()));
+            }
+            done += read as u64;
+            if done > 400 * 1024 * 1024 {
+                drop(file);
+                close();
+                let _ = std::fs::remove_file(dest);
+                return Err("Download is too large.".into());
+            }
+            if !on_progress(done, total) {
+                drop(file);
+                close();
+                let _ = std::fs::remove_file(dest);
+                return Err("Download cancelled.".into());
+            }
+        }
+        drop(file);
+        close();
+        Ok(done)
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux_http {
     use std::io::Write;
@@ -446,19 +679,53 @@ mod linux_http {
         Ok(out.stdout)
     }
 
-    fn run_to_file(mut cmd: Command, tool: &str, dest: &Path) -> Result<(), String> {
+    /// Run a download tool that writes `dest`, reporting the file size while it runs. The
+    /// callback returns false to cancel (the tool is killed and the partial file removed).
+    fn run_to_file(
+        mut cmd: Command,
+        tool: &str,
+        dest: &Path,
+        on_progress: &mut dyn FnMut(u64, u64) -> bool,
+    ) -> Result<(), String> {
+        use std::io::Read;
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        let out = cmd.output().map_err(|e| format!("{tool} did not start: {e}"))?;
-        if !out.status.success() {
-            let err = stderr_line(&out.stderr);
-            let _ = std::fs::remove_file(dest);
-            return Err(if err.is_empty() {
-                format!("{tool} failed ({}).", out.status)
-            } else {
-                format!("{tool} failed: {err}")
-            });
+        let mut child = cmd.spawn().map_err(|e| format!("{tool} did not start: {e}"))?;
+        let mut stderr = child.stderr.take();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if status.success() {
+                        return Ok(());
+                    }
+                    let mut err = Vec::new();
+                    if let Some(s) = stderr.as_mut() {
+                        let _ = s.read_to_end(&mut err);
+                    }
+                    let _ = std::fs::remove_file(dest);
+                    let line = stderr_line(&err);
+                    return Err(if line.is_empty() {
+                        format!("{tool} failed ({}).", status)
+                    } else {
+                        format!("{tool} failed: {line}")
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_file(dest);
+                    return Err(format!("{tool} failed: {e}"));
+                }
+            }
+            let len = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+            if !on_progress(len, 0) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(dest);
+                return Err("Download cancelled.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        Ok(())
     }
 
     /// HTTPS GET into memory. Uses the system curl (LibreSSL/OpenSSL system trust store),
@@ -505,8 +772,11 @@ mod linux_http {
         Err("neither curl nor wget was found on PATH; install one of them to use the updater".into())
     }
 
-    /// HTTPS GET of a large file (the new AppImage) straight to `dest`.
-    pub fn download(url: &str, dest: &Path) -> Result<(), String> {
+    /// HTTPS GET of a large file (the FFmpeg build) straight to `dest`. `on_progress` gets the
+    /// bytes written so far and 0 (no total); it returns false to cancel. curl aborts a
+    /// connection that stays below 1 KB/s for 20 s, so a stalled server fails and the caller
+    /// can try the next source.
+    pub fn download(url: &str, dest: &Path, on_progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<(), String> {
         if have_curl() {
             let mut cmd = Command::new("curl");
             cmd.args([
@@ -516,6 +786,12 @@ mod linux_http {
                 "--location",
                 "--retry",
                 "1",
+                "--connect-timeout",
+                "20",
+                "--speed-limit",
+                "1024",
+                "--speed-time",
+                "20",
                 "--max-time",
                 "1800",
                 "--max-filesize",
@@ -528,14 +804,14 @@ mod linux_http {
             ])
             .arg(dest)
             .arg(url);
-            return run_to_file(cmd, "curl", dest);
+            return run_to_file(cmd, "curl", dest, on_progress);
         }
         if have_wget() {
             let mut cmd = Command::new("wget");
-            cmd.args(["--quiet", "--timeout=60", "--tries=2", "--max-redirect=8", "--user-agent=Synapsis-Updater", "-O"])
+            cmd.args(["--quiet", "--timeout=30", "--tries=2", "--max-redirect=8", "--user-agent=Synapsis-Updater", "-O"])
                 .arg(dest)
                 .arg(url);
-            let res = run_to_file(cmd, "wget", dest);
+            let res = run_to_file(cmd, "wget", dest, on_progress);
             if res.is_ok() {
                 if let Ok(m) = std::fs::metadata(dest) {
                     if m.len() > 400 * 1024 * 1024 {
@@ -563,10 +839,15 @@ pub(crate) fn http_get(url: &str) -> Result<Vec<u8>, String> {
     linux_http::get_bytes(url)
 }
 
-/// Linux: HTTPS download of a large file to `dest` with curl (wget fallback).
+/// Linux: HTTPS download of a large file to `dest` with curl (wget fallback). `on_progress`
+/// gets (bytes written, 0); it returns false to cancel.
 #[cfg(target_os = "linux")]
-pub(crate) fn download_file(url: &str, dest: &std::path::Path) -> Result<(), String> {
-    linux_http::download(url, dest)
+pub(crate) fn download_file(
+    url: &str,
+    dest: &std::path::Path,
+    on_progress: &mut dyn FnMut(u64, u64) -> bool,
+) -> Result<(), String> {
+    linux_http::download(url, dest, on_progress)
 }
 
 #[cfg(all(not(windows), not(target_os = "linux")))]
@@ -781,7 +1062,7 @@ fn install_downloaded(rel: &ReleaseInfo) -> Result<(String, bool), String> {
     let safe_tag: String = rel.tag.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_').collect();
     let tmp = dir.join(format!(".{file_name}.update-{safe_tag}-{}.tmp", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
-    linux_http::download(&rel.asset_url, &tmp).map_err(|e| {
+    linux_http::download(&rel.asset_url, &tmp, &mut |_, _| true).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("Update download failed: {e}. The installed AppImage was not changed. If Synapsis cannot write to the AppImage folder, download the new AppImage from {RELEASES_PAGE} and replace the file by hand.")
     })?;

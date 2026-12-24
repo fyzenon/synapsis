@@ -14,6 +14,15 @@
 //! runs again. When it passes, the result is saved and the modal never opens by itself
 //! again. The Clips and Global Shortcuts tabs have a button that opens it again; that
 //! reopened window has a Close button. Windows only; other platforms skip the check.
+//!
+//! The download writes to disk as data arrives and shows the bytes, percent and speed in the
+//! modal. Every network step has a time limit: a source that stalls (about 20 s with no new
+//! data) fails and the next source (the mirror) is tried. While the download runs a Cancel
+//! button stops it, removes the partial file and keeps the window usable.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Vec2};
 
@@ -29,19 +38,94 @@ pub const FFMPEG_URLS: [&str; 2] = [
     "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip",
 ];
 
+/// Live state of a running FFmpeg download/install, shared between the worker thread and the
+/// modal. The modal draws the progress text and bar from it; the worker updates it.
+#[derive(Clone, Default)]
+pub struct InstallState {
+    /// What the installer is doing now, for example "Downloading FFmpeg from gyan.dev...".
+    pub phase: String,
+    /// Bytes downloaded so far.
+    pub done: u64,
+    /// Expected size from the server, or 0 when it is not known (for example on Linux).
+    pub total: u64,
+    /// Current download speed in bytes per second (0 when unknown).
+    pub bps: u64,
+    /// True only while a network download runs; the Cancel download button is shown then.
+    /// Unpacking, checking and the PATH change cannot be stopped.
+    pub can_cancel: bool,
+}
+
+impl InstallState {
+    fn set_phase(&mut self, phase: impl Into<String>) {
+        self.phase = phase.into();
+        self.done = 0;
+        self.total = 0;
+        self.bps = 0;
+        self.can_cancel = false;
+    }
+
+    /// Start a download phase: progress resets and Cancel download is available.
+    fn start_download(&mut self, phase: impl Into<String>) {
+        self.set_phase(phase);
+        self.can_cancel = true;
+    }
+}
+
+/// How a download/install run ended.
+enum End {
+    Done(String),
+    Failed(String),
+    Cancelled,
+}
+
+/// Bytes as short text: "980 bytes", "512.0 KB", "119.5 MB".
+pub fn format_bytes(n: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    let f = n as f64;
+    if n < 1024 {
+        format!("{n} bytes")
+    } else if f < MB {
+        format!("{:.1} KB", f / KB)
+    } else {
+        format!("{:.1} MB", f / MB)
+    }
+}
+
+/// One line of progress text for the modal while a download or install runs.
+pub fn progress_line(st: &InstallState) -> String {
+    let mut s = st.phase.clone();
+    if st.done > 0 {
+        if st.total > 0 {
+            let pct = (st.done.min(st.total) * 100) / st.total;
+            s.push_str(&format!(" {} of {} ({}%)", format_bytes(st.done), format_bytes(st.total), pct));
+        } else {
+            s.push_str(&format!(" {}", format_bytes(st.done)));
+        }
+        if st.bps > 0 {
+            s.push_str(&format!(" at {}/s", format_bytes(st.bps)));
+        }
+    }
+    s
+}
+
 /// State of the first-run FFmpeg modal.
 pub struct Modal {
     /// What was found (missing) or the latest result of Continue / download.
     pub status: String,
     /// True while the download thread runs.
     pub busy: bool,
-    rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    rx: Option<std::sync::mpsc::Receiver<End>>,
     /// Folder where the automatic install stores ffmpeg.exe.
     pub install_folder: String,
     /// True for the once-only first-run modal. Then the only ways out are Continue (check
     /// passes), Download and install FFmpeg (check passes) or Skip. False when the modal was
     /// opened again from a tab button; it can then be closed without a choice.
     pub first_run: bool,
+    /// Live progress of the running download (shared with the worker thread).
+    pub progress: Arc<Mutex<InstallState>>,
+    /// Set by the Cancel download button; the worker stops the download.
+    pub cancel: Arc<AtomicBool>,
 }
 
 impl Modal {
@@ -61,6 +145,8 @@ impl Modal {
             rx: None,
             install_folder: folder.display().to_string(),
             first_run,
+            progress: Arc::new(Mutex::new(InstallState::default())),
+            cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -121,14 +207,14 @@ fn recheck(app: &mut SynapsisApp) -> bool {
 /// window). On the first run there is no way out that leaves the app blocked.
 pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
     // Poll the download thread.
-    let mut finished: Option<Result<String, String>> = None;
+    let mut finished: Option<End> = None;
     if let Some(m) = app.ffmpeg_modal.as_mut() {
         if let Some(rx) = &m.rx {
             match rx.try_recv() {
                 Ok(res) => finished = Some(res),
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    finished = Some(Err("The FFmpeg download stopped unexpectedly.".into()));
+                    finished = Some(End::Failed("The FFmpeg download stopped unexpectedly.".into()));
                 }
             }
         }
@@ -138,8 +224,11 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
             m.rx = None;
             m.busy = false;
             match &res {
-                Ok(msg) => m.status = msg.clone(),
-                Err(e) => {
+                End::Done(msg) => m.status = msg.clone(),
+                End::Cancelled => {
+                    m.status = "Download cancelled. Nothing was installed. Click Download and install FFmpeg to try again, or add FFmpeg to PATH by hand and click Continue.".into();
+                }
+                End::Failed(e) => {
                     m.status = format!(
                         "{e}\n{}",
                         if cfg!(windows) {
@@ -151,7 +240,7 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
                 }
             }
         }
-        if res.is_ok() {
+        if matches!(res, End::Done(_)) {
             recheck(app);
             if app.ffmpeg_modal.is_none() {
                 return;
@@ -163,9 +252,13 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
     let first_run = modal.first_run;
     let install_folder = modal.install_folder.clone();
     let data_dir = app.store.dir.clone();
+    let progress = modal.progress.lock().map(|s| s.clone()).unwrap_or_default();
+    let can_cancel = busy && progress.can_cancel;
+    let cancelling = can_cancel && modal.cancel.load(Ordering::Relaxed);
     let mut continue_clicked = false;
     let mut install_clicked = false;
     let mut skip_clicked = false;
+    let mut cancel_clicked = false;
 
     egui::CentralPanel::default()
         .frame(Frame::new().fill(bg()))
@@ -218,12 +311,22 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
                                 .inner_margin(Margin::same(12))
                                 .show(ui, |ui| {
                                     ui.set_width((w - 80.0).max(200.0));
-                                    ui.horizontal_wrapped(|ui| {
-                                        if busy {
+                                    if busy {
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.spinner();
+                                            ui.label(RichText::new(progress_line(&progress)).size(12.0).color(text_dim()));
+                                        });
+                                        if progress.total > 0 && !cancelling {
+                                            let frac = (progress.done.min(progress.total) as f32 / progress.total as f32).clamp(0.0, 1.0);
+                                            ui.add_space(6.0);
+                                            // No desired_width: egui uses the available width of the card.
+                                            ui.add(egui::ProgressBar::new(frac).fill(accent()).animate(true));
                                         }
-                                        ui.label(RichText::new(modal.status.clone()).size(12.0).color(text_dim()));
-                                    });
+                                    } else {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.label(RichText::new(modal.status.clone()).size(12.0).color(text_dim()));
+                                        });
+                                    }
                                 });
                             ui.add_space(16.0);
                             ui.horizontal(|ui| {
@@ -244,6 +347,11 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
                                         skip_clicked = true;
                                     }
                                 });
+                                if can_cancel && !cancelling {
+                                    if secondary_button(ui, "Cancel download").on_hover_text("Stop the download, remove the partial file and keep this window open. Nothing is installed; you can try again or add FFmpeg to PATH by hand.").clicked() {
+                                        cancel_clicked = true;
+                                    }
+                                }
                             });
                             ui.add_space(4.0);
                             ui.label(note(ui, if first_run {
@@ -297,27 +405,54 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
         }
         return;
     }
+    if cancel_clicked && busy && can_cancel {
+        let mut took = false;
+        if let Some(m) = app.ffmpeg_modal.as_mut() {
+            if let Ok(mut st) = m.progress.lock() {
+                // Same lock as the worker's finish_download: a click that lands after the
+                // download ended is ignored, so the window never says "Cancelling" during
+                // unpacking while the install continues.
+                if st.can_cancel {
+                    m.cancel.store(true, Ordering::Relaxed);
+                    st.phase = "Cancelling the download...".into();
+                    st.bps = 0;
+                    took = true;
+                }
+            }
+        }
+        if took {
+            app.engine.log(LogLevel::Info, "FFmpeg setup: cancel requested by the user.");
+        }
+    }
     if install_clicked && !busy {
         let ctx2 = ctx.clone();
         let dir = data_dir.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel::<End>();
+        let mut shared = None;
         if let Some(m) = app.ffmpeg_modal.as_mut() {
             m.busy = true;
             m.rx = Some(rx);
-            m.status = if cfg!(windows) {
-                "Downloading the latest Windows FFmpeg essentials build (about 120 MB) and adding it to PATH. This can take a minute...".into()
-            } else {
-                "Downloading a static Linux FFmpeg build (about 40 MB) into the data folder. This can take a minute...".into()
-            };
+            m.cancel.store(false, Ordering::Relaxed);
+            if let Ok(mut st) = m.progress.lock() {
+                st.set_phase("Starting the FFmpeg download...");
+            }
+            shared = Some((m.progress.clone(), m.cancel.clone()));
         }
-        std::thread::Builder::new()
-            .name("synapsis-ffmpeg-download".into())
-            .spawn(move || {
-                let res = install_ffmpeg(&dir);
-                let _ = tx.send(res);
-                ctx2.request_repaint();
-            })
-            .ok();
+        if let Some((state, cancel)) = shared {
+            std::thread::Builder::new()
+                .name("synapsis-ffmpeg-download".into())
+                .spawn(move || {
+                    let res = install_ffmpeg(&dir, &state, &cancel);
+                    let end = match res {
+                        Ok(msg) => End::Done(msg),
+                        Err(e) if e == "Download cancelled." => End::Cancelled,
+                        Err(e) => End::Failed(e),
+                    };
+                    let _ = tx.send(end);
+                    ctx2.request_repaint();
+                })
+                .ok();
+        }
         app.engine.log(LogLevel::Info, "FFmpeg setup: download and install started by the user.");
     }
     // Keep polling the channel while the download runs.
@@ -329,6 +464,77 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
 // ---------------------------------------------------------------------------
 // Download, unpack and PATH change (Windows) / data-folder install (Linux)
 // ---------------------------------------------------------------------------
+
+/// Source name shown in the progress line for a download URL.
+#[cfg(any(windows, target_os = "linux"))]
+fn ffmpeg_source_name(url: &str) -> &'static str {
+    if url.contains("gyan.dev") {
+        "gyan.dev"
+    } else if url.contains("johnvansickle.com") {
+        "johnvansickle.com"
+    } else {
+        "GitHub (BtbN build)"
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn set_phase(state: &Arc<Mutex<InstallState>>, phase: impl Into<String>) {
+    if let Ok(mut st) = state.lock() {
+        st.set_phase(phase);
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn start_download(state: &Arc<Mutex<InstallState>>, phase: impl Into<String>) {
+    if let Ok(mut st) = state.lock() {
+        st.start_download(phase);
+    }
+}
+
+/// End the download phase and say whether Cancel was clicked while the download was still
+/// running. The check runs under the same lock the modal's Cancel handler takes, so a click
+/// either sets the flag before the download ends or is ignored; it cannot land after the
+/// install started.
+#[cfg(any(windows, target_os = "linux"))]
+fn finish_download(state: &Arc<Mutex<InstallState>>, cancel: &Arc<AtomicBool>) -> bool {
+    match state.lock() {
+        Ok(mut st) => {
+            let was = st.can_cancel && cancel.load(Ordering::Relaxed);
+            st.can_cancel = false;
+            was
+        }
+        Err(_) => cancel.load(Ordering::Relaxed),
+    }
+}
+
+/// Progress callback for one download: stores bytes, total size and speed in `state` and
+/// returns false when the Cancel download button set `cancel`.
+#[cfg(any(windows, target_os = "linux"))]
+fn progress_reporter<'a>(
+    state: &'a Arc<Mutex<InstallState>>,
+    cancel: &'a Arc<AtomicBool>,
+) -> impl FnMut(u64, u64) -> bool + 'a {
+    let mut last_tick = Instant::now();
+    let mut last_done = 0u64;
+    move |done, total| {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        if let Ok(mut st) = state.lock() {
+            st.done = done;
+            st.total = total;
+            let now = Instant::now();
+            let dt = now.duration_since(last_tick).as_secs_f64();
+            if dt >= 0.25 {
+                let db = done.saturating_sub(last_done);
+                st.bps = if db == 0 { 0 } else { (db as f64 / dt) as u64 };
+                last_tick = now;
+                last_done = done;
+            }
+        }
+        true
+    }
+}
 
 #[cfg(any(windows, target_os = "linux"))]
 fn find_file_recursive(dir: &std::path::Path, name: &str, depth: usize) -> Option<std::path::PathBuf> {
@@ -355,60 +561,93 @@ fn find_file_recursive(dir: &std::path::Path, name: &str, depth: usize) -> Optio
 }
 
 /// Download the latest Windows FFmpeg build, store ffmpeg.exe and ffprobe.exe in
-/// `<data>/ffmpeg`, add that folder to PATH and check that ffmpeg runs.
+/// `<data>/ffmpeg`, add that folder to PATH and check that ffmpeg runs. The download is
+/// written straight to disk; progress goes to `state`; setting `cancel` stops a download in
+/// progress and removes the partial file.
 #[cfg(windows)]
-pub fn install_ffmpeg(data_dir: &std::path::Path) -> Result<String, String> {
+pub fn install_ffmpeg(
+    data_dir: &std::path::Path,
+    state: &Arc<Mutex<InstallState>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<String, String> {
     let target = data_dir.join("ffmpeg");
     std::fs::create_dir_all(&target).map_err(|e| format!("Cannot create the FFmpeg folder {}: {e}.", target.display()))?;
     let zip_path = data_dir.join("ffmpeg-download.zip");
     let unpack = data_dir.join("ffmpeg-unpack");
-    let mut last_err = String::new();
+    let mut errors: Vec<String> = Vec::new();
     let mut got = false;
     for url in FFMPEG_URLS {
-        match crate::updater::http_get(url) {
-            Ok(bytes) if bytes.len() > 1_000_000 && bytes.starts_with(b"PK") => {
-                if let Err(e) = std::fs::write(&zip_path, &bytes) {
-                    last_err = format!("Cannot save the FFmpeg download: {e}.");
-                    continue;
-                }
-                got = true;
-                break;
-            }
-            Ok(bytes) => {
-                last_err = format!("The FFmpeg download from {url} was not a ZIP file ({} bytes).", bytes.len());
-            }
-            Err(e) => last_err = format!("Download from {url} failed: {e}"),
+        let source = ffmpeg_source_name(url);
+        let _ = std::fs::remove_file(&zip_path);
+        start_download(state, format!("Downloading FFmpeg from {source}..."));
+        let mut report = progress_reporter(state, cancel);
+        let res = crate::updater::http_download(url, &zip_path, std::time::Duration::from_secs(20), cancel, &mut report);
+        drop(report);
+        if finish_download(state, cancel) {
+            let _ = std::fs::remove_file(&zip_path);
+            return Err("Download cancelled.".into());
         }
+        let ok = match res {
+            Ok(_) => {
+                let len = std::fs::metadata(&zip_path).map(|m| m.len()).unwrap_or(0);
+                let mut magic = [0u8; 2];
+                let is_zip = std::fs::File::open(&zip_path)
+                    .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic))
+                    .map(|_| &magic == b"PK")
+                    .unwrap_or(false);
+                if len > 1_000_000 && is_zip {
+                    true
+                } else {
+                    errors.push(format!("{source}: the download was not a ZIP file ({len} bytes)"));
+                    false
+                }
+            }
+            Err(e) => {
+                errors.push(format!("{source}: {e}"));
+                false
+            }
+        };
+        if ok {
+            got = true;
+            break;
+        }
+        let _ = std::fs::remove_file(&zip_path);
     }
     if !got {
         let _ = std::fs::remove_file(&zip_path);
-        return Err(format!("The FFmpeg download failed. {last_err}"));
+        return Err(format!("The FFmpeg download failed. {}", errors.join(" ")));
     }
-    let _ = std::fs::remove_dir_all(&unpack);
-    std::fs::create_dir_all(&unpack).map_err(|e| format!("Cannot create the unpack folder: {e}."))?;
-    let tar = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("tar.exe");
-    let mut tar_cmd = std::process::Command::new(&tar);
-    tar_cmd.arg("-xf").arg(&zip_path).arg("-C").arg(&unpack);
-    let out = crate::win_proc::hidden(tar_cmd).output()
-    .map_err(|e| format!("Cannot unpack the FFmpeg ZIP ({}): {e}.", tar.display()))?;
-    if !out.status.success() {
+    set_phase(state, "Unpacking FFmpeg...");
+    let unpacked: Result<usize, String> = (|| {
         let _ = std::fs::remove_dir_all(&unpack);
-        let _ = std::fs::remove_file(&zip_path);
-        return Err(format!("Unpacking the FFmpeg ZIP failed: {}.", String::from_utf8_lossy(&out.stderr).trim()));
-    }
-    let mut copied = 0usize;
-    for exe in ["ffmpeg.exe", "ffprobe.exe"] {
-        if let Some(src) = find_file_recursive(&unpack, exe, 5) {
-            std::fs::copy(&src, target.join(exe)).map_err(|e| format!("Cannot copy {exe} into {}: {e}.", target.display()))?;
-            copied += 1;
+        std::fs::create_dir_all(&unpack).map_err(|e| format!("Cannot create the unpack folder: {e}."))?;
+        let tar = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32").join("tar.exe");
+        let mut tar_cmd = std::process::Command::new(&tar);
+        tar_cmd.arg("-xf").arg(&zip_path).arg("-C").arg(&unpack);
+        let out = crate::win_proc::hidden(tar_cmd).output()
+            .map_err(|e| format!("Cannot unpack the FFmpeg ZIP ({}): {e}.", tar.display()))?;
+        if !out.status.success() {
+            return Err(format!("Unpacking the FFmpeg ZIP failed: {}.", String::from_utf8_lossy(&out.stderr).trim()));
         }
-    }
+        let mut copied = 0usize;
+        for exe in ["ffmpeg.exe", "ffprobe.exe"] {
+            if let Some(src) = find_file_recursive(&unpack, exe, 5) {
+                std::fs::copy(&src, target.join(exe)).map_err(|e| format!("Cannot copy {exe} into {}: {e}.", target.display()))?;
+                copied += 1;
+            }
+        }
+        Ok(copied)
+    })();
+    // The downloaded ZIP and the unpack folder are temporary: always remove them, also when
+    // the unpack or copy failed.
     let _ = std::fs::remove_dir_all(&unpack);
     let _ = std::fs::remove_file(&zip_path);
+    let copied = unpacked?;
     if copied == 0 {
         return Err("The FFmpeg ZIP did not contain ffmpeg.exe.".into());
     }
     // Check that the stored ffmpeg really runs.
+    set_phase(state, "Checking that FFmpeg runs...");
     let mut probe_cmd = std::process::Command::new(target.join("ffmpeg.exe"));
     probe_cmd.arg("-version");
     let probe = crate::win_proc::hidden(probe_cmd).output().map_err(|e| format!("ffmpeg.exe was saved in {} but does not run: {e}.", target.display()))?;
@@ -417,6 +656,7 @@ pub fn install_ffmpeg(data_dir: &std::path::Path) -> Result<String, String> {
     }
     let first_line = String::from_utf8_lossy(&probe.stdout).lines().next().unwrap_or("").trim().to_string();
     // Add the folder to PATH (user PATH normally; machine PATH through UAC only if that fails).
+    set_phase(state, "Adding FFmpeg to PATH...");
     let changed = add_to_user_path(&target)?;
     let path_note = if changed {
         format!("{} was added to your user PATH.", target.display())
@@ -543,69 +783,86 @@ pub const FFMPEG_URLS_LINUX: [&str; 2] = [
 
 /// Linux: download a static FFmpeg build, unpack it with tar, store ffmpeg (and ffprobe when
 /// the archive has it) in `<data>/ffmpeg` with the executable bit set, and check that it runs.
-/// No PATH change is needed: the clip engine looks in the data folder first.
+/// No PATH change is needed: the clip engine looks in the data folder first. Progress goes to
+/// `state`; setting `cancel` stops a download in progress and removes the partial file.
 #[cfg(target_os = "linux")]
-pub fn install_ffmpeg(data_dir: &std::path::Path) -> Result<String, String> {
+pub fn install_ffmpeg(
+    data_dir: &std::path::Path,
+    state: &Arc<Mutex<InstallState>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<String, String> {
     use std::os::unix::fs::PermissionsExt;
     let target = data_dir.join("ffmpeg");
     std::fs::create_dir_all(&target).map_err(|e| format!("Cannot create the FFmpeg folder {}: {e}.", target.display()))?;
     let archive = data_dir.join("ffmpeg-download.tar.xz");
     let unpack = data_dir.join("ffmpeg-unpack");
-    let mut last_err = String::new();
+    let mut errors: Vec<String> = Vec::new();
     let mut got = false;
     for url in FFMPEG_URLS_LINUX {
+        let source = ffmpeg_source_name(url);
         let _ = std::fs::remove_file(&archive);
-        match crate::updater::download_file(url, &archive) {
+        start_download(state, format!("Downloading FFmpeg from {source}..."));
+        let mut report = progress_reporter(state, cancel);
+        let res = crate::updater::download_file(url, &archive, &mut report);
+        drop(report);
+        if finish_download(state, cancel) {
+            let _ = std::fs::remove_file(&archive);
+            return Err("Download cancelled.".into());
+        }
+        match res {
             Ok(()) => {
                 let len = std::fs::metadata(&archive).map(|m| m.len()).unwrap_or(0);
                 if len > 5_000_000 {
                     got = true;
                     break;
                 }
-                last_err = format!("The FFmpeg download from {url} was too small ({len} bytes).");
+                errors.push(format!("{source}: the download was too small ({len} bytes)"));
             }
-            Err(e) => last_err = format!("Download from {url} failed: {e}"),
+            Err(e) => errors.push(format!("{source}: {e}")),
         }
+        let _ = std::fs::remove_file(&archive);
     }
     if !got {
         let _ = std::fs::remove_file(&archive);
-        return Err(format!("The FFmpeg download failed. {last_err}"));
+        return Err(format!("The FFmpeg download failed. {}", errors.join(" ")));
     }
-    let _ = std::fs::remove_dir_all(&unpack);
-    std::fs::create_dir_all(&unpack).map_err(|e| format!("Cannot create the unpack folder: {e}."))?;
-    let out = std::process::Command::new("tar")
-        .arg("-xf")
-        .arg(&archive)
-        .arg("-C")
-        .arg(&unpack)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| {
-            let _ = std::fs::remove_dir_all(&unpack);
-            let _ = std::fs::remove_file(&archive);
-            format!("Cannot unpack the FFmpeg archive (tar did not start: {e}). Install xz-utils and tar, or add ffmpeg to PATH by hand.")
-        })?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    set_phase(state, "Unpacking FFmpeg...");
+    let unpacked: Result<usize, String> = (|| {
         let _ = std::fs::remove_dir_all(&unpack);
-        let _ = std::fs::remove_file(&archive);
-        return Err(format!("Unpacking the FFmpeg archive failed: {err}."));
-    }
-    let mut copied = 0usize;
-    for name in ["ffmpeg", "ffprobe"] {
-        if let Some(src) = find_file_recursive(&unpack, name, 5) {
-            let dst = target.join(name);
-            std::fs::copy(&src, &dst).map_err(|e| format!("Cannot copy {name} into {}: {e}.", target.display()))?;
-            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))
-                .map_err(|e| format!("Cannot set the executable bit on {}: {e}.", dst.display()))?;
-            copied += 1;
+        std::fs::create_dir_all(&unpack).map_err(|e| format!("Cannot create the unpack folder: {e}."))?;
+        let out = std::process::Command::new("tar")
+            .arg("-xf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&unpack)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| format!("Cannot unpack the FFmpeg archive (tar did not start: {e}). Install xz-utils and tar, or add ffmpeg to PATH by hand."))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(format!("Unpacking the FFmpeg archive failed: {err}."));
         }
-    }
+        let mut copied = 0usize;
+        for name in ["ffmpeg", "ffprobe"] {
+            if let Some(src) = find_file_recursive(&unpack, name, 5) {
+                let dst = target.join(name);
+                std::fs::copy(&src, &dst).map_err(|e| format!("Cannot copy {name} into {}: {e}.", target.display()))?;
+                std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))
+                    .map_err(|e| format!("Cannot set the executable bit on {}: {e}.", dst.display()))?;
+                copied += 1;
+            }
+        }
+        Ok(copied)
+    })();
+    // The downloaded archive and the unpack folder are temporary: always remove them, also
+    // when the unpack or copy failed.
     let _ = std::fs::remove_dir_all(&unpack);
     let _ = std::fs::remove_file(&archive);
+    let copied = unpacked?;
     if copied == 0 {
         return Err("The FFmpeg archive did not contain an ffmpeg binary.".into());
     }
+    set_phase(state, "Checking that FFmpeg runs...");
     let probe = std::process::Command::new(target.join("ffmpeg"))
         .arg("-version")
         .stdin(std::process::Stdio::null())
@@ -624,7 +881,11 @@ pub fn install_ffmpeg(data_dir: &std::path::Path) -> Result<String, String> {
 }
 
 #[cfg(all(not(windows), not(target_os = "linux")))]
-pub fn install_ffmpeg(_data_dir: &std::path::Path) -> Result<String, String> {
+pub fn install_ffmpeg(
+    _data_dir: &std::path::Path,
+    _state: &Arc<Mutex<InstallState>>,
+    _cancel: &Arc<AtomicBool>,
+) -> Result<String, String> {
     Err("Automatic FFmpeg install is implemented for Windows and Linux only.".into())
 }
 
@@ -639,6 +900,113 @@ mod tests {
         assert!(m.status.contains("FFmpeg was not found"));
         assert!(m.install_folder.ends_with("ffmpeg"));
         assert!(m.first_run);
+        assert!(!m.busy);
+        assert!(!m.cancel.load(Ordering::Relaxed));
+        assert!(!m.progress.lock().unwrap().can_cancel);
+        assert_eq!(m.progress.lock().unwrap().done, 0);
+    }
+
+    #[test]
+    fn bytes_are_formatted_for_the_progress_line() {
+        assert_eq!(format_bytes(0), "0 bytes");
+        assert_eq!(format_bytes(980), "980 bytes");
+        assert_eq!(format_bytes(1024), "1.0 KB");
+        assert_eq!(format_bytes(1024 * 1024), "1.0 MB");
+        assert_eq!(format_bytes(119_467_219), "113.9 MB");
+    }
+
+    #[test]
+    fn progress_line_shows_bytes_percent_and_speed() {
+        let st = InstallState {
+            phase: "Downloading FFmpeg from gyan.dev...".into(),
+            done: 12 * 1024 * 1024,
+            total: 120 * 1024 * 1024,
+            bps: 2 * 1024 * 1024,
+            can_cancel: true,
+        };
+        assert_eq!(
+            progress_line(&st),
+            "Downloading FFmpeg from gyan.dev... 12.0 MB of 120.0 MB (10%) at 2.0 MB/s"
+        );
+        // Unknown total (Linux curl): bytes and speed only, no percent.
+        let st = InstallState {
+            phase: "Downloading FFmpeg from johnvansickle.com...".into(),
+            done: 3 * 1024 * 1024,
+            total: 0,
+            bps: 512 * 1024,
+            can_cancel: true,
+        };
+        assert_eq!(progress_line(&st), "Downloading FFmpeg from johnvansickle.com... 3.0 MB at 512.0 KB/s");
+        // Before the first byte arrives: phase only.
+        let st = InstallState { phase: "Unpacking FFmpeg...".into(), ..Default::default() };
+        assert_eq!(progress_line(&st), "Unpacking FFmpeg...");
+        // More bytes than the server said never shows above 100%.
+        let st = InstallState { phase: "Downloading...".into(), done: 110, total: 100, bps: 0, can_cancel: true };
+        assert!(progress_line(&st).contains("(100%)"));
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn progress_reporter_stores_progress_and_stops_on_cancel() {
+        let state = Arc::new(Mutex::new(InstallState::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut report = progress_reporter(&state, &cancel);
+        assert!(report(1024, 4096));
+        {
+            let st = state.lock().unwrap();
+            assert_eq!(st.done, 1024);
+            assert_eq!(st.total, 4096);
+        }
+        cancel.store(true, Ordering::Relaxed);
+        assert!(!report(2048, 4096));
+        // The reporter does not store data after cancel.
+        assert_eq!(state.lock().unwrap().done, 1024);
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn cancel_is_offered_only_while_a_download_runs() {
+        let state = Arc::new(Mutex::new(InstallState::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        assert!(!state.lock().unwrap().can_cancel);
+        start_download(&state, "Downloading FFmpeg from gyan.dev...");
+        assert!(state.lock().unwrap().can_cancel);
+        // Download ended without a cancel click.
+        assert!(!finish_download(&state, &cancel));
+        assert!(!state.lock().unwrap().can_cancel);
+        // Cancel clicked while the download runs: reported once, then cleared.
+        start_download(&state, "Downloading FFmpeg from gyan.dev...");
+        cancel.store(true, Ordering::Relaxed);
+        assert!(finish_download(&state, &cancel));
+        assert!(!state.lock().unwrap().can_cancel);
+        assert!(!finish_download(&state, &cancel));
+        // A late cancel click after the download ended does not count.
+        cancel.store(false, Ordering::Relaxed);
+        start_download(&state, "Downloading FFmpeg from gyan.dev...");
+        state.lock().unwrap().can_cancel = false;
+        cancel.store(true, Ordering::Relaxed);
+        assert!(!finish_download(&state, &cancel));
+        // Moving to unpacking clears any cancel state.
+        start_download(&state, "Downloading FFmpeg from gyan.dev...");
+        set_phase(&state, "Unpacking FFmpeg...");
+        let st = state.lock().unwrap();
+        assert!(!st.can_cancel);
+        assert_eq!(st.done, 0);
+        assert_eq!(st.total, 0);
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn download_sources_have_short_names() {
+        assert_eq!(ffmpeg_source_name(FFMPEG_URLS[0]), "gyan.dev");
+        assert_eq!(ffmpeg_source_name(FFMPEG_URLS[1]), "GitHub (BtbN build)");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_download_sources_have_short_names() {
+        assert_eq!(ffmpeg_source_name(FFMPEG_URLS_LINUX[0]), "johnvansickle.com");
+        assert_eq!(ffmpeg_source_name(FFMPEG_URLS_LINUX[1]), "GitHub (BtbN build)");
     }
 
     #[test]
