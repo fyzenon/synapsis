@@ -10,7 +10,7 @@ chown -R synpa:synpa /tmp/syn-xdg /tmp/syn-pulse-run
 cat > /home/synpa/.config/pulse/default.pa <<'EOF'
 load-module module-native-protocol-unix auth-anonymous=1 socket=/tmp/syn-pulse.sock
 load-module module-null-sink sink_name=KrakenV4Game sink_properties='device.description="Razer Kraken V4 Game"'
-load-module module-null-source source_name=KrakenV4Chat source_properties='device.description="Razer Kraken V4 Chat"'
+load-module module-null-source source_name=KrakenV4Chat description="Razer Kraken V4 Chat"
 EOF
 chown -R synpa:synpa /home/synpa/.config
 rm -f /tmp/syn-pulse.sock /tmp/syn-pa.log

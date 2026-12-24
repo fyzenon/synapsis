@@ -319,6 +319,11 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     }
+    // Linux: the read-only evdev monitor starts on every GUI launch, so global shortcuts,
+    // clip hotkeys, macro triggers and Color On all see key and button state even while both
+    // Color On switches are off. It never grabs or injects input.
+    #[cfg(target_os = "linux")]
+    driver::platform::start_input_monitor();
     match run_gui(data_dir) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

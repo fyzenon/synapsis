@@ -271,6 +271,15 @@ pub fn shortcuts(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         "Extra global hotkeys polled while Synapsis runs, even in the background.",
         |_ui| {},
     );
+    #[cfg(target_os = "linux")]
+    if let Some(evdev_note) = crate::driver::platform::input_access_note() {
+        ui.label(
+            RichText::new(format!("Global shortcuts, clip hotkeys and macro triggers need read-only /dev/input access: {evdev_note}"))
+                .size(11.5)
+                .color(amber()),
+        );
+        ui.add_space(4.0);
+    }
     // FFmpeg setup button at the top of the tab: the Save clip and Start/stop recording
     // shortcuts need FFmpeg. The button opens the FFmpeg window again.
     let ffmpeg_path = app.ffmpeg_path();

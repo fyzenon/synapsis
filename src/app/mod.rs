@@ -6229,6 +6229,18 @@ impl eframe::App for SynapsisApp {
                 }
             }
         }
+        // Linux: an open request from the single-instance socket (a second launch) shows and
+        // focuses the running window, with or without a StatusNotifier tray host.
+        #[cfg(target_os = "linux")]
+        if crate::tray::take_open_request() {
+            self.open_main_window(ctx);
+            self.last_process_scan = now - Duration::from_secs(60);
+            self.last_companion_scan = now - Duration::from_secs(60);
+            self.engine.log(
+                LogLevel::Info,
+                "Second launch: the running instance received the open request; window restored and focused.".to_string(),
+            );
+        }
         // First-run FFmpeg check: while the modal is open it blocks the whole app. No page is
         // drawn or interactive until the check passes; the modal polls its download thread.
         if self.ffmpeg_modal.is_some() {

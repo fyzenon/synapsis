@@ -228,6 +228,15 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }
         },
     );
+    #[cfg(target_os = "linux")]
+    if let Some(evdev_note) = crate::driver::platform::input_access_note() {
+        ui.label(
+            RichText::new(format!("Clip hotkeys and macro triggers need read-only /dev/input access: {evdev_note}"))
+                .size(11.5)
+                .color(amber()),
+        );
+        ui.add_space(4.0);
+    }
     if open_ffmpeg {
         super::ffmpeg_setup::open_modal(app);
         return;

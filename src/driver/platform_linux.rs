@@ -784,6 +784,30 @@ fn fixed<const N: usize>(bytes: Vec<u8>, what: &str) -> Result<[u8; N], String> 
     Ok(out)
 }
 
+/// hidraw HIDIOCSFEATURE/HIDIOCGFEATURE buffer for the unnumbered Razer 90-byte feature
+/// report: byte 0 is the report number (0) and the report data starts at byte 1. The kernel
+/// wants len = report data length + 1 for HIDIOCSFEATURE and returns the report number in
+/// byte 0 followed by the report data for HIDIOCGFEATURE (usbhid_get_raw_report).
+fn razer_feature_buffer(feature_data_len: usize, report: &[u8; 90]) -> Result<Vec<u8>, String> {
+    if feature_data_len < 90 {
+        return Err(format!(
+            "This HID collection has {feature_data_len}-byte feature reports; a 90-byte Razer report does not fit. Select the vendor collection."
+        ));
+    }
+    let mut tx = vec![0u8; feature_data_len + 1];
+    tx[1..91].copy_from_slice(report);
+    Ok(tx)
+}
+
+/// hidraw write() buffer for the standard LED output report (unnumbered, report number 0):
+/// byte 0 is the report number, the output report bytes follow.
+fn hidraw_output_buffer(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() + 1);
+    out.push(0);
+    out.extend_from_slice(data);
+    out
+}
+
 /// Razer 90-byte HID feature report exchange (report ID 0). Mirrors HidD_SetFeature then
 /// HidD_GetFeature on Windows.
 pub fn hid_exchange(device_path: &str, report: &[u8; 90]) -> Result<[u8; 90], String> {
@@ -799,27 +823,20 @@ pub fn hid_exchange(device_path: &str, report: &[u8; 90]) -> Result<[u8; 90], St
     if feature_len == 0 {
         return Err("This HID collection has no feature report channel. Select another interface.".into());
     }
-    if feature_len < 90 {
-        return Err(format!(
-            "This HID collection has {feature_len}-byte feature reports; a 90-byte Razer report does not fit. Select the vendor collection."
-        ));
-    }
+    let tx = razer_feature_buffer(feature_len as usize, report)?;
+    let len = tx.len();
     let fd = open_fd(device_path, libc::O_RDWR | libc::O_CLOEXEC).map_err(|e| open_error(device_path, e))?;
-    let len = feature_len as usize;
-    let mut tx = vec![0u8; len];
-    tx[..90].copy_from_slice(report);
     if unsafe { libc::ioctl(fd.0, hidiocsfeature(len), tx.as_ptr()) } < 0 {
         let e = last_err();
         return Err(format!("HIDIOCSFEATURE failed ({}).", err_text(e)));
     }
     let mut rx = vec![0u8; len];
-    rx[0] = report[0];
     if unsafe { libc::ioctl(fd.0, hidiocgfeature(len), rx.as_mut_ptr()) } < 0 {
         let e = last_err();
         return Err(format!("HIDIOCGFEATURE failed ({}).", err_text(e)));
     }
     let mut response = [0u8; 90];
-    response.copy_from_slice(&rx[..90]);
+    response.copy_from_slice(&rx[1..91]);
     Ok(response)
 }
 
@@ -881,7 +898,8 @@ pub fn hid_send_output_report(device_path: &str, allowed_vids: &[u16], data: &[u
         return Ok(());
     }
     let fd = open_verified_rw(device_path, allowed_vids, "RedDragon")?;
-    write_timeout(fd.0, data, 400)
+    let buf = hidraw_output_buffer(data);
+    write_timeout(fd.0, &buf, 400)
 }
 
 /// One open Kraken V4 vendor-collection handle. It stays open for the whole lighting
@@ -1263,6 +1281,13 @@ fn emit_events(events: &[(u16, u16, i32)]) -> Result<(), String> {
 
 fn evdev_for_vk(vk: u16) -> Option<u16> {
     let code: u32 = match vk {
+        // Windows mouse virtual keys: MacroTrigger::Mouse uses these codes (left, right,
+        // middle, back, forward). The evdev monitor keeps button state in the same set.
+        0x01 => BTN_LEFT,
+        0x02 => BTN_RIGHT,
+        0x04 => BTN_MIDDLE,
+        0x05 => BTN_SIDE,
+        0x06 => BTN_EXTRA,
         0x11 => KEY_LEFTCTRL,
         0xA3 => KEY_RIGHTCTRL,
         0x10 => KEY_LEFTSHIFT,
@@ -2188,8 +2213,20 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let saw_release = !key_down(0x42);
+        // A right-button macro trigger asks for VK 0x02 (VK_RBUTTON); the held-button state
+        // must report it the same way the keyboard keys do.
         send_mouse_button("right", true).expect("right button down");
+        let deadline = StdInstant::now() + Duration::from_secs(2);
+        while !key_down(0x02) && StdInstant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let saw_mouse_press = key_down(0x02);
         send_mouse_button("right", false).expect("right button up");
+        let deadline = StdInstant::now() + Duration::from_secs(2);
+        while key_down(0x02) && StdInstant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let saw_mouse_release = !key_down(0x02);
         let mut key_down_seen = false;
         let mut key_up_seen = false;
         let mut mouse_down_seen = false;
@@ -2215,6 +2252,30 @@ mod tests {
             mouse_down_seen && mouse_up_seen,
             "the raw-input sink did not get right mouse button events: down={mouse_down_seen} up={mouse_up_seen}"
         );
+        assert!(
+            saw_mouse_press && saw_mouse_release,
+            "the evdev monitor did not track the right mouse button as VK 0x02: down={saw_mouse_press} up={saw_mouse_release}"
+        );
+    }
+
+    #[test]
+    fn hidraw_buffers_carry_the_report_number_first() {
+        let mut report = [0u8; 90];
+        for (i, b) in report.iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        let tx = razer_feature_buffer(90, &report).expect("90-byte feature buffer");
+        assert_eq!(tx.len(), 91, "HIDIOCSFEATURE length must be 90 data bytes + 1 report number byte");
+        assert_eq!(tx[0], 0, "the unnumbered Razer feature report number must be 0");
+        assert_eq!(&tx[1..], &report[..], "report data must start at byte 1");
+        assert!(razer_feature_buffer(89, &report).unwrap_err().contains("89-byte feature reports"));
+        let led = hidraw_output_buffer(&[0x05]);
+        assert_eq!(led, vec![0x00, 0x05], "write() needs the report number first");
+        assert_eq!(evdev_for_vk(0x01), Some(BTN_LEFT as u16));
+        assert_eq!(evdev_for_vk(0x02), Some(BTN_RIGHT as u16));
+        assert_eq!(evdev_for_vk(0x04), Some(BTN_MIDDLE as u16));
+        assert_eq!(evdev_for_vk(0x05), Some(BTN_SIDE as u16));
+        assert_eq!(evdev_for_vk(0x06), Some(BTN_EXTRA as u16));
     }
 
     #[test]

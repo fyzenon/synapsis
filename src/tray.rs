@@ -532,6 +532,7 @@ mod imp {
     //! ~/.config/autostart that passes --startup; a normal launch never starts hidden.
     use super::{Receiver, TrayEvent};
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Sender};
     use std::sync::Mutex;
     use std::thread;
@@ -541,6 +542,23 @@ mod imp {
 
     static TRAY_TX: Mutex<Option<Sender<TrayEvent>>> = Mutex::new(None);
     static TRAY_WAKE: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
+    static OPEN_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    /// Ask the running app to show and focus its main window. Safe from any thread and before
+    /// the UI starts; the UI takes the request on its next frame. Used by the single-instance
+    /// socket, so a second launch raises the window even without a StatusNotifier tray host.
+    pub fn request_open() {
+        OPEN_REQUESTED.store(true, Ordering::SeqCst);
+        let wake = TRAY_WAKE.lock().ok().and_then(|g| g.clone());
+        if let Some(ctx) = wake {
+            ctx.request_repaint();
+        }
+    }
+
+    /// True once when the UI must show and focus the main window for a pending open request.
+    pub fn take_open_request() -> bool {
+        OPEN_REQUESTED.swap(false, Ordering::SeqCst)
+    }
     pub const TRAY_SERVICE: &str = "org.synapsis.Tray";
     const SNI_PATH: &str = "/StatusNotifierItem";
     const MENU_PATH: &str = "/MenuBar";
@@ -975,10 +993,14 @@ mod imp {
     pub fn signal_existing_open() -> bool {
         false
     }
+    pub fn request_open() {}
+    pub fn take_open_request() -> bool {
+        false
+    }
     pub fn set_main_window_cloaked(_cloaked: bool) -> bool {
         false
     }
 }
 
 #[cfg(not(windows))]
-pub use imp::{apply_autostart, autostart_registered, ensure_startup_flag, set_main_window_cloaked, signal_existing_open, spawn_tray};
+pub use imp::{apply_autostart, autostart_registered, ensure_startup_flag, request_open, set_main_window_cloaked, signal_existing_open, spawn_tray, take_open_request};

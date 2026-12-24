@@ -98,6 +98,21 @@ mod imp {
         format!("\0synapsis-single-instance-{uid}")
     }
 
+    // sockaddr_un: sa_family (2 bytes) + path; abstract names start with a NUL byte.
+    #[repr(C)]
+    struct SockAddrUn {
+        family: u16,
+        path: [u8; 108],
+    }
+
+    fn abstract_addr(name: &str) -> (SockAddrUn, libc::socklen_t) {
+        let mut addr = SockAddrUn { family: libc::AF_UNIX as u16, path: [0u8; 108] };
+        let bytes = name.as_bytes();
+        let n = bytes.len().min(107);
+        addr.path[..n].copy_from_slice(&bytes[..n]);
+        (addr, (2 + n) as libc::socklen_t)
+    }
+
     /// Try to bind the abstract lock socket. Ok(fd) means this process owns the lock;
     /// Err(EADDRINUSE) means another Synapsis owns it.
     fn try_bind(name: &str) -> Result<RawFd, i32> {
@@ -105,17 +120,7 @@ mod imp {
         if fd < 0 {
             return Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO));
         }
-        // sockaddr_un: sa_family (2 bytes) + path; abstract names start with a NUL byte.
-        #[repr(C)]
-        struct SockAddrUn {
-            family: u16,
-            path: [u8; 108],
-        }
-        let mut addr = SockAddrUn { family: libc::AF_UNIX as u16, path: [0u8; 108] };
-        let bytes = name.as_bytes();
-        let n = bytes.len().min(107);
-        addr.path[..n].copy_from_slice(&bytes[..n]);
-        let len = (2 + n) as libc::socklen_t;
+        let (addr, len) = abstract_addr(name);
         let r = unsafe { libc::bind(fd, &addr as *const _ as *const libc::sockaddr, len) };
         if r < 0 {
             let e = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
@@ -125,29 +130,72 @@ mod imp {
         Ok(fd)
     }
 
+    /// Tell the running instance to show its window by connecting to its lock socket. This
+    /// works without D-Bus or a StatusNotifier tray host. Returns false when no listener is
+    /// ready yet (the owner is starting or exiting).
+    fn ask_running_instance(name: &str) -> bool {
+        let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+        if fd < 0 {
+            return false;
+        }
+        let (addr, len) = abstract_addr(name);
+        let r = unsafe { libc::connect(fd, &addr as *const _ as *const libc::sockaddr, len) };
+        let asked = if r == 0 {
+            let msg = b"open";
+            unsafe { libc::write(fd, msg.as_ptr() as *const libc::c_void, msg.len()) > 0 }
+        } else {
+            false
+        };
+        unsafe { libc::close(fd) };
+        asked
+    }
+
+    /// Take ownership of the lock socket and listen on it: every later launch connects and
+    /// this thread asks the UI thread to show and focus its window (with or without a
+    /// StatusNotifier tray host).
+    fn own_lock(fd: RawFd) -> Launch {
+        let _ = LOCK_FD.set(fd);
+        unsafe { libc::listen(fd, 8) };
+        let _ = std::thread::Builder::new()
+            .name("synapsis-open-listener".into())
+            .spawn(move || loop {
+                let conn = unsafe { libc::accept(fd, std::ptr::null_mut(), std::ptr::null_mut()) };
+                if conn < 0 {
+                    let e = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EIO);
+                    if e == libc::EINTR {
+                        continue;
+                    }
+                    break;
+                }
+                let mut buf = [0u8; 16];
+                let _ = unsafe { libc::read(conn, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
+                unsafe { libc::close(conn) };
+                synapsis::tray::request_open();
+            });
+        Launch::Primary
+    }
+
     /// Decide whether this process may open the GUI window. The lock is an abstract Unix
     /// socket: the kernel releases it as soon as the owning process exits, so a launch during
-    /// an exit takes over cleanly.
+    /// an exit takes over cleanly. The same socket carries the open request, so a second
+    /// launch raises the window even when no StatusNotifier tray host exists.
     pub fn acquire() -> Launch {
         let name = lock_name();
         let mut asked = false;
         for _ in 0..100 {
             match try_bind(&name) {
-                Ok(fd) => {
-                    let _ = LOCK_FD.set(fd);
-                    return Launch::Primary;
-                }
+                Ok(fd) => return own_lock(fd),
                 Err(libc::EADDRINUSE) => {
-                    if synapsis::tray::signal_existing_open() {
+                    if ask_running_instance(&name) {
                         asked = true;
                         std::thread::sleep(Duration::from_millis(250));
                         // If the owner exited, the next bind succeeds and we start normally.
                         if let Ok(fd) = try_bind(&name) {
-                            let _ = LOCK_FD.set(fd);
-                            return Launch::Primary;
+                            return own_lock(fd);
                         }
                         return Launch::Existing { asked };
                     }
+                    // The owner is still starting its listener (or is exiting): wait and retry.
                     std::thread::sleep(Duration::from_millis(60));
                 }
                 Err(_) => return Launch::Primary,
