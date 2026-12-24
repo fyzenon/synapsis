@@ -8,7 +8,8 @@
 #   4. a good SHA-256 in the release notes of a release that has only the two binaries replaces
 #      the running AppImage, keeps the executable bit, keeps a backup during the swap, the
 #      helper removes the backup and the new file runs (reports 1.0.1)
-#   4b. a legacy release with a .sha256 asset and no notes hash is still accepted
+#   4b. a legacy release with a .sha256 asset and no notes hash is still accepted and installs
+#      from that checksum asset
 #   5. APPIMAGE unset and a read-only folder (run as nobody) give plain manual instructions
 #   6. APPIMAGE_EXTRACT_AND_RUN=1 is handled safely
 # The original /etc/hosts and CA store are restored at the end.
@@ -145,10 +146,17 @@ VER=$(APPIMAGE_EXTRACT_AND_RUN=1 $LIVE --version 2>&1 | tail -1)
 echo "new file reports: $VER"
 echo "$VER" | grep -q "1.0.1" && ok "new AppImage runs and reports 1.0.1" || bad "new file version"
 
-echo "== 4b. legacy release with a .sha256 asset and no notes hash is accepted"
+echo "== 4b. legacy release with a .sha256 asset and no notes hash: check and install"
 cp $T/server/latest-legacy.json $T/server/latest.json
 OUT=$($DRV --update-check 2>&1); echo "$OUT" | tail -1
 echo "$OUT" | grep -q "Update available: v1.0.1" && ok "legacy .sha256 asset release still accepted" || bad "legacy .sha256 release"
+mkdir -p $T/live3
+LIVE3=$T/live3/synapsis-1.0.0-x86_64.AppImage
+cp $APP/synapsis-1.0.0-x86_64.AppImage $LIVE3
+OUT=$(APPIMAGE=$LIVE3 timeout 60 $DRV --update-install 2>&1); echo "$OUT" | tail -1
+sleep 2
+NOW3=$(sha256sum $LIVE3 | awk '{print $1}')
+if [ "$NOW3" = "$NEWSHA" ] && [ -x "$LIVE3" ] && [ ! -e "$LIVE3.old" ] && echo "$OUT" | grep -q "SHA-256 verified ($NEWSHA)"; then ok "legacy .sha256 asset install verified from the asset, swapped, backup removed"; else bad "legacy .sha256 install"; fi
 cp $T/latest.keep $T/server/latest.json
 
 echo "== 5. APPIMAGE unset and read-only folder"
