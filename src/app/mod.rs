@@ -1053,8 +1053,13 @@ impl SynapsisApp {
     /// FFmpeg usable by the clip features right now: the data folder copy, the app folder,
     /// the process PATH, or the path the last check found on the saved user/machine PATH.
     pub fn ffmpeg_path(&self) -> Option<PathBuf> {
-        crate::clipper::find_ffmpeg_in(&self.store.dir)
-            .or_else(|| self.ffmpeg_resolved.as_ref().filter(|p| p.is_file()).cloned())
+        let found = crate::clipper::find_ffmpeg_in(&self.store.dir)
+            .or_else(|| self.ffmpeg_resolved.as_ref().filter(|p| p.is_file()).cloned());
+        // Share one resolved binary with every clip helper that asks `clipper::find_ffmpeg()`
+        // (microphone probe, capture backend probe), so an installed or PATH-added FFmpeg is
+        // used at once by the buffer and recordings too.
+        crate::clipper::set_resolved_ffmpeg(found.clone());
+        found
     }
 
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, saved_window: Option<WindowState>) -> Self {

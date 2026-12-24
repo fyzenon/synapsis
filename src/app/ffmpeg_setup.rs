@@ -5,12 +5,15 @@
 //! `SYNAPSIS_FFMPEG` variable, the development tools folder); the check also accepts ffmpeg
 //! on PATH and in the data folder `<data>/ffmpeg/ffmpeg.exe`.
 //!
-//! On start, if the check has not passed before and ffmpeg is missing, a modal blocks the
-//! app. The user can add ffmpeg to PATH by hand and click Continue, or click Download and
-//! install FFmpeg: the latest official Windows essentials build (gyan.dev) is downloaded,
-//! ffmpeg.exe and ffprobe.exe are stored in `<data>/ffmpeg`, and that folder is added to
-//! PATH. Then the check runs again. When it passes, the result is saved and the modal never
-//! shows again on this data folder. Windows only; other platforms skip the check.
+//! On the first start (saved key `ffmpeg_first_run_done` is false) and when ffmpeg is
+//! missing, a modal blocks the app. The user can add ffmpeg to PATH by hand and click
+//! Continue, click Download and install FFmpeg (the latest official Windows essentials
+//! build from gyan.dev is downloaded, ffmpeg.exe and ffprobe.exe are stored in
+//! `<data>/ffmpeg`, and that folder is added to PATH and announced with WM_SETTINGCHANGE),
+//! or click Skip (the app opens with every FFmpeg feature off and marked). Then the check
+//! runs again. When it passes, the result is saved and the modal never opens by itself
+//! again. The Clips and Global Shortcuts tabs have a button that opens it again; that
+//! reopened window has a Close button. Windows only; other platforms skip the check.
 
 use eframe::egui::{self, Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Vec2};
 
@@ -114,8 +117,9 @@ fn recheck(app: &mut SynapsisApp) -> bool {
 }
 
 /// Call every frame while the modal is open. Draws a full-window blocking panel (the normal
-/// app behind it is not drawn or interactive), polls the download thread and handles the two
-/// choices. There is no close button: the app behind stays blocked until the check passes.
+/// app behind it is not drawn or interactive), polls the download thread and handles the
+/// choices: Continue, Download and install FFmpeg, and Skip (first run) or Close (reopened
+/// window). On the first run there is no way out that leaves the app blocked.
 pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
     // Poll the download thread.
     let mut finished: Option<Result<String, String>> = None;
@@ -252,16 +256,12 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
             false
         };
         if still_missing {
-            let data_dir2 = data_dir.clone();
             if let Some(m) = app.ffmpeg_modal.as_mut() {
-                let found = crate::clipper::find_ffmpeg_fresh(&data_dir2);
-                m.status = match found {
-                    Some(p) => format!("FFmpeg exists at {} but the check did not accept it.", p.display()),
-                    None => format!(
-                        "Still not found. Looked on PATH (user and machine), in the ffmpeg folder next to the app, in the data folder {} and in the development tools folder; none has ffmpeg.exe. Add ffmpeg.exe to a folder on PATH or use Download and install FFmpeg, then click Continue.",
-                        data_dir2.join("ffmpeg").display()
-                    ),
-                };
+                // recheck() just found nothing with the same lookup.
+                m.status = format!(
+                    "Still not found. Looked on PATH (user and machine), in the ffmpeg folder next to the app, in the data folder {} and in the development tools folder; none has ffmpeg.exe. Add ffmpeg.exe to a folder on PATH or use Download and install FFmpeg, then click Continue.",
+                    data_dir.join("ffmpeg").display()
+                );
             }
             app.engine.log(LogLevel::Warn, "FFmpeg check: still not found after Continue.");
         }
@@ -311,12 +311,6 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
     if app.ffmpeg_modal.as_ref().map(|m| m.rx.is_some()).unwrap_or(false) {
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
     }
-}
-
-/// True when the modal is open (used by tests and callers).
-#[allow(dead_code)]
-pub fn modal_open(app: &SynapsisApp) -> bool {
-    app.ffmpeg_modal.is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -454,15 +448,9 @@ pub fn add_to_user_path(dir: &std::path::Path) -> Result<bool, String> {
                 current = String::from_utf16_lossy(&buf[..n]);
             }
         }
-        let norm = |s: &str| s.trim().trim_end_matches('\\').replace('/', "\\").to_ascii_lowercase();
-        let want = norm(&dir_s);
-        let present = current.split(';').any(|e| norm(e) == want);
+        let present = crate::clipper::append_path_entry(&current, &dir_s).is_none();
         if !present {
-            let mut new_path = current.trim_end_matches(';').to_string();
-            if !new_path.is_empty() {
-                new_path.push(';');
-            }
-            new_path.push_str(&dir_s);
+            let Some(new_path) = crate::clipper::append_path_entry(&current, &dir_s) else { unreachable!() };
             let wide: Vec<u16> = new_path.encode_utf16().chain(std::iter::once(0)).collect();
             let out_ty = if ty == REG_EXPAND_SZ { REG_EXPAND_SZ } else { REG_SZ };
             let data = &wide[..wide.len() - 1];
@@ -473,7 +461,31 @@ pub fn add_to_user_path(dir: &std::path::Path) -> Result<bool, String> {
             }
         }
         RegCloseKey(key);
+        if !present {
+            broadcast_environment_change();
+        }
         Ok(!present)
+    }
+}
+
+/// Tell Explorer, new shells and other top-level windows that the environment changed, so the
+/// new PATH is visible without a sign-out. Running programs keep their own PATH until they
+/// restart. Best effort; waits at most 5 s for each window.
+#[cfg(windows)]
+fn broadcast_environment_change() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
+    let env: Vec<u16> = "Environment".encode_utf16().chain(std::iter::once(0)).collect();
+    let mut result: usize = 0;
+    unsafe {
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            env.as_ptr() as isize,
+            SMTO_ABORTIFHUNG,
+            5000,
+            &mut result,
+        );
     }
 }
 
@@ -501,7 +513,7 @@ fn add_to_machine_path_elevated(dir: &std::path::Path) -> Result<(), String> {
     // The elevated PowerShell writes the machine PATH right away; give it a moment.
     for _ in 0..20 {
         std::thread::sleep(std::time::Duration::from_millis(250));
-        if crate::clipper::path_contains(crate::clipper::machine_path_dirs(), dir) {
+        if crate::clipper::path_contains(&crate::clipper::machine_path_dirs(), dir) {
             return Ok(());
         }
     }
@@ -534,6 +546,24 @@ mod tests {
         let (modal, passed_now) = initial_check(std::path::Path::new("C:\\nonexistent-synapsis-dir"), &mut data);
         assert!(modal.is_none());
         assert!(!passed_now);
+    }
+
+    #[test]
+    fn path_entry_is_appended_once() {
+        let out = crate::clipper::append_path_entry("C:\\A;C:\\B\\", "C:\\Data\\ffmpeg").unwrap();
+        assert_eq!(out, "C:\\A;C:\\B\\;C:\\Data\\ffmpeg");
+        // Same folder again (case and slash differences) is not added twice.
+        assert!(crate::clipper::append_path_entry(&out, "c:/data/FFMPEG/").is_none());
+        assert_eq!(crate::clipper::append_path_entry("", "C:\\X").unwrap(), "C:\\X");
+    }
+
+    #[test]
+    fn env_vars_in_path_entries_are_expanded() {
+        let e = crate::clipper::expand_env_vars("C:\\A;%SystemRoot%\\system32");
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "%SystemRoot%".into());
+        assert!(e.contains("C:\\A"));
+        assert!(e.contains(&format!("{root}\\system32")) || e.contains("%SystemRoot%"));
+        assert_eq!(crate::clipper::expand_env_vars("no vars here"), "no vars here");
     }
 
     #[test]

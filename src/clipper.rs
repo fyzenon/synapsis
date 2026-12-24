@@ -485,16 +485,53 @@ pub(crate) fn machine_path_dirs() -> Vec<PathBuf> {
 
 /// True when `dirs` lists `dir` (case-insensitive, trailing separators ignored).
 #[allow(dead_code)]
-pub(crate) fn path_contains(dirs: Vec<PathBuf>, dir: &Path) -> bool {
+pub(crate) fn path_contains(dirs: &[PathBuf], dir: &Path) -> bool {
     let norm = |p: &Path| p.to_string_lossy().trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_ascii_lowercase();
     let want = norm(dir);
     dirs.iter().any(|d| norm(d) == want)
 }
 
-/// Find the bundled ffmpeg next to the exe (dist/ffmpeg/ffmpeg.exe), the development tools
-/// folder, the SYNAPSIS_FFMPEG variable, or on PATH (process PATH). Cheap: no registry reads,
-/// so it is safe to call every frame.
+/// FFmpeg path found by the app's own check (data folder copy, or a PATH entry found in the
+/// saved user/machine PATH). `find_ffmpeg()` returns it first, so every clip helper
+/// (microphone probe, capture probe, buffer, recording, thumbnails) uses one binary.
+static RESOLVED_FFMPEG: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Remember (or clear) the FFmpeg path the app check found.
+pub fn set_resolved_ffmpeg(path: Option<PathBuf>) {
+    if let Ok(mut g) = RESOLVED_FFMPEG.lock() {
+        *g = path;
+    }
+}
+
+fn resolved_ffmpeg() -> Option<PathBuf> {
+    RESOLVED_FFMPEG.lock().ok().and_then(|g| g.clone()).filter(|p| p.is_file())
+}
+
+/// Append `dir` to a PATH value unless an equal entry is already there (case-insensitive,
+/// trailing separators ignored). Returns None when the entry is already present.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn append_path_entry(current: &str, dir: &str) -> Option<String> {
+    let norm = |s: &str| s.trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_ascii_lowercase();
+    let want = norm(dir);
+    if current.split(';').any(|e| norm(e) == want) {
+        return None;
+    }
+    let mut new_path = current.trim_end_matches(';').to_string();
+    if !new_path.is_empty() {
+        new_path.push(';');
+    }
+    new_path.push_str(dir);
+    Some(new_path)
+}
+
+/// Find FFmpeg: the resolved path from the app check first, then the data folder is NOT
+/// checked here (use `find_ffmpeg_in`), the bundled copy next to the exe, the development
+/// tools folder, the SYNAPSIS_FFMPEG variable, or PATH (process PATH). Cheap: no registry
+/// reads, so it is safe to call every frame.
 pub fn find_ffmpeg() -> Option<PathBuf> {
+    if let Some(p) = resolved_ffmpeg() {
+        return Some(p);
+    }
     if let Ok(p) = std::env::var("SYNAPSIS_FFMPEG") {
         let pb = PathBuf::from(p);
         if pb.is_file() {
