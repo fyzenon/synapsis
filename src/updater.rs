@@ -3,12 +3,16 @@
 //! Security rules:
 //! - Release metadata comes only from https://api.github.com/repos/fyzenon/synapsis/releases/latest
 //! - Download URLs must be https://github.com/fyzenon/synapsis/releases/download/...
-//! - On Windows the release must include synapsis.exe and synapsis.exe.sha256 from the same
-//!   release. On Linux the release must include a `synapsis-*-x86_64.AppImage` asset and its
-//!   `.sha256`. A Windows build never looks at the AppImage; a Linux build never looks at the exe.
+//! - On Windows the release must include synapsis.exe from the same release. On Linux the
+//!   release must include a `synapsis-*-x86_64.AppImage` asset. A Windows build never looks at
+//!   the AppImage; a Linux build never looks at the exe.
+//! - Release files are only the binaries. The SHA-256 of each release file is printed at the
+//!   bottom of the release notes (for example "`synapsis.exe` SHA-256: `<64 hex>`"). The
+//!   GitHub asset digest and a legacy `.sha256` asset are fallbacks when a release has them;
+//!   a release with no checksum at all is refused.
 //! - The downloaded file must be the right kind (MZ on Windows, ELF on Linux) and its SHA-256
 //!   must match the release checksum. A mismatch is refused and the installed app stays unchanged.
-//! - The binaries are unsigned; the checksum asset is the integrity check, and no other source
+//! - The binaries are unsigned; the release checksum is the integrity check, and no other source
 //!   is used.
 //!
 //! Linux install flow: Synapsis downloads the new AppImage into the folder of the running
@@ -34,9 +38,9 @@ pub const RELEASES_PAGE: &str = "https://github.com/fyzenon/synapsis/releases";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssetKind {
-    /// Windows: synapsis.exe + synapsis.exe.sha256
+    /// Windows: synapsis.exe
     Exe,
-    /// Linux: synapsis-<version>-x86_64.AppImage + .sha256
+    /// Linux: synapsis-<version>-x86_64.AppImage
     AppImage,
 }
 
@@ -88,7 +92,11 @@ pub struct UpdateMsg {
 pub struct ReleaseInfo {
     pub tag: String,
     pub asset_url: String,
-    pub sha_url: String,
+    /// Legacy `.sha256` checksum asset, when the release has one.
+    pub sha_url: Option<String>,
+    /// Expected SHA-256 from the release notes (or the GitHub asset digest); empty when only
+    /// a legacy `.sha256` asset is available and it must be downloaded at install time.
+    pub expected_sha: String,
     pub asset_name: String,
     pub asset_size: u64,
     pub notes: String,
@@ -203,6 +211,44 @@ pub fn parse_sha_file(text: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// Parse the expected SHA-256 for a release file from the release notes. Release notes put
+/// the checksum of each release file at the bottom, for example:
+/// `synapsis.exe` SHA-256: `7c1b...` (14,382,080 bytes)
+/// The asset name must stand alone (so `synapsis.exe.sha256` does not match `synapsis.exe`),
+/// the line must name SHA-256 and the checksum must be 64 hex digits.
+pub fn parse_sha_from_notes(asset_name: &str, notes: &str) -> Option<String> {
+    if asset_name.is_empty() {
+        return None;
+    }
+    let boundary = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-';
+    for line in notes.lines() {
+        let mut from = 0usize;
+        while from < line.len() {
+            let Some(rel) = line[from..].find(asset_name) else { break };
+            let start = from + rel;
+            let end = start + asset_name.len();
+            let before_ok = line[..start].chars().next_back().map(|c| !boundary(c)).unwrap_or(true);
+            let after_ok = line[end..].chars().next().map(|c| !boundary(c)).unwrap_or(true);
+            if before_ok && after_ok {
+                let rest = &line[end..];
+                let lower = rest.to_ascii_lowercase();
+                let label = lower.find("sha-256").map(|i| (i, 7)).or_else(|| lower.find("sha256").map(|i| (i, 6)));
+                if let Some((i, n)) = label {
+                    let after_label = &rest[i + n..];
+                    let body = after_label.split_once(':').map(|(_, b)| b).unwrap_or(after_label);
+                    for tok in body.split(|c: char| !c.is_ascii_hexdigit()) {
+                        if tok.len() == 64 {
+                            return Some(tok.to_ascii_lowercase());
+                        }
+                    }
+                }
+            }
+            from = end.max(start + 1);
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -532,21 +578,24 @@ fn http_get(_url: &str) -> Result<Vec<u8>, String> {
 // Release lookup
 // ---------------------------------------------------------------------------
 
-/// Parse a GitHub release JSON for one asset kind. On Windows `synapsis.exe` and
-/// `synapsis.exe.sha256` are required. On Linux a `synapsis-*-x86_64.AppImage` and its
-/// `.sha256` are required; when the release has none, the error says so clearly.
+/// Parse a GitHub release JSON for one asset kind. On Windows `synapsis.exe` is required; on
+/// Linux a `synapsis-*-x86_64.AppImage` is required (when the release has none, the error
+/// says so clearly). The expected SHA-256 comes from the SHA-256 line at the bottom of the
+/// release notes, else the GitHub asset digest, else a legacy `.sha256` asset.
 pub fn parse_release_json_for(kind: AssetKind, body: &str) -> Result<ReleaseInfo, String> {
     let v: serde_json::Value = serde_json::from_str(body).map_err(|e| format!("Release JSON is not valid: {e}"))?;
     let tag = v.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
     if parse_version(&tag).is_none() {
         return Err("Latest release has no valid tag name.".into());
     }
-    let notes = v.get("body").and_then(|b| b.as_str()).unwrap_or("").chars().take(600).collect::<String>();
+    let full_body = v.get("body").and_then(|b| b.as_str()).unwrap_or("");
+    let notes = full_body.chars().take(600).collect::<String>();
     let assets = v.get("assets").and_then(|a| a.as_array()).ok_or_else(|| "Latest release has no assets.".to_string())?;
     let mut asset_url: Option<String> = None;
     let mut asset_name = String::new();
     let mut sha_url: Option<String> = None;
     let mut asset_size = 0u64;
+    let mut digest_sha = String::new();
     let mut names: Vec<String> = Vec::new();
     for a in assets {
         let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
@@ -559,6 +608,15 @@ pub fn parse_release_json_for(kind: AssetKind, body: &str) -> Result<ReleaseInfo
             asset_url = Some(url.to_string());
             asset_name = name.to_string();
             asset_size = a.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+            // GitHub's own asset digest is a fallback when the notes have no hash line.
+            if let Some(d) = a.get("digest").and_then(|d| d.as_str()) {
+                if let Some(hex) = d.strip_prefix("sha256:") {
+                    let hex = hex.trim().to_ascii_lowercase();
+                    if hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+                        digest_sha = hex;
+                    }
+                }
+            }
         } else if kind.sha_matches(name) && sha_url.is_none() {
             validate_asset_url(url)?;
             sha_url = Some(url.to_string());
@@ -574,19 +632,24 @@ pub fn parse_release_json_for(kind: AssetKind, body: &str) -> Result<ReleaseInfo
             ),
         });
     };
-    let Some(sha_url) = sha_url else {
+    // The SHA-256 line at the bottom of the release notes is the normal checksum source; the
+    // GitHub asset digest and a legacy `.sha256` asset are fallbacks.
+    let mut expected_sha = parse_sha_from_notes(&asset_name, full_body).unwrap_or_default();
+    if expected_sha.is_empty() {
+        expected_sha = digest_sha;
+    }
+    if expected_sha.is_empty() && sha_url.is_none() {
         return Err(format!(
-            "Release {tag} has no {} checksum asset for {asset_name}; unsigned update refused.",
-            asset_name
+            "Release {tag} has no SHA-256 checksum for {asset_name} in its release notes or as a .sha256 asset; unsigned update refused."
         ));
-    };
+    }
     if asset_size == 0 || asset_size > 400 * 1024 * 1024 {
         return Err(format!("Release {tag} asset size is not plausible ({asset_size} bytes)."));
     }
-    Ok(ReleaseInfo { tag, asset_url, sha_url, asset_name, asset_size, notes })
+    Ok(ReleaseInfo { tag, asset_url, sha_url, expected_sha, asset_name, asset_size, notes })
 }
 
-/// Platform release parse: exe + exe.sha256 on Windows, AppImage + AppImage.sha256 on Linux.
+/// Platform release parse: synapsis.exe on Windows, synapsis-*-x86_64.AppImage on Linux.
 pub fn parse_release_json(body: &str) -> Result<ReleaseInfo, String> {
     parse_release_json_for(AssetKind::for_this_os(), body)
 }
@@ -595,6 +658,25 @@ pub fn fetch_latest() -> Result<ReleaseInfo, String> {
     let body = http_get(RELEASE_API_URL).map_err(|e| format!("Could not check GitHub releases: {e}"))?;
     let text = String::from_utf8(body).map_err(|_| "Release response is not UTF-8.".to_string())?;
     parse_release_json(&text)
+}
+
+/// Expected SHA-256 for the downloaded release file: the release notes hash (or GitHub asset
+/// digest) when the release has one, else the legacy `.sha256` asset from the same release.
+fn expected_sha(rel: &ReleaseInfo) -> Result<String, String> {
+    let h = rel.expected_sha.trim().to_ascii_lowercase();
+    if h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(h);
+    }
+    let Some(url) = rel.sha_url.as_deref() else {
+        return Err(format!(
+            "Release {} has no SHA-256 checksum for {} in its release notes or as a .sha256 asset; unsigned update refused.",
+            rel.tag, rel.asset_name
+        ));
+    };
+    validate_asset_url(url)?;
+    let sha_body = http_get(url).map_err(|e| format!("Checksum download failed: {e}"))?;
+    let sha_text = String::from_utf8(sha_body).map_err(|_| "Checksum file is not UTF-8.".to_string())?;
+    parse_sha_file(&sha_text).ok_or_else(|| "Checksum file has no valid SHA-256 value.".to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -611,9 +693,7 @@ fn install_downloaded(rel: &ReleaseInfo) -> Result<(String, bool), String> {
     if &exe[..2] != b"MZ" {
         return Err("Downloaded file is not a Windows executable (missing MZ header).".into());
     }
-    let sha_body = http_get(&rel.sha_url).map_err(|e| format!("Checksum download failed: {e}"))?;
-    let sha_text = String::from_utf8(sha_body).map_err(|_| "Checksum file is not UTF-8.".to_string())?;
-    let expected = parse_sha_file(&sha_text).ok_or_else(|| "Checksum file has no valid SHA-256 value.".to_string())?;
+    let expected = expected_sha(rel)?;
     let actual = sha256_hex(&exe);
     if actual != expected {
         return Err(format!("SHA-256 mismatch: release says {expected}, downloaded file is {actual}. Update refused."));
@@ -693,7 +773,6 @@ fn install_downloaded(rel: &ReleaseInfo) -> Result<(String, bool), String> {
     use std::os::unix::process::CommandExt;
 
     validate_asset_url(&rel.asset_url)?;
-    validate_asset_url(&rel.sha_url)?;
     let target = appimage_target()?;
     let Some(dir) = target.parent().map(|p| p.to_path_buf()) else {
         return Err(format!("Cannot find the folder of the AppImage {}.", target.display()));
@@ -731,23 +810,13 @@ fn install_downloaded(rel: &ReleaseInfo) -> Result<(String, bool), String> {
         cleanup_tmp(&tmp);
         return Err("Downloaded file is not a Linux AppImage (missing ELF header). Update refused.".into());
     }
-    let sha_body = match http_get(&rel.sha_url) {
-        Ok(b) => b,
+    let expected = match expected_sha(rel) {
+        Ok(h) => h,
         Err(e) => {
             cleanup_tmp(&tmp);
-            return Err(format!("Checksum download failed: {e}. The installed AppImage was not changed."));
+            let e = e.trim_end_matches('.').to_string();
+            return Err(format!("{e}. The installed AppImage was not changed."));
         }
-    };
-    let sha_text = match String::from_utf8(sha_body) {
-        Ok(t) => t,
-        Err(_) => {
-            cleanup_tmp(&tmp);
-            return Err("Checksum file is not UTF-8. The installed AppImage was not changed.".into());
-        }
-    };
-    let Some(expected) = parse_sha_file(&sha_text) else {
-        cleanup_tmp(&tmp);
-        return Err("Checksum file has no valid SHA-256 value. The installed AppImage was not changed.".into());
     };
     let actual = sha256_hex(&bytes);
     if actual != expected {
@@ -924,9 +993,11 @@ mod tests {
         let rel = parse_release_json_for(AssetKind::Exe, ok).unwrap();
         assert_eq!(rel.tag, "v0.3.0");
         assert_eq!(rel.asset_name, "synapsis.exe");
+        assert_eq!(rel.sha_url.as_deref(), Some("https://github.com/fyzenon/synapsis/releases/download/v0.3.0/synapsis.exe.sha256"));
         let no_sha = r#"{"tag_name":"v0.3.0","assets":[
             {"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v0.3.0/synapsis.exe","size":1234567}]}"#;
-        assert!(parse_release_json_for(AssetKind::Exe, no_sha).is_err());
+        let err = parse_release_json_for(AssetKind::Exe, no_sha).unwrap_err();
+        assert!(err.contains("checksum") && err.contains("release notes"), "unexpected error: {err}");
     }
 
     #[test]
@@ -939,7 +1010,7 @@ mod tests {
         let rel = parse_release_json_for(AssetKind::AppImage, appimage).unwrap();
         assert_eq!(rel.asset_name, "synapsis-1.0.1-x86_64.AppImage");
         assert!(rel.asset_url.ends_with("/synapsis-1.0.1-x86_64.AppImage"));
-        assert!(rel.sha_url.ends_with("/synapsis-1.0.1-x86_64.AppImage.sha256"));
+        assert_eq!(rel.sha_url.as_deref(), Some("https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage.sha256"));
         // The Windows asset alone is not enough for Linux.
         let exe_only = r#"{"tag_name":"v1.0.1","assets":[
             {"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe","size":14382080},
@@ -951,7 +1022,52 @@ mod tests {
         // A missing AppImage checksum is refused.
         let no_sha = r#"{"tag_name":"v1.0.1","assets":[
             {"name":"synapsis-1.0.1-x86_64.AppImage","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage","size":6000000}]}"#;
-        assert!(parse_release_json_for(AssetKind::AppImage, no_sha).unwrap_err().contains("checksum"));
+        let err = parse_release_json_for(AssetKind::AppImage, no_sha).unwrap_err();
+        assert!(err.contains("checksum") && err.contains("release notes"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn release_notes_hash_is_enough_without_sha_asset() {
+        let h_exe = "a".repeat(64);
+        let h_app = "b".repeat(64);
+        let json = format!(
+            r#"{{"tag_name":"v1.0.1","body":"Synapsis v1.0.1.\n\n- change\n\n`synapsis.exe` SHA-256: `{h_exe}` (14382080 bytes)\n`synapsis-1.0.1-x86_64.AppImage` SHA-256: `{h_app}` (6497472 bytes)","assets":[
+            {{"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe","size":14382080}},
+            {{"name":"synapsis-1.0.1-x86_64.AppImage","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage","size":6497472}}]}}"#
+        );
+        let exe = parse_release_json_for(AssetKind::Exe, &json).unwrap();
+        assert_eq!(exe.expected_sha, h_exe);
+        assert!(exe.sha_url.is_none());
+        assert_eq!(exe.asset_size, 14382080);
+        let app = parse_release_json_for(AssetKind::AppImage, &json).unwrap();
+        assert_eq!(app.expected_sha, h_app);
+        assert!(app.sha_url.is_none());
+        assert_eq!(app.asset_size, 6497472);
+    }
+
+    #[test]
+    fn sha_from_notes_matches_only_the_exact_asset_line() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let notes = format!(
+            "Release notes\n\n`synapsis.exe.sha256` is mentioned here with synapsis.exe but has no hash.\n`synapsis.exe` SHA-256: `{a}` (14,382,080 bytes)\n`synapsis-1.0.1-x86_64.AppImage` sha256: {b} (6,497,472 bytes)\n"
+        );
+        assert_eq!(parse_sha_from_notes("synapsis.exe", &notes), Some(a.clone()));
+        assert_eq!(parse_sha_from_notes("synapsis-1.0.1-x86_64.AppImage", &notes), Some(b.clone()));
+        assert_eq!(parse_sha_from_notes("synapsis-1.0.0-x86_64.AppImage", &notes), None);
+        assert_eq!(parse_sha_from_notes("synapsis.exe", "no hashes here"), None);
+        assert_eq!(parse_sha_from_notes("synapsis.exe", "`synapsis.exe` SHA-256: `abc`"), None);
+    }
+
+    #[test]
+    fn asset_digest_is_a_fallback_when_notes_have_no_hash() {
+        let h = "c".repeat(64);
+        let json = format!(
+            r#"{{"tag_name":"v1.0.1","body":"notes only","assets":[{{"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe","size":14382080,"digest":"sha256:{h}"}}]}}"#
+        );
+        let rel = parse_release_json_for(AssetKind::Exe, &json).unwrap();
+        assert_eq!(rel.expected_sha, h);
+        assert!(rel.sha_url.is_none());
     }
 
     #[test]

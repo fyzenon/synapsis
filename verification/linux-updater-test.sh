@@ -3,9 +3,12 @@
 # It serves a fake GitHub release over HTTPS with a local CA, then proves:
 #   1. --update-check finds the newer tag (v1.0.1)
 #   2. a release without an AppImage asset is refused with a clear message
-#   3. a bad SHA-256 is refused and the installed AppImage is unchanged
-#   4. a good SHA-256 replaces the running AppImage, keeps the executable bit, keeps a backup
-#      during the swap, the helper removes the backup and the new file runs (reports 1.0.1)
+#   2b. a release with no checksum in the notes (and no .sha256 asset) is refused
+#   3. a bad SHA-256 in the release notes is refused and the installed AppImage is unchanged
+#   4. a good SHA-256 in the release notes of a release that has only the two binaries replaces
+#      the running AppImage, keeps the executable bit, keeps a backup during the swap, the
+#      helper removes the backup and the new file runs (reports 1.0.1)
+#   4b. a legacy release with a .sha256 asset and no notes hash is still accepted
 #   5. APPIMAGE unset and a read-only folder (run as nobody) give plain manual instructions
 #   6. APPIMAGE_EXTRACT_AND_RUN=1 is handled safely
 # The original /etc/hosts and CA store are restored at the end.
@@ -15,8 +18,10 @@ SRC=/root/syn-src
 APP=/root/syn-appimage
 BIN=$SRC/target/release/synapsis
 (cd $SRC && /root/.cargo/bin/cargo build --release --offline > /tmp/upd-build0.log 2>&1) || { echo "BASE BUILD FAILED"; tail -5 /tmp/upd-build0.log; exit 1; }
+mkdir -p /root/syn-verify
 DRV=/root/syn-verify/synapsis-1.0.0-drv
-cp $BIN $DRV; chmod 755 $DRV
+cp $BIN $DRV || { echo "DRIVER COPY FAILED"; exit 1; }
+chmod 755 $DRV
 echo "== build a v1.0.1 test AppImage"
 sed -i 's/^version = "1.0.0"/version = "1.0.1"/' $SRC/Cargo.toml
 (cd $SRC && /root/.cargo/bin/cargo build --release --offline > /tmp/upd-build.log 2>&1) || { echo "BUILD FAILED"; tail -5 /tmp/upd-build.log; exit 1; }
@@ -30,21 +35,30 @@ cat $APP/runtime-x86_64 $T/test.squashfs > $T/server/fyzenon/synapsis/releases/d
 cp $DRV $BIN   # keep the v1.0.0 binary for the other Linux tests
 NEW=$T/server/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage
 NEWSHA=$(sha256sum $NEW | awk '{print $1}')
-echo "$NEWSHA  synapsis-1.0.1-x86_64.AppImage" > $T/server/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage.sha256
+NEWSIZE=$(stat -c%s $NEW)
 printf 'MZfakeexe' > $T/server/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe
-printf 'exe-sha' > $T/server/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe.sha256
+EXESHA=$(sha256sum $T/server/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe | awk '{print $1}')
 BASE=https://github.com/fyzenon/synapsis/releases/download/v1.0.1
+# Release files are only the two binaries; the SHA-256 hashes are at the bottom of the notes.
+BODY="test release\n\n\`synapsis.exe\` SHA-256: \`$EXESHA\` (14382080 bytes)\n\`synapsis-1.0.1-x86_64.AppImage\` SHA-256: \`$NEWSHA\` ($NEWSIZE bytes)"
 cat > $T/server/latest.json <<EOF
-{"tag_name":"v1.0.1","body":"test release","assets":[
+{"tag_name":"v1.0.1","body":"$BODY","assets":[
  {"name":"synapsis.exe","browser_download_url":"$BASE/synapsis.exe","size":14382080},
- {"name":"synapsis.exe.sha256","browser_download_url":"$BASE/synapsis.exe.sha256","size":80},
- {"name":"synapsis-1.0.1-x86_64.AppImage","browser_download_url":"$BASE/synapsis-1.0.1-x86_64.AppImage","size":$(stat -c%s $NEW)},
- {"name":"synapsis-1.0.1-x86_64.AppImage.sha256","browser_download_url":"$BASE/synapsis-1.0.1-x86_64.AppImage.sha256","size":90}]}
+ {"name":"synapsis-1.0.1-x86_64.AppImage","browser_download_url":"$BASE/synapsis-1.0.1-x86_64.AppImage","size":$NEWSIZE}]}
 EOF
 cat > $T/server/latest-winonly.json <<EOF
-{"tag_name":"v1.0.1","body":"windows only","assets":[
- {"name":"synapsis.exe","browser_download_url":"$BASE/synapsis.exe","size":14382080},
- {"name":"synapsis.exe.sha256","browser_download_url":"$BASE/synapsis.exe.sha256","size":80}]}
+{"tag_name":"v1.0.1","body":"windows only\n\n\`synapsis.exe\` SHA-256: \`$EXESHA\` (14382080 bytes)","assets":[
+ {"name":"synapsis.exe","browser_download_url":"$BASE/synapsis.exe","size":14382080}]}
+EOF
+cat > $T/server/latest-nohash.json <<EOF
+{"tag_name":"v1.0.1","body":"no checksum here","assets":[
+ {"name":"synapsis-1.0.1-x86_64.AppImage","browser_download_url":"$BASE/synapsis-1.0.1-x86_64.AppImage","size":$NEWSIZE}]}
+EOF
+printf '%s  synapsis-1.0.1-x86_64.AppImage\n' "$NEWSHA" > $T/server/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage.sha256
+cat > $T/server/latest-legacy.json <<EOF
+{"tag_name":"v1.0.1","body":"legacy release with a .sha256 asset","assets":[
+ {"name":"synapsis-1.0.1-x86_64.AppImage","browser_download_url":"$BASE/synapsis-1.0.1-x86_64.AppImage","size":$NEWSIZE},
+ {"name":"synapsis-1.0.1-x86_64.AppImage.sha256","browser_download_url":"$BASE/synapsis-1.0.1-x86_64.AppImage.sha256","size":90}]}
 EOF
 echo "new asset: $(stat -c%s $NEW) bytes sha256 $NEWSHA"
 echo "driver: $($DRV --version)"
@@ -103,28 +117,39 @@ OUT=$($DRV --update-check 2>&1); echo "$OUT" | tail -1
 echo "$OUT" | grep -q "no Linux AppImage asset" && ok "missing AppImage asset reported clearly" || bad "missing AppImage message"
 cp $T/latest.keep $T/server/latest.json
 
-echo "== 3. bad SHA is refused and the file is unchanged"
+echo "== 2b. release with no checksum (no notes hash, no .sha256 asset) is refused"
+cp $T/server/latest-nohash.json $T/server/latest.json
+OUT=$($DRV --update-check 2>&1); echo "$OUT" | tail -1
+echo "$OUT" | grep -q "no SHA-256 checksum" && echo "$OUT" | grep -q "release notes" && ok "missing checksum in release notes reported clearly" || bad "missing checksum message"
+cp $T/latest.keep $T/server/latest.json
+
+echo "== 3. bad SHA-256 in the release notes is refused and the file is unchanged"
 LIVE=$T/live/synapsis-1.0.0-x86_64.AppImage
 cp $APP/synapsis-1.0.0-x86_64.AppImage $LIVE
 BEFORE=$(sha256sum $LIVE | awk '{print $1}')
-SHAFILE=$T/server/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage.sha256
-cp $SHAFILE $T/sha.keep
-printf '%064d  synapsis-1.0.1-x86_64.AppImage\n' 0 > $SHAFILE
+cp $T/server/latest.json $T/latest.hashkeep
+sed -i "s/$NEWSHA/0000000000000000000000000000000000000000000000000000000000000000/" $T/server/latest.json
 OUT=$(APPIMAGE=$LIVE timeout 60 $DRV --update-install 2>&1); echo "$OUT" | tail -1
 AFTER=$(sha256sum $LIVE | awk '{print $1}')
 if echo "$OUT" | grep -q "SHA-256 mismatch" && [ "$BEFORE" = "$AFTER" ] && [ ! -e "$LIVE.old" ]; then ok "SHA-256 mismatch refused, installed AppImage unchanged"; else bad "bad SHA refusal"; fi
+cp $T/latest.hashkeep $T/server/latest.json
 
-echo "== 4. good SHA: swap, executable bit, backup removed, new file runs"
-cp $T/sha.keep $SHAFILE
+echo "== 4. good SHA in release notes (no .sha256 asset): swap, executable bit, backup removed, new file runs"
 OUT=$(APPIMAGE=$LIVE timeout 60 $DRV --update-install 2>&1); echo "$OUT" | tail -1
 sleep 2
 NOW=$(sha256sum $LIVE | awk '{print $1}')
-[ "$NOW" = "$NEWSHA" ] && ok "installed AppImage replaced with the verified download" || bad "swap sha ($NOW != $NEWSHA)"
+[ "$NOW" = "$NEWSHA" ] && ok "installed AppImage replaced with the download verified from the release notes hash" || bad "swap sha ($NOW != $NEWSHA)"
 [ -x "$LIVE" ] && ok "executable bit kept on the replaced AppImage" || bad "executable bit"
 [ ! -e "$LIVE.old" ] && ok "backup removed by the restart helper after the swap" || bad "backup left behind"
 VER=$(APPIMAGE_EXTRACT_AND_RUN=1 $LIVE --version 2>&1 | tail -1)
 echo "new file reports: $VER"
 echo "$VER" | grep -q "1.0.1" && ok "new AppImage runs and reports 1.0.1" || bad "new file version"
+
+echo "== 4b. legacy release with a .sha256 asset and no notes hash is accepted"
+cp $T/server/latest-legacy.json $T/server/latest.json
+OUT=$($DRV --update-check 2>&1); echo "$OUT" | tail -1
+echo "$OUT" | grep -q "Update available: v1.0.1" && ok "legacy .sha256 asset release still accepted" || bad "legacy .sha256 release"
+cp $T/latest.keep $T/server/latest.json
 
 echo "== 5. APPIMAGE unset and read-only folder"
 OUT=$(env -u APPIMAGE timeout 60 $DRV --update-install 2>&1); echo "$OUT" | tail -1
