@@ -13,6 +13,24 @@ use super::SynapsisApp;
 use crate::driver::LogLevel;
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
+    if !cfg!(windows) {
+        // The Razer Chroma SDK exists for Windows only. On Linux no third-party app can take
+        // Chroma SDK control of the lighting, so this page shows the fact and no controls.
+        page_header(
+            ui,
+            "Chroma",
+            "Apps",
+            "Chroma SDK apps and lighting takeover exist on Windows only.",
+            |_ui| {},
+        );
+        ui.add_space(8.0);
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "CHROMA SDK NOT AVAILABLE ON LINUX", "The Razer Chroma SDK is a Windows library and has no Linux build, so no app can take Chroma SDK control of the lighting here.");
+            ui.label(body("Synapsis keeps lighting control on Linux; there is no App Priority takeover to pause or resume and no scan runs. The Chroma Effects, Studio and Visualizer pages work with the real Linux HID devices."));
+        });
+        return;
+    }
     page_header(
         ui,
         "Chroma",

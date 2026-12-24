@@ -17,6 +17,10 @@ fn chroma_sdk_probe() -> &'static Vec<(String, bool, String)> {
     static PROBE: std::sync::OnceLock<Vec<(String, bool, String)>> = std::sync::OnceLock::new();
     PROBE.get_or_init(|| {
         let mut out: Vec<(String, bool, String)> = Vec::new();
+        if !cfg!(windows) {
+            // The Chroma SDK and Chroma Connect SDK are Windows libraries only.
+            return out;
+        }
         for (label, p) in [
             ("Chroma SDK DLL", chroma_bridge::SDK_DLL_X64),
             ("Chroma Connect SDK DLL", chroma_bridge::BROADCAST_DLL_X64),
@@ -253,6 +257,25 @@ fn rgb_color(rgb: [u8; 3]) -> Color32 {
 }
 
 pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
+    if !cfg!(windows) {
+        // Wallpaper Engine has no Linux build and the Razer Chroma SDK / Chroma Connect SDK are
+        // Windows libraries. On Linux there is no Chroma SDK takeover handling, so this page
+        // shows the fact and no controls.
+        page_header(
+            ui,
+            "Chroma",
+            "Connect",
+            "Chroma Connect, the Chroma SDK and Wallpaper Engine lighting takeover exist on Windows only.",
+            |_ui| {},
+        );
+        ui.add_space(8.0);
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "NOT AVAILABLE ON LINUX", "Wallpaper Engine does not support Linux, and the Razer Chroma SDK and Chroma Connect SDK are Windows libraries, so this build has no Wallpaper Engine section and no Chroma SDK takeover handling.");
+            ui.label(body("Synapsis keeps lighting control on Linux; the Chroma Effects, Studio and Visualizer pages and the Kraken V4 HID lighting work normally."));
+        });
+        return;
+    }
     page_header(
         ui,
         "Chroma",

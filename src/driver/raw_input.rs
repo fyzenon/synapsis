@@ -293,7 +293,39 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::Sink;
+
+    /// Linux raw input listener: the shared read-only evdev monitor feeds this sink with
+    /// PS/2 scan-code keys and mouse buttons. The listener never grabs the devices.
+    pub struct Listener {
+        running: bool,
+    }
+
+    impl Listener {
+        pub fn start(sink: Sink) -> Result<Self, String> {
+            crate::driver::platform::start_input_monitor_checked()?;
+            crate::driver::platform::set_raw_input_sink(Some(sink));
+            Ok(Self { running: true })
+        }
+        pub fn is_running(&self) -> bool {
+            self.running && crate::driver::platform::raw_input_sink_active()
+        }
+        pub fn stop(&mut self) {
+            self.running = false;
+            crate::driver::platform::set_raw_input_sink(None);
+        }
+    }
+
+    impl Drop for Listener {
+        fn drop(&mut self) {
+            self.stop();
+        }
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 mod imp {
     use super::Sink;
 

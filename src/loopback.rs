@@ -334,10 +334,125 @@ fn capture_thread(ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, stop: Arc<
     }
 }
 
-#[cfg(not(windows))]
+/// Linux: capture the default PulseAudio/PipeWire sink monitor with ffmpeg (`-f pulse`).
+/// The PCM is 48 kHz stereo s16le; the same RAM ring and WAV writer are used as on Windows.
+#[cfg(target_os = "linux")]
+fn capture_thread(ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, stop: Arc<AtomicBool>, ring_secs: usize) {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    fn set_error(info: &Arc<Mutex<LoopInfo>>, msg: String) {
+        if let Ok(mut i) = info.lock() {
+            i.error = Some(msg);
+        }
+    }
+
+    fn pactl(args: &[&str]) -> Option<String> {
+        let out = Command::new("pactl").args(args).stdin(Stdio::null()).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    let Some(ffmpeg) = crate::clipper::find_ffmpeg() else {
+        set_error(&info, "Game sound loopback needs FFmpeg; set up FFmpeg on the Clips tab first.".into());
+        return;
+    };
+    let Some(sources) = pactl(&["list", "short", "sources"]) else {
+        set_error(&info, "PulseAudio/PipeWire is not reachable (pactl list short sources failed).".into());
+        return;
+    };
+    let mut monitor: Option<String> = None;
+    if let Some(sink) = pactl(&["get-default-sink"]) {
+        let want = format!("{sink}.monitor");
+        if sources.lines().any(|l| l.split_whitespace().nth(1) == Some(want.as_str())) {
+            monitor = Some(want);
+        }
+    }
+    if monitor.is_none() {
+        monitor = sources
+            .lines()
+            .filter_map(|l| l.split_whitespace().nth(1))
+            .find(|n| n.ends_with(".monitor"))
+            .map(|s| s.to_string());
+    }
+    let Some(monitor) = monitor else {
+        set_error(&info, "No PulseAudio/PipeWire monitor source was found (is a playback device available?).".into());
+        return;
+    };
+    {
+        let mut i = match info.lock() {
+            Ok(i) => i,
+            Err(_) => return,
+        };
+        i.rate = 48000;
+        i.channels = 2;
+        i.bits = 16;
+        i.float = false;
+        i.block_align = 4;
+        i.endpoint = format!("PulseAudio/PipeWire monitor {monitor} (ffmpeg -f pulse)");
+        i.error = None;
+    }
+    let cap = 48000usize * 4 * ring_secs.max(1);
+    if let Ok(mut r) = ring.lock() {
+        r.cap = cap;
+        r.data = VecDeque::with_capacity(cap.min(64 * 1024 * 1024));
+    }
+    let mut child = match Command::new(&ffmpeg)
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-f", "pulse", "-i", &monitor, "-f", "s16le", "-ac", "2", "-ar", "48000", "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            set_error(&info, format!("ffmpeg did not start for the game sound loopback: {e}."));
+            return;
+        }
+    };
+    let mut stdout = match child.stdout.take() {
+        Some(s) => s,
+        None => {
+            set_error(&info, "ffmpeg has no stdout pipe for the loopback.".into());
+            return;
+        }
+    };
+    let mut buf = vec![0u8; 32 * 1024];
+    let mut got_audio = false;
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        match stdout.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                got_audio = true;
+                if let Ok(mut r) = ring.lock() {
+                    let len = r.data.len();
+                    if len + n > r.cap {
+                        let drop_n = len + n - r.cap;
+                        r.data.drain(..drop_n);
+                    }
+                    r.data.extend(&buf[..n]);
+                    r.total += n as u64;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    if !got_audio && !stop.load(Ordering::SeqCst) {
+        set_error(&info, format!("ffmpeg could not record the PulseAudio/PipeWire monitor source '{monitor}'."));
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 fn capture_thread(_ring: Arc<Mutex<Ring>>, info: Arc<Mutex<LoopInfo>>, _stop: Arc<AtomicBool>, _ring_secs: usize) {
     if let Ok(mut i) = info.lock() {
-        i.error = Some("WASAPI loopback is only implemented on Windows.".into());
+        i.error = Some("Audio loopback is only implemented on Windows and Linux.".into());
     }
 }
 

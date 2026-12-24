@@ -1165,15 +1165,15 @@ impl SynapsisApp {
 
         let tray_rx = match crate::tray::spawn_tray(cc.egui_ctx.clone()) {
             Ok(rx) => {
-                engine.log(LogLevel::Info, "Tray: single icon added (left/double click restores, right click menu: Open Synapsis / Exit Synapsis).");
+                engine.log(LogLevel::Info, "Tray: single icon added (left click restores, menu: Open Synapsis / Check For Updates / Exit Synapsis).");
                 Some(rx)
             }
             Err(err) => {
-                engine.log(LogLevel::Warn, format!("Tray: icon could not start: {err}"));
+                engine.log(LogLevel::Warn, format!("Tray: icon could not start: {err}. The in-app menu bar offers Check For Updates and Exit Synapsis instead."));
                 None
             }
         };
-        let start_hidden_startup = std::env::var("SYNAPSIS_START_HIDDEN").ok().as_deref() == Some("1");
+        let start_hidden_startup = std::env::var("SYNAPSIS_START_HIDDEN").ok().as_deref() == Some("1") && tray_rx.is_some();
         if start_hidden_startup {
             engine.log(LogLevel::Info, "Tray: started hidden in the tray (window not shown; use the tray icon or a second launch to open).");
         }
@@ -2855,7 +2855,7 @@ impl SynapsisApp {
 
         // THX V3 single-setting writes: each control has its own setter and read-back, and the
         // THX device is initialized once per process (no reinitialization, no chime).
-        if driver::thx::thx_supported_pid(spec.pid) {
+        if driver::thx::thx_available() && driver::thx::thx_supported_pid(spec.pid) {
             use driver::thx::ThxSetting;
             let mut thx = |changed: bool, setting: ThxSetting, out: &mut Vec<Result<String, String>>| {
                 if changed {
@@ -3553,7 +3553,7 @@ impl SynapsisApp {
         // Windows playback and microphone volume/mute are never written here: Apply writes only
         // the HID/THX setting it is for. Only the volume slider and mute controls write Windows
         // endpoints (apply_windows_playback_levels / apply_windows_capture_levels).
-        parts.push("Windows playback and microphone volume/mute were not changed (only the volume and mute controls write Windows endpoints).".into());
+        parts.push(if cfg!(windows) { "Windows playback and microphone volume/mute were not changed (only the volume and mute controls write Windows endpoints)." } else { "Playback and microphone volume/mute were not changed (only the volume and mute controls write the PulseAudio/PipeWire endpoints)." }.into());
         Ok(format!("{}: {}", dev.spec.name, parts.join(" ")))
     }
 
@@ -3572,6 +3572,10 @@ impl SynapsisApp {
         parts: &mut Vec<String>,
     ) -> Result<(), String> {
         if !crate::driver::thx::thx_supported_pid(spec.pid) {
+            return Ok(());
+        }
+        if !crate::driver::thx::thx_available() {
+            parts.push("THX V3 audio processing needs the Windows THX library and is not available on Linux; the headset HID settings were applied without THX.".into());
             return Ok(());
         }
         let simulated = self.engine.safety.mode() == driver::EngineMode::Simulated;
@@ -4987,6 +4991,35 @@ impl SynapsisApp {
     /// Draws the window frame for the active design: where the navigation sits (top tabs, left
     /// sidebar or left rail), the title bars, the status bar and the page content.
     fn render_chrome(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "linux")]
+        if self.tray_rx.is_none() {
+            // Tray fallback: a menu bar with the same actions when no StatusNotifier host
+            // accepted the tray icon.
+            let mut check = false;
+            let mut exit = false;
+            egui::TopBottomPanel::top("linux_menu_fallback").show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Synapsis").strong().color(ink()));
+                    ui.add_space(12.0);
+                    if ui.button("Check For Updates").clicked() {
+                        check = true;
+                    }
+                    if ui.button("Exit Synapsis").clicked() {
+                        exit = true;
+                    }
+                });
+            });
+            if check {
+                self.engine.log(LogLevel::Info, "Menu bar: Check For Updates selected.");
+                self.start_update_check(true);
+            }
+            if exit {
+                self.engine.log(LogLevel::Info, "Menu bar: Exit Synapsis selected; closing window and exiting the process.");
+                self.clipper.stop_all();
+                self.allow_exit = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
         match chrome() {
             Chrome::Synapse => {
                 self.render_toolbar(ctx);
@@ -6123,6 +6156,13 @@ impl eframe::App for SynapsisApp {
         // never minimized. If the cloak call fails, the plain hide command is the fallback.
         // Minimizing a window with no taskbar button left a small title-bar frame at the
         // bottom-left corner above the taskbar, so this path never minimizes.
+        let tray_can_hide = cfg!(windows) || self.tray_rx.is_some();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit && !tray_can_hide {
+            // Linux without a StatusNotifier tray host: closing the window exits the app
+            // instead of hiding it where it could not be reopened.
+            self.clipper.stop_all();
+            self.allow_exit = true;
+        }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_exit {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !crate::tray::set_main_window_cloaked(true) {

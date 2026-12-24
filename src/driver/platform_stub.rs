@@ -167,6 +167,10 @@ pub fn live_transport_supported() -> bool {
     LIVE_TRANSPORT_SUPPORTED
 }
 
+pub fn hid_access_note() -> Option<String> {
+    None
+}
+
 /// Non-Windows stub: device-change watching is Windows only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceEvent {

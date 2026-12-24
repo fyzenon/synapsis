@@ -907,7 +907,11 @@ pub fn system_prefers_light() -> bool {
         };
         status == 0 && data != 0
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        crate::driver::platform::system_prefers_light()
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     {
         false
     }

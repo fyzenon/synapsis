@@ -161,7 +161,27 @@ fn now_local_stamp() -> String {
             st.year, st.month, st.day, st.hour, st.minute, st.second
         );
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        unsafe {
+            let t = libc::time(std::ptr::null_mut());
+            let mut tm: libc::tm = std::mem::zeroed();
+            if !libc::localtime_r(&t, &mut tm).is_null() {
+                return format!(
+                    "{:04}{:02}{:02}_{:02}{:02}{:02}",
+                    tm.tm_year + 1900,
+                    tm.tm_mon + 1,
+                    tm.tm_mday,
+                    tm.tm_hour,
+                    tm.tm_min,
+                    tm.tm_sec
+                );
+            }
+        }
+        let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        format!("{secs}")
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     {
         let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         format!("{secs}")
@@ -197,19 +217,28 @@ pub fn foreground_exe() -> Option<String> {
         let name = path.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
         if name.is_empty() { None } else { Some(name) }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        crate::driver::platform::foreground_process_name()
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     {
         None
     }
 }
 
-/// Key down right now (GetAsyncKeyState high bit).
+/// Key down right now (GetAsyncKeyState high bit on Windows; read-only evdev key state on
+/// Linux through the shared input monitor).
 pub fn key_down(vk: i32) -> bool {
     #[cfg(windows)]
     unsafe {
         (win::GetAsyncKeyState(vk) as u16 & 0x8000) != 0
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        crate::driver::platform::key_down(vk)
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     {
         let _ = vk;
         false
@@ -339,8 +368,7 @@ fn open_proc(pid: u32) -> usize {
     }
     #[cfg(not(windows))]
     {
-        let _ = pid;
-        0
+        pid as usize
     }
 }
 
@@ -359,7 +387,17 @@ fn proc_cpu_secs(handle: usize) -> Option<f64> {
         }
         Some(k.secs() + u.secs())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        // /proc/<pid>/stat: utime and stime are fields 14 and 15 (1-based), in clock ticks.
+        let stat = std::fs::read_to_string(format!("/proc/{handle}/stat")).ok()?;
+        let after = stat.rsplit_once(')')?.1;
+        let fields: Vec<&str> = after.split_whitespace().collect();
+        let utime: f64 = fields.get(11)?.parse().ok()?;
+        let stime: f64 = fields.get(12)?.parse().ok()?;
+        Some((utime + stime) / 100.0)
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     {
         let _ = handle;
         None
@@ -377,7 +415,26 @@ fn system_cpu_secs() -> Option<(f64, f64)> {
         }
         Some((idle.secs(), (kernel.secs() + user.secs())))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        // /proc/stat "cpu" line: user nice system idle iowait irq softirq steal ...
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        let line = stat.lines().next()?;
+        let vals: Vec<f64> = line
+            .split_whitespace()
+            .skip(1)
+            .take(8)
+            .filter_map(|v| v.parse::<f64>().ok())
+            .collect();
+        if vals.len() < 4 {
+            return None;
+        }
+        let idle_all = vals[3] + vals.get(4).copied().unwrap_or(0.0);
+        let total: f64 = vals.iter().sum();
+        let busy = (total - idle_all).max(0.0);
+        Some((idle_all / 100.0, busy / 100.0))
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     {
         None
     }
@@ -538,9 +595,13 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
             return Some(pb);
         }
     }
+    #[cfg(windows)]
+    const LOCAL_RELS: [&str; 3] = ["ffmpeg/ffmpeg.exe", "ffmpeg.exe", "tools/ffmpeg/ffmpeg.exe"];
+    #[cfg(not(windows))]
+    const LOCAL_RELS: [&str; 3] = ["ffmpeg/ffmpeg", "ffmpeg", "tools/ffmpeg/ffmpeg"];
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
     if let Some(dir) = exe_dir {
-        for rel in ["ffmpeg/ffmpeg.exe", "ffmpeg.exe", "tools/ffmpeg/ffmpeg.exe"] {
+        for rel in LOCAL_RELS {
             let p = dir.join(rel);
             if p.is_file() {
                 return Some(p);
@@ -548,7 +609,7 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
         }
     }
     // Development fallback: the project tools folder.
-    let dev = PathBuf::from("tools/ffmpeg/ffmpeg.exe");
+    let dev = PathBuf::from(LOCAL_RELS[2]);
     if dev.is_file() {
         return Some(dev);
     }
@@ -592,7 +653,11 @@ pub fn find_ffmpeg_fresh(data_dir: &Path) -> Option<PathBuf> {
 
 pub fn find_ffprobe(ffmpeg: &Path) -> Option<PathBuf> {
     let dir = ffmpeg.parent()?;
-    for rel in ["ffprobe.exe", "ffprobe/ffprobe.exe"] {
+    #[cfg(windows)]
+    let rels: [&str; 2] = ["ffprobe.exe", "ffprobe/ffprobe.exe"];
+    #[cfg(not(windows))]
+    let rels: [&str; 2] = ["ffprobe", "ffprobe/ffprobe"];
+    for rel in rels {
         let p = dir.join(rel);
         if p.is_file() {
             return Some(p);
@@ -611,15 +676,33 @@ pub fn clips_dir(cfg: &ClipSettings) -> PathBuf {
     if !t.is_empty() {
         return PathBuf::from(t);
     }
-    let videos = std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .map(|p| p.join("Videos"))
-        .unwrap_or_else(|| PathBuf::from("."));
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let videos = home.map(|p| p.join("Videos")).unwrap_or_else(|| PathBuf::from("."));
     videos.join("Synapsis").join("Clips")
 }
 
 pub fn valid_lengths() -> [u32; 4] {
     [15, 30, 60, 120]
+}
+
+/// Open a file or folder with the desktop's default handler: explorer.exe on Windows,
+/// xdg-open on Linux. Used by the Clips tab and the Migration card.
+pub fn open_in_system(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        cmd.arg(path.as_os_str());
+        crate::win_proc::hidden(cmd).spawn().map(|_| ()).map_err(|e| format!("{e}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = std::process::Command::new("xdg-open");
+        cmd.arg(path.as_os_str()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd.spawn().map(|_| ()).map_err(|e| format!("xdg-open did not start: {e}"))
+    }
 }
 
 fn bitrate_bps(cfg: &ClipSettings) -> u64 {
@@ -647,8 +730,23 @@ fn audio_input_args(cfg: &ClipSettings) -> Vec<String> {
     if !cfg.mic_enabled || cfg.mic_volume == 0 {
         return Vec::new();
     }
-    let dev = default_mic_name();
-    vec!["-f".into(), "dshow".into(), "-i".into(), format!("audio={dev}")]
+    #[cfg(windows)]
+    {
+        let dev = default_mic_name();
+        vec!["-f".into(), "dshow".into(), "-i".into(), format!("audio={dev}")]
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // PulseAudio / PipeWire source name (the Kraken V4 chat source when present, else the
+        // default source). The microphone is opened as a normal capture stream only.
+        let dev = default_mic_name();
+        vec!["-f".into(), "pulse".into(), "-i".into(), dev]
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
+    {
+        let _ = cfg;
+        Vec::new()
+    }
 }
 
 /// Audio output arguments: microphone volume gain for the clip, then AAC.
@@ -674,6 +772,7 @@ fn audio_args(cfg: &ClipSettings) -> Vec<String> {
 
 /// Pick the capture microphone: the Kraken V4 chat mic when present, else the
 /// Windows default microphone name. dshow needs the exact friendly name.
+#[cfg(windows)]
 pub fn default_mic_name() -> String {
     for (needle, name) in [
         ("Razer Kraken V4 USB - Chat", "Microphone (Razer Kraken V4 USB - Chat)"),
@@ -687,6 +786,7 @@ pub fn default_mic_name() -> String {
     "Microphone (Razer Kraken V4 USB - Chat)".to_string()
 }
 
+#[cfg(windows)]
 fn dshow_has_audio(name: &str) -> bool {
     let Some(ff) = find_ffmpeg() else { return false };
     let out = crate::win_proc::hidden(Command::new(ff))
@@ -699,6 +799,55 @@ fn dshow_has_audio(name: &str) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// Linux microphone source name for ffmpeg `-f pulse`: the Kraken V4 chat source when it is
+/// present in PulseAudio/PipeWire, otherwise the default source.
+#[cfg(target_os = "linux")]
+pub fn default_mic_name() -> String {
+    let run = |args: &[&str]| -> Option<String> {
+        let out = Command::new("pactl")
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    if let Some(list) = run(&["list", "short", "sources"]) {
+        let mut fallback_kraken: Option<String> = None;
+        for line in list.lines() {
+            let Some(name) = line.split_whitespace().nth(1) else { continue };
+            let low = name.to_ascii_lowercase();
+            if low.ends_with(".monitor") {
+                continue;
+            }
+            if low.contains("kraken") && (low.contains("chat") || low.contains("mic")) {
+                return name.to_string();
+            }
+            if low.contains("kraken") && fallback_kraken.is_none() {
+                fallback_kraken = Some(name.to_string());
+            }
+        }
+        if let Some(k) = fallback_kraken {
+            return k;
+        }
+    }
+    if let Some(def) = run(&["get-default-source"]) {
+        let name = def.trim();
+        if !name.is_empty() {
+            return name.to_string();
+        }
+    }
+    "default".into()
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+pub fn default_mic_name() -> String {
+    "default".into()
 }
 
 /// Round 22 capture rates. The replay buffer runs at IDLE_FPS while the screen
@@ -730,6 +879,9 @@ const THUMB_DIFF_PIXELS: usize = 6;
 pub enum CaptureBackend {
     Dxgi,
     Gdi,
+    /// Linux X11 screen grab through ffmpeg x11grab (CPU scale + libx264).
+    #[cfg(target_os = "linux")]
+    X11,
 }
 
 impl CaptureBackend {
@@ -737,7 +889,22 @@ impl CaptureBackend {
         match self {
             CaptureBackend::Dxgi => "DXGI Desktop Duplication (ddagrab, GPU scale/convert vpp_amf)",
             CaptureBackend::Gdi => "GDI software fallback (gdigrab, CPU scale)",
+            #[cfg(target_os = "linux")]
+            CaptureBackend::X11 => "X11 screen capture (ffmpeg x11grab, CPU scale, libx264)",
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn x11_screen_size() -> Option<(u16, u16)> {
+    use x11rb::connection::Connection;
+    let (conn, screen_num) = x11rb::connect(None).ok()?;
+    let screen = conn.setup().roots.get(screen_num)?;
+    let (w, h) = (screen.width_in_pixels, screen.height_in_pixels);
+    if w == 0 || h == 0 {
+        None
+    } else {
+        Some((w, h))
     }
 }
 
@@ -747,7 +914,12 @@ impl CaptureBackend {
 fn probe_capture_args(cfg: &ClipSettings) -> Vec<String> {
     let mut probe = cfg.clone();
     probe.mic_enabled = false;
+    #[cfg(windows)]
     let mut a = capture_encode_args(&probe, 30, CaptureBackend::Dxgi);
+    #[cfg(target_os = "linux")]
+    let mut a = capture_encode_args(&probe, 30, CaptureBackend::X11);
+    #[cfg(all(not(windows), not(target_os = "linux")))]
+    let mut a = capture_encode_args(&probe, 30, CaptureBackend::Gdi);
     a.extend(["-frames:v".into(), "2".into(), "-f".into(), "null".into(), "-".into()]);
     a
 }
@@ -756,6 +928,18 @@ fn probe_capture_args(cfg: &ClipSettings) -> Vec<String> {
 /// Spawned hidden (`CREATE_NO_WINDOW`); a locked session or a display that is
 /// off delivers no frame within 5 s and falls back to GDI.
 fn pick_capture(cfg: &ClipSettings) -> CaptureBackend {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = cfg;
+        return CaptureBackend::X11;
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
+    {
+        let _ = cfg;
+        return CaptureBackend::Gdi;
+    }
+    #[cfg(windows)]
+    {
     let Some(ff) = find_ffmpeg() else { return CaptureBackend::Gdi };
     let mut child = match crate::win_proc::hidden(Command::new(ff))
         .args(probe_capture_args(cfg))
@@ -780,6 +964,7 @@ fn pick_capture(cfg: &ClipSettings) -> CaptureBackend {
                 std::thread::sleep(Duration::from_millis(100));
             }
         }
+    }
     }
 }
 
@@ -814,20 +999,47 @@ fn capture_encode_args(cfg: &ClipSettings, fps: u32, backend: CaptureBackend) ->
             a.extend(audio_input_args(cfg));
             a.extend(["-vf".into(), "scale=1920:1080:flags=fast_bilinear".into()]);
         }
+        #[cfg(target_os = "linux")]
+        CaptureBackend::X11 => {
+            // Real desktop capture through X11 (Xvfb or a real X11 session). The ffmpeg
+            // x11grab input reads the whole screen at the requested rate; no GPU encoder is
+            // assumed on Linux, so libx264 is always used.
+            let disp = std::env::var("DISPLAY").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            let mut target = disp.unwrap_or_else(|| ":0".into());
+            if !target.contains('.') {
+                target.push_str(".0");
+            }
+            target.push_str("+0,0");
+            a.extend(["-f".into(), "x11grab".into(), "-framerate".into(), fps.to_string()]);
+            if let Some((w, h)) = x11_screen_size() {
+                a.extend(["-video_size".into(), format!("{w}x{h}")]);
+            }
+            a.extend(["-i".into(), target]);
+            a.extend(audio_input_args(cfg));
+            a.extend(["-vf".into(), "scale=1920:1080:flags=fast_bilinear,format=yuv420p".into()]);
+        }
     }
     a.extend(audio_args(cfg));
-    if cpu_encode {
-        a.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "veryfast".into()]);
-    } else {
-        a.extend(["-c:v".into(), "h264_amf".into(), "-quality".into(), quality_arg(cfg).into()]);
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (cpu_encode, quality_arg(cfg));
+        a.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "veryfast".into(), "-tune".into(), "zerolatency".into()]);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if cpu_encode {
+            a.extend(["-c:v".into(), "libx264".into(), "-preset".into(), "veryfast".into()]);
+        } else {
+            a.extend(["-c:v".into(), "h264_amf".into(), "-quality".into(), quality_arg(cfg).into()]);
+        }
     }
     let b = bitrate_bps(cfg);
     // Keyframe every second at full rate, every 2 s at idle, so a clip cut with
     // `-sseof` starts close to the requested length in both modes.
     let gop = if fps <= 10 { 4 } else { 60 };
+    #[cfg(not(target_os = "linux"))]
+    a.extend(["-rc".into(), "cbr".into()]);
     a.extend([
-        "-rc".into(),
-        "cbr".into(),
         "-b:v".into(),
         format!("{}k", b / 1000),
         "-maxrate".into(),
@@ -899,7 +1111,42 @@ fn grab_thumbnail() -> Option<Vec<u8>> {
         win::ReleaseDC(null_mut(), screen);
         out
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        // Read the X11 root window image with x11rb and sample it down to a 48x27
+        // thumbnail. Used only for the idle/motion rate detector.
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::{ConnectionExt, ImageFormat};
+        let (conn, screen_num) = x11rb::connect(None).ok()?;
+        let screen = conn.setup().roots.get(screen_num)?;
+        let sw = screen.width_in_pixels as u16;
+        let sh = screen.height_in_pixels as u16;
+        if sw == 0 || sh == 0 {
+            return None;
+        }
+        let reply = conn.get_image(ImageFormat::Z_PIXMAP, screen.root, 0, 0, sw, sh, !0).ok()?.reply().ok()?;
+        let data = reply.data;
+        let bpp = (((screen.root_depth as usize) + 7) / 8).max(4);
+        let stride = sw as usize * bpp;
+        if data.len() < stride * sh as usize {
+            return None;
+        }
+        let mut out = vec![0u8; (THUMB_W * THUMB_H * 4) as usize];
+        for y in 0..THUMB_H as usize {
+            let sy = (y * sh as usize / THUMB_H as usize).min(sh as usize - 1);
+            for x in 0..THUMB_W as usize {
+                let sx = (x * sw as usize / THUMB_W as usize).min(sw as usize - 1);
+                let s = sy * stride + sx * bpp;
+                let d = (y * THUMB_W as usize + x) * 4;
+                out[d] = data[s];
+                out[d + 1] = data[s + 1];
+                out[d + 2] = data[s + 2];
+                out[d + 3] = 255;
+            }
+        }
+        Some(out)
+    }
+    #[cfg(all(not(windows), not(target_os = "linux")))]
     {
         None
     }
@@ -1635,7 +1882,11 @@ impl Clipper {
         if self.loopback.is_none() {
             self.loopback = crate::loopback::Loopback::start();
             if self.loopback.is_none() {
-                self.last_loopback_error = Some("WASAPI loopback could not open the default playback endpoint; clips will have no game sound.".into());
+                self.last_loopback_error = Some(if cfg!(windows) {
+                    "WASAPI loopback could not open the default playback endpoint; clips will have no game sound.".into()
+                } else {
+                    "PulseAudio/PipeWire loopback could not open the default playback monitor; clips will have no game sound.".into()
+                });
             }
         }
         let tmp = data_dir.join("clip-tmp");
@@ -2078,7 +2329,7 @@ pub fn clip_test_cli(args: &[String]) -> i32 {
         i += 1;
     }
     let Some(ffmpeg) = find_ffmpeg() else {
-        println!("FATAL: ffmpeg.exe not found (put it in dist/ffmpeg/ffmpeg.exe).");
+        println!("FATAL: FFmpeg ({FFMPEG_FILE}) not found; put it on PATH or in the data folder ffmpeg folder.");
         return 2;
     };
     let data_dir = std::env::temp_dir().join("synapsis-clip-test");
@@ -2245,6 +2496,7 @@ mod tests {
         assert!(ring_cap_bytes(&cfg) > cap30 * 2 - 100);
     }
 
+    #[cfg(windows)]
     #[test]
     fn capture_args_use_dxgi_gpu_chain_and_follow_the_rate() {
         let mut cfg = ClipSettings::default();

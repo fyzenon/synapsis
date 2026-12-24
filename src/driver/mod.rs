@@ -13,7 +13,10 @@ pub mod rd_live;
 #[cfg(windows)]
 #[path = "platform_windows.rs"]
 pub mod platform;
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+#[path = "platform_linux.rs"]
+pub mod platform;
+#[cfg(all(not(windows), not(target_os = "linux")))]
 #[path = "platform_stub.rs"]
 pub mod platform;
 

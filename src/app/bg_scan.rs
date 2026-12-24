@@ -230,9 +230,11 @@ mod tests {
             .ok()
             .and_then(|p| p.file_name().map(|s| s.to_string_lossy().to_ascii_lowercase()));
         if let Some(me) = me {
+            // Linux process names are normalized to the .exe form used by game rules.
+            let want = if me.ends_with(".exe") { me.clone() } else { format!("{me}.exe") };
             assert!(
-                scan.names.iter().any(|n| n.to_ascii_lowercase() == me),
-                "this process ({me}) must be in the scanned process list"
+                scan.names.iter().any(|n| n.to_ascii_lowercase() == want),
+                "this process ({want}) must be in the scanned process list"
             );
         }
         // The worker is ready for the next request.

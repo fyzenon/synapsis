@@ -122,6 +122,10 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     match app.devices_tab {
         DevicesTab::Mine => {
             let detected = app.listed_devices().len();
+            if let Some(access_note) = driver::platform::hid_access_note() {
+                banner(ui, amber(), "HID permission denied", &access_note);
+                ui.add_space(8.0);
+            }
             if detected == 0 {
                 banner(
                     ui,
@@ -1871,11 +1875,12 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
     let mut write_playback_levels = false;
     let endpoint_block = app.engine.audio_endpoint_block(&app.data);
     let endpoint_map = crate::driver::audio_endpoints::endpoint_pid_supported(spec.pid);
-    let thx_ok = app
-        .device(key)
-        .and_then(|d| d.probe.clone())
-        .map(|p| p.thx_container.is_some())
-        .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
+    let thx_ok = crate::driver::thx::thx_available()
+        && app
+            .device(key)
+            .and_then(|d| d.probe.clone())
+            .map(|p| p.thx_container.is_some())
+            .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
     let audio_guard_on = app.data.settings.audio_guard;
     let endpoints_paused = endpoint_block.is_some();
     let is_wireless = spec.capabilities.wireless;
@@ -1927,6 +1932,8 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
             ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                 let tip = if thx_ok {
                     "THX Spatial Audio uses the THX V3 native API with HID 0x9E/0x1E firmware speaker EQ status sync. The switch writes the profile value and reads it back with the THX V3 getter immediately; the DEMO tab can preview it directly."
+                } else if !crate::driver::thx::thx_available() {
+                    "THX V3 audio processing needs the Windows THX library and is not available on Linux. This headset stays in stereo here; use its own surround mode or PipeWire/PulseAudio effects."
                 } else if crate::driver::thx::thx_supported_pid(spec.pid) {
                     "The THX V3 container was not found on this PC, so the THX controls are hidden. This headset supports THX Spatial Audio; start Razer THX Spatial Audio (or its service) and rescan HID."
                 } else {
@@ -2072,17 +2079,23 @@ fn sound_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
             ui.set_width(col_w);
             card_frame().show(ui, |ui| {
                 ui.set_width(col_w - 40.0);
-                card_heading_row(ui, "SOUND PROPERTIES", "Open the Windows Sound control panel to change playback and recording devices.");
+                card_heading_row(ui, "SOUND PROPERTIES", if cfg!(windows) { "Open the Windows Sound control panel to change playback and recording devices." } else { "Playback and recording devices are managed by PipeWire/PulseAudio on Linux." });
                 if endpoint_map {
                     ui.horizontal_wrapped(|ui| {
-                        if secondary_button(ui, "Open Windows Sound Properties").clicked() {
-                            open_sounds = true;
-                        }
-                        if secondary_button(ui, "Open Volume Mixer").clicked() {
-                            open_mixer = true;
+                        if cfg!(windows) {
+                            if secondary_button(ui, "Open Windows Sound Properties").clicked() {
+                                open_sounds = true;
+                            }
+                            if secondary_button(ui, "Open Volume Mixer").clicked() {
+                                open_mixer = true;
+                            }
+                        } else {
+                            ui.label(note(ui, "This Synapsis build writes the Kraken V4 sink and source directly in PulseAudio/PipeWire. Open your desktop sound settings (for example pavucontrol or GNOME Settings > Sound) to change default devices, profiles and per-app mixing."));
                         }
                     });
-                    ui.label(note(ui, "Sound Properties opens the classic Windows Sound dialog (control.exe mmsys.cpl); Volume Mixer opens Windows Settings > System > Sound > Volume mixer."));
+                    if cfg!(windows) {
+                        ui.label(note(ui, "Sound Properties opens the classic Windows Sound dialog (control.exe mmsys.cpl); Volume Mixer opens Windows Settings > System > Sound > Volume mixer."));
+                    }
                 } else {
                     ui.label(note(ui, "Windows sound properties are not mapped for this model."));
                 }
@@ -2163,11 +2176,12 @@ fn enhancement_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
     let mut changed = false;
     let mut apply = false;
     let mut read_hid = false;
-    let thx_ok = app
-        .device(key)
-        .and_then(|d| d.probe.clone())
-        .map(|p| p.thx_container.is_some())
-        .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
+    let thx_ok = crate::driver::thx::thx_available()
+        && app
+            .device(key)
+            .and_then(|d| d.probe.clone())
+            .map(|p| p.thx_container.is_some())
+            .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
     let audio_guard_on = app.data.settings.audio_guard;
     let a = &mut settings.audio;
 
@@ -2175,7 +2189,7 @@ fn enhancement_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             card_heading_row(ui, "AUDIO ENHANCEMENT", "THX V3 audio enhancements need the THX container.");
-            ui.label(note(ui, if crate::driver::thx::thx_supported_pid(spec.pid) { "The THX V3 container was not found on this PC. This headset supports THX audio enhancements, but no controls are shown until the THX Spatial Audio service is available." } else { "THX V3 audio enhancements are not available for this device in this build. No controls are shown." }));
+            ui.label(note(ui, if !crate::driver::thx::thx_available() { "THX V3 audio processing (surround, mic noise cancellation, mic sensitivity, volume normalisation) needs the Windows THX library and is not available on Linux. No controls are shown; use the headset's own surround mode or PipeWire/PulseAudio effects instead. HID headset settings such as EQ, game/chat balance and mic mute still work." } else if crate::driver::thx::thx_supported_pid(spec.pid) { "The THX V3 container was not found on this PC. This headset supports THX audio enhancements, but no controls are shown until the THX Spatial Audio service is available." } else { "THX V3 audio enhancements are not available for this device in this build. No controls are shown." }));
         });
         return;
     }
@@ -2378,11 +2392,12 @@ fn power_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Device
 
 fn demo_view(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpec) {
     let mut settings = app.data.settings_for_device(key, spec).clone();
-    let thx_ok = app
-        .device(key)
-        .and_then(|d| d.probe.clone())
-        .map(|p| p.thx_container.is_some())
-        .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
+    let thx_ok = crate::driver::thx::thx_available()
+        && app
+            .device(key)
+            .and_then(|d| d.probe.clone())
+            .map(|p| p.thx_container.is_some())
+            .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
     let mut spatial = settings.audio.spatial_audio;
     let mut changed = false;
     let mut apply_now = false;
@@ -2459,11 +2474,12 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
     let mut read_hid = false;
     let endpoint_block = app.engine.audio_endpoint_block(&app.data);
     let endpoint_map = crate::driver::audio_endpoints::endpoint_pid_supported(spec.pid);
-    let thx_ok = app
-        .device(key)
-        .and_then(|d| d.probe.clone())
-        .map(|p| p.thx_container.is_some())
-        .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
+    let thx_ok = crate::driver::thx::thx_available()
+        && app
+            .device(key)
+            .and_then(|d| d.probe.clone())
+            .map(|p| p.thx_container.is_some())
+            .unwrap_or_else(|| crate::driver::thx::thx_supported_pid(spec.pid));
     let audio_guard_on = app.data.settings.audio_guard;
     let endpoints_paused = endpoint_block.is_some();
     let is_wireless = spec.capabilities.wireless;
@@ -2566,7 +2582,7 @@ fn mic_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSpe
                 });
                 ui.add_space(8.0);
                 if !thx_ok {
-                    ui.label(note(ui, if crate::driver::thx::thx_supported_pid(spec.pid) { "The THX V3 container was not found on this PC. This headset supports THX capture enhancements, but no controls are shown until the THX Spatial Audio service is available." } else { "THX V3 capture enhancements are not available for this device in this build." }));
+                    ui.label(note(ui, if !crate::driver::thx::thx_available() { "THX V3 microphone enhancements (noise cancellation, sensitivity, volume normalisation) need the Windows THX library and are not available on Linux. No controls are shown; HID microphone mute, sidetone and the microphone volume/mute endpoint work instead." } else if crate::driver::thx::thx_supported_pid(spec.pid) { "The THX V3 container was not found on this PC. This headset supports THX capture enhancements, but no controls are shown until the THX Spatial Audio service is available." } else { "THX V3 capture enhancements are not available for this device in this build." }));
                 } else {
                     match enh {
                         0 => {

@@ -48,7 +48,7 @@ impl Modal {
     fn new(data_dir: &std::path::Path, first_run: bool) -> Self {
         let folder = data_dir.join("ffmpeg");
         let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
-        let mut looked = vec!["PATH (user and machine)".to_string(), format!("{}", folder.display())];
+        let mut looked = vec![if cfg!(windows) { "PATH (user and machine)" } else { "PATH" }.to_string(), folder.display().to_string()];
         if let Some(d) = &exe_dir {
             looked.push(d.join("ffmpeg").display().to_string());
         }
@@ -68,9 +68,8 @@ impl Modal {
 /// Result of the startup check: an optional modal, and true when the check passed now and
 /// the saved "passed" flag must be stored.
 pub fn initial_check(data_dir: &std::path::Path, data: &mut crate::core::state::AppData) -> (Option<Modal>, bool) {
-    if !cfg!(windows) {
-        // The FFmpeg requirement and the automatic install are Windows features; other
-        // platforms skip this check.
+    if !cfg!(any(windows, target_os = "linux")) {
+        // Only Windows and Linux have the FFmpeg auto-install; other platforms skip this check.
         return (None, false);
     }
     // The first-run choice (installed, PATH added, or skipped) is remembered: after it the
@@ -142,8 +141,12 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
                 Ok(msg) => m.status = msg.clone(),
                 Err(e) => {
                     m.status = format!(
-                        "{e}\nAdd ffmpeg.exe to a folder on PATH by hand (or add {} to PATH), then click Continue.",
-                        m.install_folder
+                        "{e}\n{}",
+                        if cfg!(windows) {
+                            format!("Add ffmpeg.exe to a folder on PATH by hand (or add {} to PATH), then click Continue.", m.install_folder)
+                        } else {
+                            format!("Add ffmpeg to a folder on PATH by hand (or add {} to PATH), then click Continue.", m.install_folder)
+                        }
                     )
                 }
             }
@@ -187,14 +190,18 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
                             ));
                             ui.add_space(12.0);
                             ui.label(RichText::new("Choice 1: add FFmpeg to PATH yourself").size(13.5).strong().color(ink()));
-                            ui.label(body(
-                                "Download FFmpeg from ffmpeg.org (Windows builds), put ffmpeg.exe in a folder on your PATH, then click Continue. Synapsis runs the check again.",
-                            ));
+                            ui.label(body(if cfg!(windows) {
+                                "Download FFmpeg from ffmpeg.org (Windows builds), put ffmpeg.exe in a folder on your PATH, then click Continue. Synapsis runs the check again."
+                            } else {
+                                "Install FFmpeg with your package manager (for example sudo apt install ffmpeg) or download a Linux build from ffmpeg.org, put ffmpeg in a folder on your PATH, then click Continue. Synapsis runs the check again."
+                            }));
                             ui.add_space(12.0);
                             ui.label(RichText::new("Choice 2: let Synapsis download and add it").size(13.5).strong().color(ink()));
-                            ui.label(body(
-                                "Synapsis downloads the latest official Windows FFmpeg essentials build, stores ffmpeg.exe and ffprobe.exe in the data folder and adds that folder to your user PATH. Windows may show an admin (UAC) prompt to change PATH. If you decline it, add the folder to PATH by hand and click Continue.",
-                            ));
+                            ui.label(body(if cfg!(windows) {
+                                "Synapsis downloads the latest official Windows FFmpeg essentials build, stores ffmpeg.exe and ffprobe.exe in the data folder and adds that folder to your user PATH. Windows may show an admin (UAC) prompt to change PATH. If you decline it, add the folder to PATH by hand and click Continue."
+                            } else {
+                                "Synapsis downloads a static Linux FFmpeg build (johnvansickle.com, amd64; GitHub BtbN build as the mirror), stores ffmpeg and ffprobe in the data folder ffmpeg folder with the executable bit set, and uses that copy at once. No admin rights are needed. If the download fails, add ffmpeg to PATH by hand and click Continue."
+                            }));
                             ui.add_space(12.0);
                             ui.label(RichText::new(if first_run { "Skip: use Synapsis without FFmpeg" } else { "Close: use Synapsis without FFmpeg" }).size(13.5).strong().color(ink()));
                             ui.label(body(if first_run {
@@ -224,7 +231,7 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
                                     if primary_button(ui, "Continue").on_hover_text("Check again for FFmpeg on PATH, in the app folder and in the data folder.").clicked() {
                                         continue_clicked = true;
                                     }
-                                    if secondary_button(ui, "Download and install FFmpeg").on_hover_text("Download the latest Windows FFmpeg essentials build, store it in the data folder and add it to your user PATH. May show a Windows admin (UAC) prompt.").clicked() {
+                                    if secondary_button(ui, "Download and install FFmpeg").on_hover_text(if cfg!(windows) { "Download the latest Windows FFmpeg essentials build, store it in the data folder and add it to your user PATH. May show a Windows admin (UAC) prompt." } else { "Download a static Linux FFmpeg build (amd64), store it in the data folder ffmpeg folder and use that copy at once. No admin rights needed." }).clicked() {
                                         install_clicked = true;
                                     }
                                     let skip_label = if first_run { "Skip" } else { "Close" };
@@ -259,8 +266,10 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
             if let Some(m) = app.ffmpeg_modal.as_mut() {
                 // recheck() just found nothing with the same lookup.
                 m.status = format!(
-                    "Still not found. Looked on PATH (user and machine), in the ffmpeg folder next to the app, in the data folder {} and in the development tools folder; none has ffmpeg.exe. Add ffmpeg.exe to a folder on PATH or use Download and install FFmpeg, then click Continue.",
-                    data_dir.join("ffmpeg").display()
+                    "Still not found. Looked on PATH, in the ffmpeg folder next to the app, in the data folder {} and in the development tools folder; none has {}. Add {} to a folder on PATH or use Download and install FFmpeg, then click Continue.",
+                    data_dir.join("ffmpeg").display(),
+                    crate::clipper::FFMPEG_FILE,
+                    crate::clipper::FFMPEG_FILE
                 );
             }
             app.engine.log(LogLevel::Warn, "FFmpeg check: still not found after Continue.");
@@ -295,7 +304,11 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
         if let Some(m) = app.ffmpeg_modal.as_mut() {
             m.busy = true;
             m.rx = Some(rx);
-            m.status = "Downloading the latest Windows FFmpeg essentials build (about 120 MB) and adding it to PATH. This can take a minute...".into();
+            m.status = if cfg!(windows) {
+                "Downloading the latest Windows FFmpeg essentials build (about 120 MB) and adding it to PATH. This can take a minute...".into()
+            } else {
+                "Downloading a static Linux FFmpeg build (about 40 MB) into the data folder. This can take a minute...".into()
+            };
         }
         std::thread::Builder::new()
             .name("synapsis-ffmpeg-download".into())
@@ -314,10 +327,10 @@ pub fn modal_update(app: &mut SynapsisApp, ctx: &egui::Context) {
 }
 
 // ---------------------------------------------------------------------------
-// Download, unpack and PATH change (Windows)
+// Download, unpack and PATH change (Windows) / data-folder install (Linux)
 // ---------------------------------------------------------------------------
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn find_file_recursive(dir: &std::path::Path, name: &str, depth: usize) -> Option<std::path::PathBuf> {
     if depth == 0 {
         return None;
@@ -520,9 +533,99 @@ fn add_to_machine_path_elevated(dir: &std::path::Path) -> Result<(), String> {
     Err("The admin (UAC) prompt did not change PATH.".into())
 }
 
-#[cfg(not(windows))]
+/// Static Linux FFmpeg builds (amd64). The first is the johnvansickle.com release build
+/// linked from ffmpeg.org; the second is the GitHub BtbN Linux GPL build as a mirror.
+#[cfg(target_os = "linux")]
+pub const FFMPEG_URLS_LINUX: [&str; 2] = [
+    "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz",
+    "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz",
+];
+
+/// Linux: download a static FFmpeg build, unpack it with tar, store ffmpeg (and ffprobe when
+/// the archive has it) in `<data>/ffmpeg` with the executable bit set, and check that it runs.
+/// No PATH change is needed: the clip engine looks in the data folder first.
+#[cfg(target_os = "linux")]
+pub fn install_ffmpeg(data_dir: &std::path::Path) -> Result<String, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let target = data_dir.join("ffmpeg");
+    std::fs::create_dir_all(&target).map_err(|e| format!("Cannot create the FFmpeg folder {}: {e}.", target.display()))?;
+    let archive = data_dir.join("ffmpeg-download.tar.xz");
+    let unpack = data_dir.join("ffmpeg-unpack");
+    let mut last_err = String::new();
+    let mut got = false;
+    for url in FFMPEG_URLS_LINUX {
+        let _ = std::fs::remove_file(&archive);
+        match crate::updater::download_file(url, &archive) {
+            Ok(()) => {
+                let len = std::fs::metadata(&archive).map(|m| m.len()).unwrap_or(0);
+                if len > 5_000_000 {
+                    got = true;
+                    break;
+                }
+                last_err = format!("The FFmpeg download from {url} was too small ({len} bytes).");
+            }
+            Err(e) => last_err = format!("Download from {url} failed: {e}"),
+        }
+    }
+    if !got {
+        let _ = std::fs::remove_file(&archive);
+        return Err(format!("The FFmpeg download failed. {last_err}"));
+    }
+    let _ = std::fs::remove_dir_all(&unpack);
+    std::fs::create_dir_all(&unpack).map_err(|e| format!("Cannot create the unpack folder: {e}."))?;
+    let out = std::process::Command::new("tar")
+        .arg("-xf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&unpack)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| {
+            let _ = std::fs::remove_dir_all(&unpack);
+            let _ = std::fs::remove_file(&archive);
+            format!("Cannot unpack the FFmpeg archive (tar did not start: {e}). Install xz-utils and tar, or add ffmpeg to PATH by hand.")
+        })?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let _ = std::fs::remove_dir_all(&unpack);
+        let _ = std::fs::remove_file(&archive);
+        return Err(format!("Unpacking the FFmpeg archive failed: {err}."));
+    }
+    let mut copied = 0usize;
+    for name in ["ffmpeg", "ffprobe"] {
+        if let Some(src) = find_file_recursive(&unpack, name, 5) {
+            let dst = target.join(name);
+            std::fs::copy(&src, &dst).map_err(|e| format!("Cannot copy {name} into {}: {e}.", target.display()))?;
+            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("Cannot set the executable bit on {}: {e}.", dst.display()))?;
+            copied += 1;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&unpack);
+    let _ = std::fs::remove_file(&archive);
+    if copied == 0 {
+        return Err("The FFmpeg archive did not contain an ffmpeg binary.".into());
+    }
+    let probe = std::process::Command::new(target.join("ffmpeg"))
+        .arg("-version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("ffmpeg was saved in {} but does not run: {e}.", target.display()))?;
+    if !probe.status.success() {
+        return Err(format!("ffmpeg was saved in {} but reported an error (missing shared libraries?).", target.display()));
+    }
+    let first_line = String::from_utf8_lossy(&probe.stdout).lines().next().unwrap_or("").trim().to_string();
+    Ok(format!(
+        "FFmpeg downloaded and installed: {} ({} file(s), executable bit set). Synapsis uses this copy at once; add {} to your PATH to use ffmpeg in other apps. Report: {first_line}",
+        target.display(),
+        copied,
+        target.display()
+    ))
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 pub fn install_ffmpeg(_data_dir: &std::path::Path) -> Result<String, String> {
-    Err("Automatic FFmpeg install is implemented for Windows only.".into())
+    Err("Automatic FFmpeg install is implemented for Windows and Linux only.".into())
 }
 
 #[cfg(test)]
@@ -557,6 +660,7 @@ mod tests {
         assert_eq!(crate::clipper::append_path_entry("", "C:\\X").unwrap(), "C:\\X");
     }
 
+    #[cfg(windows)]
     #[test]
     fn env_vars_in_path_entries_are_expanded() {
         let e = crate::clipper::expand_env_vars("C:\\A;%SystemRoot%\\system32");
@@ -572,15 +676,20 @@ mod tests {
         let mut data = crate::core::state::AppData::default();
         data.settings.ffmpeg_first_run_done = false;
         let (modal, _) = initial_check(std::path::Path::new("C:\\nonexistent-synapsis-dir"), &mut data);
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "linux")) {
             // Either ffmpeg exists on this machine (pass) or the first-run modal opens.
             if data.settings.ffmpeg_check_passed {
                 assert!(modal.is_none());
                 assert!(data.settings.ffmpeg_first_run_done);
             } else {
-                let m = modal.expect("first-run modal must open when ffmpeg is missing");
-                assert!(m.first_run);
-                assert!(!data.settings.ffmpeg_first_run_done);
+                // On this build machine ffmpeg may be on PATH (pass) or missing (modal).
+                if crate::clipper::find_ffmpeg_fresh(std::path::Path::new("C:\\nonexistent-synapsis-dir")).is_some() {
+                    assert!(modal.is_none());
+                } else {
+                    let m = modal.expect("first-run modal must open when ffmpeg is missing");
+                    assert!(m.first_run);
+                    assert!(!data.settings.ffmpeg_first_run_done);
+                }
             }
         } else {
             assert!(modal.is_none());

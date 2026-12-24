@@ -17,7 +17,13 @@ fn key_down(vk: i32) -> bool {
     unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn key_down(vk: i32) -> bool {
+    // Read-only evdev key state from the shared input monitor (works on X11 and Wayland).
+    crate::driver::platform::key_down(vk)
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 fn key_down(_vk: i32) -> bool {
     false
 }

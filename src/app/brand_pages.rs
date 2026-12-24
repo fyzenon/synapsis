@@ -418,7 +418,7 @@ fn logitech_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
     section_card(
         ui,
         "Color On Click",
-        "Chroma-Studio-style click effect: a mouse click lights the mouse zones in the chosen colour and fades back. Firmware check on the real G502 HERO (HID++ 2.0, COLOR_LED_EFFECTS 0x8070): two zones, each lists four effects only: Off (0x0000), Solid (0x0001), Breathing (0x000A) and Cycle (0x0003); RGB_EFFECTS 0x8071 is not present and the mouse sends no click events over HID++. Synapsis reads mouse button down and up with Windows raw input (read-only; it never blocks, suppresses or injects input), sets the zones that list a Solid effect to the click colour over HID++ 0x8070 live RAM (no onboard profile write), then fades the colour back to the stored zone lighting and restores the stored effect with read-back. It keeps working while the window is hidden in the tray.",
+        "Chroma-Studio-style click effect: a mouse click lights the mouse zones in the chosen colour and fades back. Firmware check on the real G502 HERO (HID++ 2.0, COLOR_LED_EFFECTS 0x8070): two zones, each lists four effects only: Off (0x0000), Solid (0x0001), Breathing (0x000A) and Cycle (0x0003); RGB_EFFECTS 0x8071 is not present and the mouse sends no click events over HID++. Synapsis reads mouse button down and up with the system raw input listener (Windows raw input on Windows, read-only evdev on Linux) (read-only; it never blocks, suppresses or injects input), sets the zones that list a Solid effect to the click colour over HID++ 0x8070 live RAM (no onboard profile write), then fades the colour back to the stored zone lighting and restores the stored effect with read-back. It keeps working while the window is hidden in the tray.",
         |ui| {
             if !click_available {
                 ui.label(note(ui, "This mouse reports no lighting zone with a Solid effect, so Color On Click is not available on this device."));
@@ -448,7 +448,7 @@ fn logitech_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
                     ui.label(note(ui, "The zones light on a mouse button press and fade back to the stored zone lighting over this time."));
                 });
                 ui.add_space(4.0);
-                ui.label(note(ui, "Handler: Synapsis (software), not the mouse firmware. Synapsis reads mouse button down and up with Windows raw input (read-only, never blocks or injects) and writes the zones with HID++ 0x8070; the mouse firmware only applies the Solid colour it is sent. Any of the five mouse buttons starts the effect."));
+                ui.label(note(ui, "Handler: Synapsis (software), not the mouse firmware. Synapsis reads mouse button down and up with the system raw input listener (Windows raw input on Windows, read-only evdev on Linux) (read-only, never blocks or injects) and writes the zones with HID++ 0x8070; the mouse firmware only applies the Solid colour it is sent. Any of the five mouse buttons starts the effect."));
                 if let Some(reason) = app.live_write_disable_reason(key, spec) {
                     ui.label(note(ui, &format!("Synapsis is not streaming now: {reason}")));
                 } else if app.raw_input_running() {
@@ -1752,7 +1752,7 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
     section_card(
         ui,
         "Color On Key Press",
-        "Chroma-Studio-style reactive effect: a pressed key lights in the chosen colour and fades back. Firmware check on the real K582RGB V2: no key-press reactive mode and no key-event report in the EVision vendor protocol; stored modes 1-18 are whole-keyboard effects and mode 20 is static per-key. Synapsis reads key down and key up with Windows raw input (read-only; it never blocks, suppresses or injects input, so typing and games are not affected) and lights only the pressed key over the per-key layout with EVision live colour frames (command 0x12, RAM only) while Synapsis runs. It keeps working while the window is hidden in the tray.",
+        "Chroma-Studio-style reactive effect: a pressed key lights in the chosen colour and fades back. Firmware check on the real K582RGB V2: no key-press reactive mode and no key-event report in the EVision vendor protocol; stored modes 1-18 are whole-keyboard effects and mode 20 is static per-key. Synapsis reads key down and key up with the system raw input listener (Windows raw input on Windows, read-only evdev on Linux) (read-only; it never blocks, suppresses or injects input, so typing and games are not affected) and lights only the pressed key over the per-key layout with EVision live colour frames (command 0x12, RAM only) while Synapsis runs. It keeps working while the window is hidden in the tray.",
         |ui| {
             let mut on = press_on;
             if razer_toggle(ui, &mut on, "Color On Key Press") {
@@ -1783,7 +1783,7 @@ fn reddragon_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec:
                     ui.label(note(ui, "The key stays in the press colour while it is held, then fades back to its painted colour over this time."));
                 });
                 ui.add_space(4.0);
-                ui.label(note(ui, "Handler: Synapsis (software), not the keyboard firmware. Synapsis reads key down and key up with Windows raw input (read-only, never blocks or injects) and sends the live colour frames; the keyboard only stores the static mode 20 colours and sends no key events. The Fn key is handled inside the keyboard and sends no key event, so it does not light on press."));
+                ui.label(note(ui, "Handler: Synapsis (software), not the keyboard firmware. Synapsis reads key down and key up with the system raw input listener (Windows raw input on Windows, read-only evdev on Linux) (read-only, never blocks or injects) and sends the live colour frames; the keyboard only stores the static mode 20 colours and sends no key events. The Fn key is handled inside the keyboard and sends no key event, so it does not light on press."));
                 if s.reddragon.mode != 20 {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(note(ui, &format!(

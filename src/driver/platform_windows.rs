@@ -1170,6 +1170,11 @@ pub fn live_transport_supported() -> bool {
     LIVE_TRANSPORT_SUPPORTED
 }
 
+/// Windows HID handles never need a udev permission note.
+pub fn hid_access_note() -> Option<String> {
+    None
+}
+
 // ---------------------------------------------------------------------------
 // HID device-change watch (live hotplug)
 // ---------------------------------------------------------------------------

@@ -647,7 +647,12 @@ fn vk_down(vk: i32) -> bool {
     unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn vk_down(vk: i32) -> bool {
+    crate::driver::platform::key_down(vk)
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 fn vk_down(_vk: i32) -> bool {
     false
 }

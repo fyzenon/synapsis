@@ -3,9 +3,24 @@
 //! Security rules:
 //! - Release metadata comes only from https://api.github.com/repos/fyzenon/synapsis/releases/latest
 //! - Download URLs must be https://github.com/fyzenon/synapsis/releases/download/...
-//! - The release must include synapsis.exe and synapsis.exe.sha256 from the same release.
-//! - The downloaded exe must start with MZ and its SHA-256 must match the release checksum.
-//! - The exe is unsigned; the checksum asset is the integrity check, and no other source is used.
+//! - On Windows the release must include synapsis.exe and synapsis.exe.sha256 from the same
+//!   release. On Linux the release must include a `synapsis-*-x86_64.AppImage` asset and its
+//!   `.sha256`. A Windows build never looks at the AppImage; a Linux build never looks at the exe.
+//! - The downloaded file must be the right kind (MZ on Windows, ELF on Linux) and its SHA-256
+//!   must match the release checksum. A mismatch is refused and the installed app stays unchanged.
+//! - The binaries are unsigned; the checksum asset is the integrity check, and no other source
+//!   is used.
+//!
+//! Linux install flow: Synapsis downloads the new AppImage into the folder of the running
+//! AppImage (the `APPIMAGE` environment variable), verifies its SHA-256, keeps the executable
+//! bit, moves the old file to `<name>.old` as a backup, moves the new file into place, checks
+//! the written file again, and starts a small helper that waits for this process to exit,
+//! removes the backup and starts the new AppImage. If the folder or file cannot be written,
+//! the error says plainly to download the new AppImage and run it by hand. When Synapsis does
+//! not run from an AppImage (no `APPIMAGE` variable, for example a development build), the
+//! update is refused with the same plain instruction. `APPIMAGE_EXTRACT_AND_RUN=1` runs are
+//! safe too: the file on disk is replaced the same way and the restarted process runs the new
+//! AppImage normally.
 
 use crate::core::state::APP_VERSION;
 
@@ -14,6 +29,52 @@ pub const REPO_NAME: &str = "synapsis";
 pub const RELEASE_API_URL: &str = "https://api.github.com/repos/fyzenon/synapsis/releases/latest";
 pub const ASSET_EXE: &str = "synapsis.exe";
 pub const ASSET_SHA: &str = "synapsis.exe.sha256";
+pub const ASSET_APPIMAGE_SHA_SUFFIX: &str = ".sha256";
+pub const RELEASES_PAGE: &str = "https://github.com/fyzenon/synapsis/releases";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetKind {
+    /// Windows: synapsis.exe + synapsis.exe.sha256
+    Exe,
+    /// Linux: synapsis-<version>-x86_64.AppImage + .sha256
+    AppImage,
+}
+
+impl AssetKind {
+    pub fn for_this_os() -> Self {
+        if cfg!(windows) {
+            AssetKind::Exe
+        } else {
+            AssetKind::AppImage
+        }
+    }
+
+    pub fn matches(self, name: &str) -> bool {
+        match self {
+            AssetKind::Exe => name == ASSET_EXE,
+            AssetKind::AppImage => {
+                name.starts_with("synapsis-") && name.ends_with("-x86_64.AppImage") && !name.contains('/')
+            }
+        }
+    }
+
+    pub fn sha_matches(self, name: &str) -> bool {
+        match self {
+            AssetKind::Exe => name == ASSET_SHA,
+            AssetKind::AppImage => name
+                .strip_suffix(ASSET_APPIMAGE_SHA_SUFFIX)
+                .map(|base| self.matches(base))
+                .unwrap_or(false),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AssetKind::Exe => "synapsis.exe",
+            AssetKind::AppImage => "synapsis-*-x86_64.AppImage",
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct UpdateMsg {
@@ -26,9 +87,10 @@ pub struct UpdateMsg {
 #[derive(Clone, Debug)]
 pub struct ReleaseInfo {
     pub tag: String,
-    pub exe_url: String,
+    pub asset_url: String,
     pub sha_url: String,
-    pub exe_size: u64,
+    pub asset_name: String,
+    pub asset_size: u64,
     pub notes: String,
 }
 
@@ -160,7 +222,7 @@ pub fn validate_asset_url(url: &str) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
-// WinHTTP GET
+// HTTP: WinHTTP on Windows, system curl (wget fallback) on Linux
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
@@ -279,16 +341,201 @@ pub(crate) fn http_get(url: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod linux_http {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::sync::OnceLock;
+
+    fn have_curl() -> bool {
+        static HAVE: OnceLock<bool> = OnceLock::new();
+        *HAVE.get_or_init(|| {
+            Command::new("curl")
+                .arg("--version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        })
+    }
+
+    fn have_wget() -> bool {
+        static HAVE: OnceLock<bool> = OnceLock::new();
+        *HAVE.get_or_init(|| {
+            Command::new("wget")
+                .arg("--version")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        })
+    }
+
+    fn stderr_line(stderr: &[u8]) -> String {
+        let text = String::from_utf8_lossy(stderr);
+        let line = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
+        if line.len() > 200 {
+            line[..200].to_string()
+        } else {
+            line
+        }
+    }
+
+    fn run_to_stdout(mut cmd: Command, tool: &str) -> Result<Vec<u8>, String> {
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let out = cmd.output().map_err(|e| format!("{tool} did not start: {e}"))?;
+        if !out.status.success() {
+            let err = stderr_line(&out.stderr);
+            return Err(if err.is_empty() {
+                format!("{tool} failed ({}).", out.status)
+            } else {
+                format!("{tool} failed: {err}")
+            });
+        }
+        Ok(out.stdout)
+    }
+
+    fn run_to_file(mut cmd: Command, tool: &str, dest: &Path) -> Result<(), String> {
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        let out = cmd.output().map_err(|e| format!("{tool} did not start: {e}"))?;
+        if !out.status.success() {
+            let err = stderr_line(&out.stderr);
+            let _ = std::fs::remove_file(dest);
+            return Err(if err.is_empty() {
+                format!("{tool} failed ({}).", out.status)
+            } else {
+                format!("{tool} failed: {err}")
+            });
+        }
+        Ok(())
+    }
+
+    /// HTTPS GET into memory. Uses the system curl (LibreSSL/OpenSSL system trust store),
+    /// with wget as the fallback. No other network tool or TLS library is used.
+    pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+        if have_curl() {
+            let mut cmd = Command::new("curl");
+            cmd.args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--max-time",
+                "90",
+                "--max-filesize",
+                "419430400",
+                "--proto",
+                "=https",
+                "--user-agent",
+                "Synapsis-Updater",
+                "--header",
+                "Accept: application/vnd.github+json",
+                "--header",
+                "Accept: application/octet-stream",
+                url,
+            ]);
+            return run_to_stdout(cmd, "curl");
+        }
+        if have_wget() {
+            let mut cmd = Command::new("wget");
+            cmd.args([
+                "--quiet",
+                "--timeout=30",
+                "--max-redirect=8",
+                "--user-agent=Synapsis-Updater",
+                "--header=Accept: application/vnd.github+json",
+                "--header=Accept: application/octet-stream",
+                "-O",
+                "-",
+                url,
+            ]);
+            return run_to_stdout(cmd, "wget");
+        }
+        Err("neither curl nor wget was found on PATH; install one of them to use the updater".into())
+    }
+
+    /// HTTPS GET of a large file (the new AppImage) straight to `dest`.
+    pub fn download(url: &str, dest: &Path) -> Result<(), String> {
+        if have_curl() {
+            let mut cmd = Command::new("curl");
+            cmd.args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--retry",
+                "1",
+                "--max-time",
+                "1800",
+                "--max-filesize",
+                "419430400",
+                "--proto",
+                "=https",
+                "--user-agent",
+                "Synapsis-Updater",
+                "-o",
+            ])
+            .arg(dest)
+            .arg(url);
+            return run_to_file(cmd, "curl", dest);
+        }
+        if have_wget() {
+            let mut cmd = Command::new("wget");
+            cmd.args(["--quiet", "--timeout=60", "--tries=2", "--max-redirect=8", "--user-agent=Synapsis-Updater", "-O"])
+                .arg(dest)
+                .arg(url);
+            let res = run_to_file(cmd, "wget", dest);
+            if res.is_ok() {
+                if let Ok(m) = std::fs::metadata(dest) {
+                    if m.len() > 400 * 1024 * 1024 {
+                        let _ = std::fs::remove_file(dest);
+                        return Err("Download is too large.".into());
+                    }
+                }
+            }
+            return res;
+        }
+        Err("neither curl nor wget was found on PATH; install one of them to use the updater".into())
+    }
+
+    /// Write bytes to a file with fsync (used by the FFmpeg installer too).
+    pub fn write_file_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
+        let mut f = std::fs::File::create(path).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+        f.write_all(bytes).map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+        f.sync_all().map_err(|e| format!("Cannot flush {}: {e}", path.display()))?;
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn http_get(url: &str) -> Result<Vec<u8>, String> {
+    linux_http::get_bytes(url)
+}
+
+/// Linux: HTTPS download of a large file to `dest` with curl (wget fallback).
+#[cfg(target_os = "linux")]
+pub(crate) fn download_file(url: &str, dest: &std::path::Path) -> Result<(), String> {
+    linux_http::download(url, dest)
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 fn http_get(_url: &str) -> Result<Vec<u8>, String> {
-    Err("Updates are supported on Windows only.".into())
+    Err("Updates are supported on Windows and Linux only.".into())
 }
 
 // ---------------------------------------------------------------------------
 // Release lookup
 // ---------------------------------------------------------------------------
 
-pub fn parse_release_json(body: &str) -> Result<ReleaseInfo, String> {
+/// Parse a GitHub release JSON for one asset kind. On Windows `synapsis.exe` and
+/// `synapsis.exe.sha256` are required. On Linux a `synapsis-*-x86_64.AppImage` and its
+/// `.sha256` are required; when the release has none, the error says so clearly.
+pub fn parse_release_json_for(kind: AssetKind, body: &str) -> Result<ReleaseInfo, String> {
     let v: serde_json::Value = serde_json::from_str(body).map_err(|e| format!("Release JSON is not valid: {e}"))?;
     let tag = v.get("tag_name").and_then(|t| t.as_str()).unwrap_or("").trim().to_string();
     if parse_version(&tag).is_none() {
@@ -296,27 +543,52 @@ pub fn parse_release_json(body: &str) -> Result<ReleaseInfo, String> {
     }
     let notes = v.get("body").and_then(|b| b.as_str()).unwrap_or("").chars().take(600).collect::<String>();
     let assets = v.get("assets").and_then(|a| a.as_array()).ok_or_else(|| "Latest release has no assets.".to_string())?;
-    let mut exe_url = None;
-    let mut sha_url = None;
-    let mut exe_size = 0u64;
+    let mut asset_url: Option<String> = None;
+    let mut asset_name = String::new();
+    let mut sha_url: Option<String> = None;
+    let mut asset_size = 0u64;
+    let mut names: Vec<String> = Vec::new();
     for a in assets {
         let name = a.get("name").and_then(|n| n.as_str()).unwrap_or("");
         let url = a.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("");
-        if name == ASSET_EXE {
+        if !name.is_empty() {
+            names.push(name.to_string());
+        }
+        if kind.matches(name) && asset_url.is_none() {
             validate_asset_url(url)?;
-            exe_url = Some(url.to_string());
-            exe_size = a.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
-        } else if name == ASSET_SHA {
+            asset_url = Some(url.to_string());
+            asset_name = name.to_string();
+            asset_size = a.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+        } else if kind.sha_matches(name) && sha_url.is_none() {
             validate_asset_url(url)?;
             sha_url = Some(url.to_string());
         }
     }
-    let exe_url = exe_url.ok_or_else(|| format!("Release {tag} has no {ASSET_EXE} asset."))?;
-    let sha_url = sha_url.ok_or_else(|| format!("Release {tag} has no {ASSET_SHA} checksum asset; unsigned update refused."))?;
-    if exe_size == 0 || exe_size > 300 * 1024 * 1024 {
-        return Err(format!("Release {tag} asset size is not plausible ({exe_size} bytes)."));
+    let Some(asset_url) = asset_url else {
+        return Err(match kind {
+            AssetKind::Exe => format!("Release {tag} has no {ASSET_EXE} asset."),
+            AssetKind::AppImage => format!(
+                "Release {tag} has no Linux AppImage asset ({}); that release cannot be installed on Linux. Assets in the release: {}.",
+                kind.label(),
+                if names.is_empty() { "none".to_string() } else { names.join(", ") }
+            ),
+        });
+    };
+    let Some(sha_url) = sha_url else {
+        return Err(format!(
+            "Release {tag} has no {} checksum asset for {asset_name}; unsigned update refused.",
+            asset_name
+        ));
+    };
+    if asset_size == 0 || asset_size > 400 * 1024 * 1024 {
+        return Err(format!("Release {tag} asset size is not plausible ({asset_size} bytes)."));
     }
-    Ok(ReleaseInfo { tag, exe_url, sha_url, exe_size, notes })
+    Ok(ReleaseInfo { tag, asset_url, sha_url, asset_name, asset_size, notes })
+}
+
+/// Platform release parse: exe + exe.sha256 on Windows, AppImage + AppImage.sha256 on Linux.
+pub fn parse_release_json(body: &str) -> Result<ReleaseInfo, String> {
+    parse_release_json_for(AssetKind::for_this_os(), body)
 }
 
 pub fn fetch_latest() -> Result<ReleaseInfo, String> {
@@ -325,15 +597,14 @@ pub fn fetch_latest() -> Result<ReleaseInfo, String> {
     parse_release_json(&text)
 }
 
-/// Result of an update attempt. `restart` is true when a helper is waiting to replace the exe.
-pub fn perform_update() -> Result<(String, bool), String> {
-    let rel = fetch_latest()?;
-    if !is_newer(&rel.tag, APP_VERSION) {
-        return Ok((format!("Synapsis is up to date (v{APP_VERSION}; latest release is {}).", rel.tag), false));
-    }
-    validate_asset_url(&rel.exe_url)?;
-    validate_asset_url(&rel.sha_url)?;
-    let exe = http_get(&rel.exe_url).map_err(|e| format!("Update download failed: {e}"))?;
+// ---------------------------------------------------------------------------
+// Windows install (exe swap with a waiting cmd helper)
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+fn install_downloaded(rel: &ReleaseInfo) -> Result<(String, bool), String> {
+    validate_asset_url(&rel.asset_url)?;
+    let exe = http_get(&rel.asset_url).map_err(|e| format!("Update download failed: {e}"))?;
     if exe.len() < 1024 * 100 || exe.len() as u64 > 300 * 1024 * 1024 {
         return Err(format!("Downloaded exe size is not plausible ({} bytes).", exe.len()));
     }
@@ -393,18 +664,213 @@ fn start_restart_helper(cur_exe: &std::path::Path, new_exe: &std::path::Path, di
     Ok(())
 }
 
-#[cfg(not(windows))]
-fn start_restart_helper(_cur_exe: &std::path::Path, _new_exe: &std::path::Path, _dir: &std::path::Path, _pid: u32) -> Result<(), String> {
-    Err("Updates are supported on Windows only.".into())
+// ---------------------------------------------------------------------------
+// Linux install (AppImage swap with a backup and a waiting sh helper)
+// ---------------------------------------------------------------------------
+
+/// Path of the AppImage this process runs from: the `APPIMAGE` environment variable set by
+/// the AppImage runtime. A development build run directly from `target/release/synapsis` has
+/// no `APPIMAGE`, so there is nothing to replace.
+pub fn appimage_target() -> Result<std::path::PathBuf, String> {
+    let manual = format!("Download the new AppImage from {RELEASES_PAGE} and run it.");
+    match std::env::var("APPIMAGE") {
+        Ok(raw) if !raw.trim().is_empty() => {
+            let p = std::path::PathBuf::from(raw.trim());
+            if !p.is_file() {
+                return Err(format!("APPIMAGE is set to {}, but that file does not exist. {manual}", p.display()));
+            }
+            Ok(p.canonicalize().unwrap_or(p))
+        }
+        _ => Err(format!(
+            "Synapsis is not running from an AppImage (APPIMAGE is not set), so it cannot replace itself. {manual}"
+        )),
+    }
 }
 
-/// CLI `--update-install`: same download, SHA-256 verification and restart helper as
-/// Settings > Check For Updates. On success the helper replaces the exe after this process
-/// exits and starts the new version.
+#[cfg(target_os = "linux")]
+fn install_downloaded(rel: &ReleaseInfo) -> Result<(String, bool), String> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+
+    validate_asset_url(&rel.asset_url)?;
+    validate_asset_url(&rel.sha_url)?;
+    let target = appimage_target()?;
+    let Some(dir) = target.parent().map(|p| p.to_path_buf()) else {
+        return Err(format!("Cannot find the folder of the AppImage {}.", target.display()));
+    };
+    let file_name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "synapsis.AppImage".into());
+    let safe_tag: String = rel.tag.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_').collect();
+    let tmp = dir.join(format!(".{file_name}.update-{safe_tag}-{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    linux_http::download(&rel.asset_url, &tmp).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Update download failed: {e}. The installed AppImage was not changed. If Synapsis cannot write to the AppImage folder, download the new AppImage from {RELEASES_PAGE} and replace the file by hand.")
+    })?;
+    let cleanup_tmp = |tmp: &std::path::Path| {
+        let _ = std::fs::remove_file(tmp);
+    };
+    let meta = match std::fs::metadata(&tmp) {
+        Ok(m) => m,
+        Err(e) => {
+            cleanup_tmp(&tmp);
+            return Err(format!("Cannot read the downloaded AppImage: {e}. The installed AppImage was not changed."));
+        }
+    };
+    if meta.len() < 1024 * 1024 || meta.len() > 400 * 1024 * 1024 {
+        cleanup_tmp(&tmp);
+        return Err(format!("Downloaded AppImage size is not plausible ({} bytes). Update refused.", meta.len()));
+    }
+    let bytes = match std::fs::read(&tmp) {
+        Ok(b) => b,
+        Err(e) => {
+            cleanup_tmp(&tmp);
+            return Err(format!("Cannot read the downloaded AppImage: {e}. The installed AppImage was not changed."));
+        }
+    };
+    if !bytes.starts_with(b"\x7fELF") {
+        cleanup_tmp(&tmp);
+        return Err("Downloaded file is not a Linux AppImage (missing ELF header). Update refused.".into());
+    }
+    let sha_body = match http_get(&rel.sha_url) {
+        Ok(b) => b,
+        Err(e) => {
+            cleanup_tmp(&tmp);
+            return Err(format!("Checksum download failed: {e}. The installed AppImage was not changed."));
+        }
+    };
+    let sha_text = match String::from_utf8(sha_body) {
+        Ok(t) => t,
+        Err(_) => {
+            cleanup_tmp(&tmp);
+            return Err("Checksum file is not UTF-8. The installed AppImage was not changed.".into());
+        }
+    };
+    let Some(expected) = parse_sha_file(&sha_text) else {
+        cleanup_tmp(&tmp);
+        return Err("Checksum file has no valid SHA-256 value. The installed AppImage was not changed.".into());
+    };
+    let actual = sha256_hex(&bytes);
+    if actual != expected {
+        cleanup_tmp(&tmp);
+        return Err(format!(
+            "SHA-256 mismatch: release says {expected}, downloaded file is {actual}. Update refused. The installed AppImage was not changed."
+        ));
+    }
+    if let Err(e) = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)) {
+        cleanup_tmp(&tmp);
+        return Err(format!("Cannot set the executable bit on the downloaded AppImage: {e}. The installed AppImage was not changed."));
+    }
+    if let Ok(f) = std::fs::File::open(&tmp) {
+        let _ = f.sync_all();
+    }
+    drop(bytes);
+    // Keep the old file as a backup until the swap is verified.
+    let backup = dir.join(format!("{file_name}.old"));
+    let _ = std::fs::remove_file(&backup);
+    if let Err(e) = std::fs::rename(&target, &backup) {
+        cleanup_tmp(&tmp);
+        let hint = if e.kind() == std::io::ErrorKind::PermissionDenied {
+            format!("Permission denied writing to {}. Move the AppImage to a folder your user can write to and try again, or", dir.display())
+        } else {
+            "Cannot move the current AppImage aside.".to_string()
+        };
+        return Err(format!(
+            "{hint} replace it by hand: download {} from {RELEASES_PAGE} and run it. Error: {e}. The installed AppImage was not changed.",
+            rel.asset_name
+        ));
+    }
+    if let Err(e) = std::fs::rename(&tmp, &target) {
+        let _ = std::fs::rename(&backup, &target);
+        cleanup_tmp(&tmp);
+        return Err(format!(
+            "Cannot move the new AppImage into place at {}: {e}. The previous AppImage was restored. Download {} from {RELEASES_PAGE} and replace the file by hand.",
+            target.display(),
+            rel.asset_name
+        ));
+    }
+    // Check the written file again before the backup is released to the restart helper.
+    let check = match std::fs::read(&target) {
+        Ok(b) => sha256_hex(&b),
+        Err(e) => {
+            let _ = std::fs::remove_file(&target);
+            let _ = std::fs::rename(&backup, &target);
+            return Err(format!("Cannot re-read the new AppImage: {e}. The previous AppImage was restored."));
+        }
+    };
+    if check != expected {
+        let _ = std::fs::remove_file(&target);
+        let _ = std::fs::rename(&backup, &target);
+        return Err("Written AppImage failed the second SHA-256 check. The previous AppImage was restored.".into());
+    }
+    let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
+    let mode_note = std::fs::metadata(&target)
+        .map(|m| m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false);
+    if !mode_note {
+        let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
+    }
+    let extracted_run = std::env::var("APPIMAGE_EXTRACT_AND_RUN").ok().map(|v| !v.is_empty() && v != "0").unwrap_or(false);
+    let run_note = if extracted_run {
+        " (APPIMAGE_EXTRACT_AND_RUN was set; the file on disk was replaced and the new version starts as a normal AppImage)"
+    } else {
+        ""
+    };
+    // Helper: wait for this process to exit, remove the backup, start the new AppImage.
+    let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; rm -f -- \"$2\"; exec \"$3\"";
+    let spawn = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(script)
+        .arg("synapsis-update")
+        .arg(std::process::id().to_string())
+        .arg(&backup)
+        .arg(&target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn();
+    match spawn {
+        Ok(_) => Ok((
+            format!(
+                "Update {} downloaded from the {REPO_OWNER}/{REPO_NAME} release, SHA-256 verified ({expected}), and {} was replaced (executable bit kept){run_note}. Synapsis will close and start the new version; the old file is removed after the swap.",
+                rel.tag,
+                target.display()
+            ),
+            true,
+        )),
+        Err(e) => Ok((
+            format!(
+                "Update {} downloaded, SHA-256 verified ({expected}), and {} was replaced (executable bit kept){run_note}. The automatic restart did not start ({e}); start Synapsis again from the AppImage to use the new version. The previous file is kept at {}.",
+                rel.tag,
+                target.display(),
+                backup.display()
+            ),
+            false,
+        )),
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
+fn install_downloaded(_rel: &ReleaseInfo) -> Result<(String, bool), String> {
+    Err("Updates are supported on Windows and Linux only.".into())
+}
+
+/// Result of an update attempt. `restart` is true when a helper is waiting to start the new
+/// version after this process exits.
+pub fn perform_update() -> Result<(String, bool), String> {
+    let rel = fetch_latest()?;
+    if !is_newer(&rel.tag, APP_VERSION) {
+        return Ok((format!("Synapsis is up to date (v{APP_VERSION}; latest release is {}).", rel.tag), false));
+    }
+    install_downloaded(&rel)
+}
+
+/// CLI `--update-install`: same download, SHA-256 verification and swap as Settings >
+/// Check For Updates.
 pub fn cli_install() -> Result<String, String> {
     let (msg, restart) = perform_update()?;
     if restart {
-        Ok(format!("{msg} The restart helper is waiting for this process to exit."))
+        Ok(format!("{msg} Restarting: this process closes and the new version starts."))
     } else {
         Ok(msg)
     }
@@ -415,8 +881,8 @@ pub fn cli_check() -> Result<String, String> {
     let rel = fetch_latest()?;
     if is_newer(&rel.tag, APP_VERSION) {
         Ok(format!(
-            "Update available: {} ({} asset {ASSET_EXE}, {} bytes). Installed: v{APP_VERSION}. Run Synapsis and use Settings > Check For Updates to install.",
-            rel.tag, REPO_OWNER, rel.exe_size
+            "Update available: {} ({} asset {}, {} bytes). Installed: v{APP_VERSION}. Run Synapsis and use Settings > Check For Updates to install.",
+            rel.tag, REPO_OWNER, rel.asset_name, rel.asset_size
         ))
     } else {
         Ok(format!("Synapsis is up to date: installed v{APP_VERSION}, latest release {}.", rel.tag))
@@ -455,11 +921,37 @@ mod tests {
         let ok = r#"{"tag_name":"v0.3.0","body":"notes","assets":[
             {"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v0.3.0/synapsis.exe","size":1234567},
             {"name":"synapsis.exe.sha256","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v0.3.0/synapsis.exe.sha256","size":80}]}"#;
-        let rel = parse_release_json(ok).unwrap();
+        let rel = parse_release_json_for(AssetKind::Exe, ok).unwrap();
         assert_eq!(rel.tag, "v0.3.0");
+        assert_eq!(rel.asset_name, "synapsis.exe");
         let no_sha = r#"{"tag_name":"v0.3.0","assets":[
             {"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v0.3.0/synapsis.exe","size":1234567}]}"#;
-        assert!(parse_release_json(no_sha).is_err());
+        assert!(parse_release_json_for(AssetKind::Exe, no_sha).is_err());
+    }
+
+    #[test]
+    fn linux_release_json_needs_an_appimage_asset() {
+        let appimage = r#"{"tag_name":"v1.0.1","body":"notes","assets":[
+            {"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe","size":14382080},
+            {"name":"synapsis.exe.sha256","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe.sha256","size":80},
+            {"name":"synapsis-1.0.1-x86_64.AppImage","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage","size":6000000},
+            {"name":"synapsis-1.0.1-x86_64.AppImage.sha256","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage.sha256","size":90}]}"#;
+        let rel = parse_release_json_for(AssetKind::AppImage, appimage).unwrap();
+        assert_eq!(rel.asset_name, "synapsis-1.0.1-x86_64.AppImage");
+        assert!(rel.asset_url.ends_with("/synapsis-1.0.1-x86_64.AppImage"));
+        assert!(rel.sha_url.ends_with("/synapsis-1.0.1-x86_64.AppImage.sha256"));
+        // The Windows asset alone is not enough for Linux.
+        let exe_only = r#"{"tag_name":"v1.0.1","assets":[
+            {"name":"synapsis.exe","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe","size":14382080},
+            {"name":"synapsis.exe.sha256","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis.exe.sha256","size":80}]}"#;
+        let err = parse_release_json_for(AssetKind::AppImage, exe_only).unwrap_err();
+        assert!(err.contains("no Linux AppImage asset"), "unexpected error: {err}");
+        // A Windows build never picks an AppImage and a Linux build never picks the exe.
+        assert!(parse_release_json_for(AssetKind::Exe, appimage).unwrap().asset_name == "synapsis.exe");
+        // A missing AppImage checksum is refused.
+        let no_sha = r#"{"tag_name":"v1.0.1","assets":[
+            {"name":"synapsis-1.0.1-x86_64.AppImage","browser_download_url":"https://github.com/fyzenon/synapsis/releases/download/v1.0.1/synapsis-1.0.1-x86_64.AppImage","size":6000000}]}"#;
+        assert!(parse_release_json_for(AssetKind::AppImage, no_sha).unwrap_err().contains("checksum"));
     }
 
     #[test]

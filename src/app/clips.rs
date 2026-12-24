@@ -98,20 +98,36 @@ fn load_thumbnail(ctx: &egui::Context, app: &mut SynapsisApp, path: &Path, ffmpe
 }
 
 fn open_path(path: &Path, reveal: bool) {
-    let mut cmd = Command::new("explorer.exe");
-    if reveal {
-        cmd.arg("/select,").arg(path);
-    } else {
-        cmd.arg(path);
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("explorer.exe");
+        if reveal {
+            cmd.arg("/select,").arg(path);
+        } else {
+            cmd.arg(path);
+        }
+        let _ = crate::win_proc::hidden(cmd).spawn();
     }
-    let _ = crate::win_proc::hidden(cmd).spawn();
+    #[cfg(not(windows))]
+    {
+        // Linux: xdg-open plays the clip (or opens the file's folder for a reveal request).
+        let target: &Path = if reveal { path.parent().unwrap_or(path) } else { path };
+        let _ = crate::clipper::open_in_system(target);
+    }
 }
 
 fn open_folder(dir: &Path) {
     let _ = std::fs::create_dir_all(dir);
-    let mut cmd = Command::new("explorer.exe");
-    cmd.arg(dir);
-    let _ = crate::win_proc::hidden(cmd).spawn();
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("explorer.exe");
+        cmd.arg(dir);
+        let _ = crate::win_proc::hidden(cmd).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = crate::clipper::open_in_system(dir);
+    }
 }
 
 fn rename_clip(old: &Path, new_name: &str) -> Result<PathBuf, String> {

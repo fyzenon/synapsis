@@ -16,6 +16,12 @@ pub fn thx_supported_pid(pid: u16) -> bool {
     matches!(pid, 0x056B | 0x056C)
 }
 
+/// True when THX V3 processing can run on this OS. The THX V3 native library exists for
+/// Windows only; on Linux the THX controls are hidden (the model facts above stay true).
+pub fn thx_available() -> bool {
+    cfg!(windows)
+}
+
 /// Synapse `useScaling_MicNoiseCancellation` default: UI 10..=100 <-> THX 10..=60.
 pub fn noise_reduction_ui_to_thx(ui: u8) -> i32 {
     let ui = ui.clamp(10, 100) as f32;

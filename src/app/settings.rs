@@ -96,7 +96,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         );
         card_note(ui, &active);
         if app.data.settings.theme_color == ThemeColor::System {
-            card_note(ui, "System follows the Windows app light/dark setting and updates when the Windows theme changes, even while Synapse is focused.");
+            card_note(ui, if cfg!(windows) { "System follows the Windows app light/dark setting and updates when the Windows theme changes, even while Synapse is focused." } else { "System follows the desktop color-scheme setting (GNOME color-scheme) and updates when it changes." });
         }
         card_note(ui, "Theme changes apply at once and are saved between runs.");
     });
@@ -114,22 +114,23 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             card_heading_row(
                 ui,
                 "AUTO-LAUNCH",
-                "Start with Windows adds one HKCU Run entry that passes --startup. The hidden option applies only to that startup launch; opening synapsis.exe directly always shows the window. An explicit --page or --hidden launch overrides it for checks.",
+                if cfg!(windows) { "Start with Windows adds one HKCU Run entry that passes --startup. The hidden option applies only to that startup launch; opening synapsis.exe directly always shows the window. An explicit --page or --hidden launch overrides it for checks." } else { "Start at login adds one XDG autostart entry (~/.config/autostart/synapsis.desktop) that passes --startup. The hidden option applies only to that login launch; starting Synapsis directly always shows the window." },
             );
             ui.add_space(8.0);
             let mut sw = app.data.settings.start_with_windows;
-            if razer_toggle(ui, &mut sw, "Start Synapsis with Windows") {
+            if razer_toggle(ui, &mut sw, if cfg!(windows) { "Start Synapsis with Windows" } else { "Start Synapsis at login" }) {
                 match crate::tray::apply_autostart(sw) {
                     Ok(()) => {
                         app.data.settings.start_with_windows = sw;
-                        let state = if crate::tray::autostart_registered() { "registered in HKCU Run" } else { "removed from HKCU Run" };
-                        app.engine.log(LogLevel::Info, format!("Settings: Start with Windows {} ({state}).", if sw { "ON" } else { "OFF" }));
+                        let (on_state, off_state) = if cfg!(windows) { ("registered in HKCU Run", "removed from HKCU Run") } else { ("registered in ~/.config/autostart/synapsis.desktop", "removed from ~/.config/autostart") };
+                        let state = if crate::tray::autostart_registered() { on_state } else { off_state };
+                        app.engine.log(LogLevel::Info, format!("Settings: Start with {} {} ({state}).", if cfg!(windows) { "Windows" } else { "the desktop session" }, if sw { "ON" } else { "OFF" }));
                         app.dirty();
-                        app.ok(if sw { "Start with Windows ON: Synapsis registered in HKCU Run." } else { "Start with Windows OFF: HKCU Run entry removed." });
+                        app.ok(if sw { format!("Autostart ON: Synapsis {on_state}.") } else { format!("Autostart OFF: entry {off_state}.") });
                     }
                     Err(err) => {
                         app.engine.log(LogLevel::Warn, format!("Settings: Start with Windows failed: {err}"));
-                        app.err(format!("Could not update the Windows startup entry: {err}"));
+                        app.err(format!("Could not update the startup entry: {err}"));
                     }
                 }
             }
@@ -139,14 +140,15 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 app.data.settings.start_hidden_in_tray = sh;
                 app.engine.log(LogLevel::Info, format!("Settings: Start hidden in the tray {}.", if sh { "ON" } else { "OFF" }));
                 app.dirty();
-                app.ok(if sh { "Start hidden in the tray ON: Windows startup opens only the tray icon. Opening synapsis.exe directly still shows the window." } else { "Start hidden in the tray OFF: Windows startup opens the window too." });
+                app.ok(if sh { "Start hidden in the tray ON: the login/startup launch opens only the tray icon. Starting Synapsis directly still shows the window." } else { "Start hidden in the tray OFF: the login/startup launch opens the window too." });
             }
             ui.add_space(6.0);
-            card_note(ui, "Synapsis closes to the tray; use Exit Synapsis in the tray menu to stop it fully.");
+            card_note(ui, if cfg!(windows) || app.tray_rx.is_some() { "Synapsis closes to the tray; use Exit Synapsis in the tray menu to stop it fully." } else { "No StatusNotifier tray host was found, so Synapsis shows its own menu bar with Check For Updates and Exit Synapsis, and closing the window exits." });
             card_note(
                 ui,
                 &format!(
-                    "HKCU Run value: {}.",
+                    "{}: {}.",
+                    if cfg!(windows) { "HKCU Run value" } else { "Autostart entry" },
                     if crate::tray::autostart_registered() { "Synapsis present" } else { "not set" }
                 ),
             );
@@ -388,7 +390,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             );
             ui.add_space(6.0);
             kv_row(ui, "UI", "Rust + eframe / egui 0.31 (wgpu renderer, glow fallback)");
-            kv_row(ui, "Live HID transport", if driver::platform::live_transport_supported() { "Windows (SetupAPI + HID feature reports)" } else { "Unavailable on this OS" });
+            kv_row(ui, "Live HID transport", if cfg!(windows) { "Windows (SetupAPI + HID feature reports)" } else if driver::platform::live_transport_supported() { "Linux (hidraw + HID feature reports)" } else { "Unavailable on this OS" });
             kv_row(ui, "Protocol", "90-byte feature reports with CRC; Kraken V4 64-byte report-0x02 frames; BLE v3.0 V2 frames");
             kv_row(ui, "Device catalog", &format!("{} models (OpenRazer tables + Razer manifest facts)", crate::core::catalog_count()));
             ui.add_space(8.0);
@@ -463,7 +465,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             card_heading_row(ui, "RELEASE NOTES", "What changed in recent rounds of this build.");
             ui.add_space(6.0);
             for (tag, text) in [
-                ("v1.0.0", "FFmpeg first-run check and window: on start Synapsis looks for ffmpeg on PATH (process PATH plus the saved user and machine PATH), in the ffmpeg folder next to the exe and in the data folder ffmpeg folder. When FFmpeg is missing a blocking window offers two choices: add FFmpeg to PATH yourself, then click Continue; or click Download and install FFmpeg (latest official Windows essentials build from gyan.dev, stored in <data>/ffmpeg/ffmpeg.exe and ffprobe.exe, folder added to the user PATH; Windows may show an admin (UAC) prompt, and if it is declined the window says to add the folder by hand). After either choice the check runs again; while it still fails the window stays and says what was found. Skip opens Synapsis without FFmpeg: the Clips tab features (replay buffer, Save clip now, Start/Stop recording, clipping settings, clip hotkeys, clip thumbnails) and the Save clip / Start-stop recording shortcuts on the Global Shortcuts tab are off and marked as needing FFmpeg; everything else works. The first-run choice (FFmpeg found/installed or skipped) is saved and the window never opens by itself again; the Set up FFmpeg / FFmpeg setup button at the top of the Clips and Global Shortcuts tabs opens it again, and when the check passes the features turn on at once. Device cards show a device picture instead of coloured squares: one small generic picture per device type (keyboard, mouse, headset, mouse dock or charging dock, mouse pad, microphone, speaker and one plain device picture for anything else), drawn in code with the current effect colours as lighting accents and bundled in the exe (no network fetch). Linux build: the same source produces the Windows synapsis.exe and a Linux AppImage; audio, HID hardware control, macros output, tray, raw input and the replay buffer stay Windows-only and the Linux build says so. Windows updater keeps offering synapsis.exe only and never the AppImage. Audit fixes: Color On Click restarts its worker if the worker channel closes, the card shows a stopped worker, the raw input start timeout joins the late thread, and the Debug log switch text is exact."),
+                ("v1.0.0", "FFmpeg first-run check and window: on start Synapsis looks for ffmpeg on PATH (process PATH plus the saved user and machine PATH), in the ffmpeg folder next to the exe and in the data folder ffmpeg folder. When FFmpeg is missing a blocking window offers two choices: add FFmpeg to PATH yourself, then click Continue; or click Download and install FFmpeg (latest official Windows essentials build from gyan.dev, stored in <data>/ffmpeg/ffmpeg.exe and ffprobe.exe, folder added to the user PATH; Windows may show an admin (UAC) prompt, and if it is declined the window says to add the folder by hand). After either choice the check runs again; while it still fails the window stays and says what was found. Skip opens Synapsis without FFmpeg: the Clips tab features (replay buffer, Save clip now, Start/Stop recording, clipping settings, clip hotkeys, clip thumbnails) and the Save clip / Start-stop recording shortcuts on the Global Shortcuts tab are off and marked as needing FFmpeg; everything else works. The first-run choice (FFmpeg found/installed or skipped) is saved and the window never opens by itself again; the Set up FFmpeg / FFmpeg setup button at the top of the Clips and Global Shortcuts tabs opens it again, and when the check passes the features turn on at once. Device cards show a device picture instead of coloured squares: one small generic picture per device type (keyboard, mouse, headset, mouse dock or charging dock, mouse pad, microphone, speaker and one plain device picture for anything else), drawn in code with the current effect colours as lighting accents and bundled in the exe (no network fetch). Linux build: the same source produces the Windows synapsis.exe and a Linux AppImage with full feature parity: hidraw HID control (Kraken V4, Logitech G502 HERO, RedDragon K582RGB V2), lighting, DPI, audio endpoints through PulseAudio/PipeWire (THX V3 itself stays Windows-only and its controls are hidden on Linux), macros through uinput, read-only evdev raw input and shortcuts, tray through StatusNotifier, clips through x11grab and FFmpeg on Linux, and an AppImage updater that replaces the running AppImage after SHA-256 verification. The Windows updater keeps offering synapsis.exe only and never the AppImage; the Linux updater never touches the exe. Audit fixes: Color On Click restarts its worker if the worker channel closes, the card shows a stopped worker, the raw input start timeout joins the late thread, and the Debug log switch text is exact."),
                 ("v0.9.3", "Debug log switch: synapsis.log and synapsis-frames.log are written only while Settings > Debug Log is ON; off by default, no file is created or appended by the app, the crash hook, stdout/stderr capture or background workers. Color On Key Press (RedDragon per-key page): on/off, colour, fade time. The K582RGB V2 firmware has no key-press effect and sends no key events, so Synapsis reads key down and key up with read-only Windows raw input (RIDEV_INPUTSINK; never blocks, suppresses or injects input), lights only the pressed key in the chosen colour over the per-key layout with EVision live colour frames (command 0x12, RAM only) while it is held, and fades it back over the fade time; command 0x13 ends the live stream when the last fade finishes. It keeps working while the window is hidden in the tray; the Fn key sends no key event. Color On Click (Logitech lighting page): on/off, colour, fade time. The G502 HERO firmware has no click effect, so Synapsis reads the mouse buttons with the same read-only raw input, lights the zones that list Solid in the click colour over HID++ 0x8070 live RAM, fades back at 25 Hz and restores the stored zone lighting with read-back. Both cards state which side does the work. Lower idle use: process scan every 6 s and companion scan every 30 s while idle (3 s / 12 s while a game or Razer Synapse runs; a Chroma SDK app such as a desktop wallpaper alone keeps the slow cadence), the background scan wakes the window only when its result changes, and the auto-apply check no longer clones settings every frame; a replay buffer that is only armed for games (enabled, no game running) no longer repaints the window 8 times a second (120 ms repaint only while the buffer, a recording, a pending save or an extra shortcut is active; otherwise the visible window wakes every 250 ms only to poll the clip hotkeys); scans stay paused in the tray."),
                 ("v0.9.2", "Brush animation on the keyboard per-key page: Static · keyboard keeps the painted colours stored in mode 20 and sends no frames. Breathing, Fade, Wave and Spectrum are drawn by Synapsis and sent to the keyboard as EVision live colour frames (command 0x12, 128 entries, 25 fps, RAM only while Synapsis runs); Animate Speed and Animate Offset control that Synapsis animation. The keyboard firmware has no per-key animation, offset or speed: its stored modes are whole-keyboard effects plus static mode 20. Selecting a Synapsis mode switches the keyboard to Custom per-key; in another mode the page shows that the animation is paused and offers a switch button. If the keyboard reports another mode while the saved mode is already 20, a Send mode 20 to the keyboard button writes the saved look again. Ending the animation, changing mode or closing the app sends command 0x13 so the keyboard shows its stored mode 20 colours again."),
                 ("v0.9.1", "Single instance during exit: a second launch that arrives while the running Synapsis is closing (tray Exit or an update restart) now takes the single-instance slot and starts normally instead of exiting with no app running. A maximized window keeps its maximized state when it is minimized, closed to the tray and reopened from the tray."),
@@ -538,13 +540,14 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             }
         }
         if open_folder {
-            let mut cmd = std::process::Command::new("explorer.exe");
-            cmd.arg(app.store.dir.as_os_str());
-            let _ = crate::win_proc::hidden(cmd).spawn();
+            if let Err(e) = crate::clipper::open_in_system(&app.store.dir) {
+                app.err(format!("Could not open the data folder: {e}"));
+            }
             app.engine.log(LogLevel::Info, format!("Migration: opened data folder {}.", app.store.dir.display()));
         }
         card_gap(ui);
-        // --- DYNAMIC LIGHTING ---------------------------------------------------
+        // --- DYNAMIC LIGHTING (Windows 11 only; the card is hidden on Linux) ----
+        if cfg!(windows) {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             card_heading_row(ui, "DYNAMIC LIGHTING", "Windows Dynamic Lighting hands Razer lighting control to Windows 11. This build does not hand devices over.");
@@ -564,10 +567,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             card_note(ui, "The button opens the Windows Settings page; it reads what Windows Dynamic Lighting sees and does not change Synapsis lighting.");
         });
         card_gap(ui);
+        }
         // --- UPDATES -------------------------------------------------------------
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            card_heading_row(ui, "UPDATES", "Synapsis checks the latest release of github.com/fyzenon/synapsis quietly at startup and can check again on demand. A new synapsis.exe is used only when it comes from the fyzenon/synapsis release download URL and its SHA-256 matches the synapsis.exe.sha256 asset from the same release; the file must also be a Windows executable (MZ). Unsigned files from any other source are refused.");
+            card_heading_row(ui, "UPDATES", if cfg!(windows) { "Synapsis checks the latest release of github.com/fyzenon/synapsis quietly at startup and can check again on demand. A new synapsis.exe is used only when it comes from the fyzenon/synapsis release download URL and its SHA-256 matches the synapsis.exe.sha256 asset from the same release; the file must also be a Windows executable (MZ). Unsigned files from any other source are refused." } else { "Synapsis checks the latest release of github.com/fyzenon/synapsis quietly at startup and can check again on demand. A new AppImage (synapsis-*-x86_64.AppImage) is used only when it comes from the fyzenon/synapsis release download URL and its SHA-256 matches that file's .sha256 asset from the same release; the file must be a Linux AppImage (ELF). The running AppImage (APPIMAGE) is replaced after a backup copy is made and the executable bit is kept. Windows exe files are never downloaded on Linux. Unsigned files from any other source are refused." });
             ui.add_space(6.0);
             kv_row(ui, "Installed version", &format!("v{APP_VERSION}"));
             kv_row(ui, "Latest release check", &app.update_status);
@@ -575,12 +579,12 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
             ui.horizontal_wrapped(|ui| {
                 if app.update_busy {
                     ui.add_enabled(false, egui::Button::new(RichText::new("Checking...").size(13.0)).corner_radius(7));
-                } else if secondary_button(ui, "Check For Updates").on_hover_text("Check GitHub for a newer release of fyzenon/synapsis. If a newer version exists, Synapsis downloads synapsis.exe, verifies its SHA-256 against the release checksum, replaces the running app and restarts.").clicked() {
+                } else if secondary_button(ui, "Check For Updates").on_hover_text(if cfg!(windows) { "Check GitHub for a newer release of fyzenon/synapsis. If a newer version exists, Synapsis downloads synapsis.exe, verifies its SHA-256 against the release checksum, replaces the running app and restarts." } else { "Check GitHub for a newer release of fyzenon/synapsis. If a newer version exists, Synapsis downloads synapsis-*-x86_64.AppImage, verifies its SHA-256 against the release checksum, replaces the running AppImage (backup kept until the swap is done, executable bit kept) and restarts." }).clicked() {
                     app.start_update_check(true);
                 }
-                ui.label(note(ui, "The tray icon right-click menu also has Check For Updates."));
+                ui.label(note(ui, if cfg!(windows) { "The tray icon right-click menu also has Check For Updates." } else { "The tray menu and the menu bar also have Check For Updates." }));
             });
-            card_note(ui, "When an update is downloaded and verified, Synapsis closes, a small helper waits for the process to exit, copies the new exe over the installed copy, starts it and deletes itself. If the check or verification fails, the installed app is left unchanged and the error is shown here.");
+            card_note(ui, if cfg!(windows) { "When an update is downloaded and verified, Synapsis closes, a small helper waits for the process to exit, copies the new exe over the installed copy, starts it and deletes itself. If the check or verification fails, the installed app is left unchanged and the error is shown here." } else { "When an update is downloaded and verified, the new AppImage is moved into the folder of the running AppImage (the old file is kept as <name>.old until the swap is verified, the executable bit is kept), Synapsis closes and a small helper removes the backup and starts the new AppImage. When the folder cannot be written or Synapsis does not run from an AppImage, the message says to download the new AppImage and run it by hand. If the check or verification fails, the installed AppImage is left unchanged." });
         });
     }
 }

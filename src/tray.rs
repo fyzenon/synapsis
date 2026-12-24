@@ -522,11 +522,446 @@ mod imp {
 #[cfg(windows)]
 pub use imp::{apply_autostart, autostart_registered, ensure_startup_flag, set_main_window_cloaked, signal_existing_open, spawn_tray};
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod imp {
+    //! Linux tray: one StatusNotifierItem (KDE/AppIndicator protocol, also served by the
+    //! GNOME AppIndicator extension) with a com.canonical.dbusmenu menu (Open Synapsis,
+    //! Check For Updates, Exit Synapsis). When no StatusNotifierWatcher runs on the session
+    //! bus, spawn_tray returns an error and the app shows its own menu bar with the same
+    //! actions (and closing the window exits). Autostart is a single XDG desktop entry in
+    //! ~/.config/autostart that passes --startup; a normal launch never starts hidden.
+    use super::{Receiver, TrayEvent};
+    use std::collections::HashMap;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::Mutex;
+    use std::thread;
+    use std::time::Duration;
+
+    use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+
+    static TRAY_TX: Mutex<Option<Sender<TrayEvent>>> = Mutex::new(None);
+    static TRAY_WAKE: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
+    pub const TRAY_SERVICE: &str = "org.synapsis.Tray";
+    const SNI_PATH: &str = "/StatusNotifierItem";
+    const MENU_PATH: &str = "/MenuBar";
+    const ITEM_OPEN: i32 = 1001;
+    const ITEM_CHECK: i32 = 1002;
+    const ITEM_EXIT: i32 = 1003;
+
+    fn send_event(ev: TrayEvent) {
+        if let Ok(guard) = TRAY_TX.lock() {
+            if let Some(tx) = guard.as_ref() {
+                let _ = tx.send(ev);
+            }
+        }
+        let wake = TRAY_WAKE.lock().ok().and_then(|g| g.clone());
+        if let Some(ctx) = wake {
+            ctx.request_repaint();
+        }
+    }
+
+    /// 32x32 ARGB icon drawn here (same look as the Windows tray icon: dark rounded tile,
+    /// green ring, green waveform bars). No external picture file is loaded.
+    fn icon_pixmap() -> Vec<(i32, i32, Vec<u8>)> {
+        let mut px = Vec::with_capacity(32 * 32 * 4);
+        for y in 0..32usize {
+            for x in 0..32usize {
+                let dx = x as f32 - 15.5;
+                let dy = y as f32 - 15.5;
+                let corner = (x < 7 && y < 7) || (x > 24 && y < 7) || (x < 7 && y > 24) || (x > 24 && y > 24);
+                let rounded_corner = corner && {
+                    let cx = if x < 7 { 7.0 } else if x > 24 { 24.0 } else { x as f32 };
+                    let cy = if y < 7 { 7.0 } else if y > 24 { 24.0 } else { y as f32 };
+                    let ddx = x as f32 - cx;
+                    let ddy = y as f32 - cy;
+                    ddx * ddx + ddy * ddy > 36.0
+                };
+                let transparent = (x < 2 || x > 29 || y < 2 || y > 29) || rounded_corner;
+                let mut argb = [0xFFu8, 0x0A, 0x0A, 0x0A];
+                let r = (dx * dx + dy * dy).sqrt();
+                if (9.0..=12.6).contains(&r) {
+                    argb = [0xFF, 0x2C, 0xD6, 0x44];
+                }
+                if r < 7.5
+                    && ((x >= 10 && x <= 11 && y >= 11 && y <= 20)
+                        || (x >= 15 && x <= 16 && y >= 9 && y <= 22)
+                        || (x >= 20 && x <= 21 && y >= 12 && y <= 19))
+                {
+                    argb = [0xFF, 0x2C, 0xD6, 0x44];
+                }
+                if transparent {
+                    argb = [0, 0, 0, 0];
+                }
+                px.extend_from_slice(&argb);
+            }
+        }
+        vec![(32, 32, px)]
+    }
+
+    struct Sni;
+
+    #[zbus::interface(name = "org.kde.StatusNotifierItem")]
+    impl Sni {
+        #[zbus(property)]
+        fn category(&self) -> String {
+            "ApplicationStatus".into()
+        }
+        #[zbus(property)]
+        fn id(&self) -> String {
+            "synapsis".into()
+        }
+        #[zbus(property)]
+        fn title(&self) -> String {
+            "Synapsis".into()
+        }
+        #[zbus(property)]
+        fn status(&self) -> String {
+            "Active".into()
+        }
+        #[zbus(property)]
+        fn item_is_menu(&self) -> bool {
+            false
+        }
+        #[zbus(property)]
+        fn menu(&self) -> OwnedObjectPath {
+            ObjectPath::from_static_str_unchecked(MENU_PATH).into()
+        }
+        #[zbus(property)]
+        fn icon_name(&self) -> String {
+            String::new()
+        }
+        #[zbus(property)]
+        fn icon_pixmap(&self) -> Vec<(i32, i32, Vec<u8>)> {
+            icon_pixmap()
+        }
+        #[zbus(property)]
+        fn attention_icon_name(&self) -> String {
+            String::new()
+        }
+        #[zbus(property)]
+        fn attention_icon_pixmap(&self) -> Vec<(i32, i32, Vec<u8>)> {
+            Vec::new()
+        }
+        #[zbus(property)]
+        fn overlay_icon_name(&self) -> String {
+            String::new()
+        }
+        #[zbus(property)]
+        fn overlay_icon_pixmap(&self) -> Vec<(i32, i32, Vec<u8>)> {
+            Vec::new()
+        }
+        #[zbus(property)]
+        fn tool_tip(&self) -> (String, Vec<(i32, i32, Vec<u8>)>, String, String) {
+            ("Synapsis".into(), Vec::new(), "Synapsis".into(), String::new())
+        }
+        fn activate(&self, _x: i32, _y: i32) {
+            send_event(TrayEvent::Open);
+        }
+        fn secondary_activate(&self, _x: i32, _y: i32) {}
+        fn context_menu(&self, _x: i32, _y: i32) {}
+        fn scroll(&self, _delta: i32, _orientation: String) {}
+    }
+
+    struct Menu;
+
+    fn label_props(label: &str) -> HashMap<String, Value<'static>> {
+        let mut m: HashMap<String, Value<'static>> = HashMap::new();
+        m.insert("label".into(), Value::new(label.to_string()));
+        m.insert("enabled".into(), Value::new(true));
+        m.insert("visible".into(), Value::new(true));
+        m.insert("type".into(), Value::new("standard".to_string()));
+        m
+    }
+
+    fn leaf(id: i32, label: &str) -> Value<'static> {
+        Value::new((id, label_props(label), Vec::<Value<'static>>::new()))
+    }
+
+    fn root_layout() -> Value<'static> {
+        let mut root: HashMap<String, Value<'static>> = HashMap::new();
+        root.insert("children-display".into(), Value::new("submenu".to_string()));
+        root.insert("visible".into(), Value::new(true));
+        let children = vec![
+            leaf(ITEM_OPEN, "Open Synapsis"),
+            leaf(ITEM_CHECK, "Check For Updates"),
+            leaf(ITEM_EXIT, "Exit Synapsis"),
+        ];
+        Value::new((0i32, root, children))
+    }
+
+    fn item_layout(id: i32) -> Option<Value<'static>> {
+        match id {
+            ITEM_OPEN => Some(leaf(ITEM_OPEN, "Open Synapsis")),
+            ITEM_CHECK => Some(leaf(ITEM_CHECK, "Check For Updates")),
+            ITEM_EXIT => Some(leaf(ITEM_EXIT, "Exit Synapsis")),
+            _ => None,
+        }
+    }
+
+    #[zbus::interface(name = "com.canonical.dbusmenu")]
+    impl Menu {
+        fn get_layout(
+            &self,
+            parent_id: i32,
+            _recursion_depth: i32,
+            _property_names: Vec<String>,
+        ) -> (u32, Value<'static>) {
+            let node = if parent_id == 0 { root_layout() } else { item_layout(parent_id).unwrap_or_else(root_layout) };
+            (1, node)
+        }
+        fn get_group_properties(
+            &self,
+            ids: Vec<i32>,
+            property_names: Vec<String>,
+        ) -> Vec<(i32, HashMap<String, Value<'static>>)> {
+            let all: Vec<(i32, HashMap<String, Value<'static>>)> = vec![
+                (ITEM_OPEN, label_props("Open Synapsis")),
+                (ITEM_CHECK, label_props("Check For Updates")),
+                (ITEM_EXIT, label_props("Exit Synapsis")),
+            ];
+            let mut out = Vec::new();
+            for (id, mut props) in all {
+                if !ids.is_empty() && !ids.contains(&id) {
+                    continue;
+                }
+                if !property_names.is_empty() {
+                    props.retain(|k, _| property_names.contains(k));
+                }
+                out.push((id, props));
+            }
+            out
+        }
+        fn get_property(&self, id: i32, name: String) -> Value<'static> {
+            let props = match id {
+                ITEM_OPEN => label_props("Open Synapsis"),
+                ITEM_CHECK => label_props("Check For Updates"),
+                ITEM_EXIT => label_props("Exit Synapsis"),
+                _ => HashMap::new(),
+            };
+            props.get(&name).cloned().unwrap_or_else(|| Value::new(String::new()))
+        }
+        fn event(&self, id: i32, event_id: String, _data: OwnedValue, _timestamp: u32) {
+            if event_id != "clicked" {
+                return;
+            }
+            match id {
+                ITEM_OPEN => send_event(TrayEvent::Open),
+                ITEM_CHECK => send_event(TrayEvent::CheckUpdates),
+                ITEM_EXIT => send_event(TrayEvent::Exit),
+                _ => {}
+            }
+        }
+        fn about_to_show(&self, _id: i32) -> bool {
+            false
+        }
+        fn about_to_show_group(&self, _ids: Vec<i32>) -> Vec<i32> {
+            Vec::new()
+        }
+        #[zbus(property)]
+        fn version(&self) -> u32 {
+            3
+        }
+        #[zbus(property)]
+        fn status(&self) -> String {
+            "normal".into()
+        }
+        #[zbus(property)]
+        fn text_direction(&self) -> String {
+            "ltr".into()
+        }
+        #[zbus(property)]
+        fn icon_theme_path(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    /// Ask the running instance (another process, or this one) to open its main window.
+    /// Calls the tray item's Activate method on the session bus. Returns false when no
+    /// Synapsis tray item owns the bus name yet.
+    pub fn signal_existing_open() -> bool {
+        let Ok(conn) = zbus::blocking::Connection::session() else { return false };
+        conn.call_method(
+            Some(TRAY_SERVICE),
+            SNI_PATH,
+            Some("org.kde.StatusNotifierItem"),
+            "Activate",
+            &(0i32, 0i32),
+        )
+        .is_ok()
+    }
+
+    pub fn spawn_tray(ctx: eframe::egui::Context) -> Result<Receiver<TrayEvent>, String> {
+        let (tx, rx) = mpsc::channel::<TrayEvent>();
+        if let Ok(mut guard) = TRAY_TX.lock() {
+            *guard = Some(tx);
+        }
+        if let Ok(mut guard) = TRAY_WAKE.lock() {
+            *guard = Some(ctx);
+        }
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        thread::Builder::new()
+            .name("synapsis-tray".into())
+            .spawn(move || {
+                let _ = crate::crash::guard_background("tray thread", (), move || {
+                    let ready = ready_tx.clone();
+                    let conn = match zbus::blocking::connection::Builder::session()
+                        .and_then(|b| b.serve_at(SNI_PATH, Sni))
+                        .and_then(|b| b.serve_at(MENU_PATH, Menu))
+                        .and_then(|b| b.name(TRAY_SERVICE))
+                        .and_then(|b| b.build())
+                    {
+                        Ok(c) => c,
+                        Err(e) => {
+                            let _ = ready.send(Err(format!("StatusNotifier tray icon is not available on the session bus ({e})")));
+                            return;
+                        }
+                    };
+                    // Register with the StatusNotifierWatcher (KDE Plasma, GNOME AppIndicator
+                    // extension, Xfce, Cinnamon, ...). Without a watcher no tray icon can show.
+                    let reg = conn.call_method(
+                        Some("org.kde.StatusNotifierWatcher"),
+                        "/StatusNotifierWatcher",
+                        Some("org.kde.StatusNotifierWatcher"),
+                        "RegisterStatusNotifierItem",
+                        &(TRAY_SERVICE),
+                    );
+                    if let Err(e) = reg {
+                        let _ = ready.send(Err(format!("no StatusNotifierWatcher on the session bus ({e})")));
+                        return;
+                    }
+                    let _ = ready.send(Ok(()));
+                    // The zbus executor thread serves the interfaces; keep this thread and the
+                    // connection alive until the process exits.
+                    loop {
+                        thread::sleep(Duration::from_secs(3600));
+                    }
+                });
+            })
+            .map_err(|e| e.to_string())?;
+        match ready_rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(Ok(())) => Ok(rx),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err("tray icon did not start in time".into()),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Autostart: ~/.config/autostart/synapsis.desktop with --startup
+    // -----------------------------------------------------------------------
+
+    const DESKTOP_NAME: &str = "synapsis.desktop";
+
+    fn autostart_dir() -> Option<std::path::PathBuf> {
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?;
+        Some(base.join("autostart"))
+    }
+
+    fn autostart_file() -> Option<std::path::PathBuf> {
+        autostart_dir().map(|d| d.join(DESKTOP_NAME))
+    }
+
+    /// Executable an autostart launch must use: the running AppImage when there is one
+    /// (APPIMAGE), otherwise this executable.
+    fn launch_target() -> Result<String, String> {
+        if let Ok(appimage) = std::env::var("APPIMAGE") {
+            let p = std::path::PathBuf::from(appimage.trim());
+            if !appimage.trim().is_empty() && p.is_file() {
+                return Ok(p.canonicalize().unwrap_or(p).display().to_string());
+            }
+        }
+        std::env::current_exe().map(|p| p.display().to_string()).map_err(|e| format!("could not find the Synapsis executable path: {e}"))
+    }
+
+    fn desktop_quote(path: &str) -> String {
+        if path.chars().any(|c| c.is_whitespace() || c == '\'' || c == '"' || c == '\\') {
+            format!("\"{}\"", path.replace('\\', "\\\\").replace('"', "\\\""))
+        } else {
+            path.to_string()
+        }
+    }
+
+    fn read_desktop() -> Option<String> {
+        std::fs::read_to_string(autostart_file()?).ok()
+    }
+
+    fn exec_line(text: &str) -> Option<String> {
+        text.lines().find_map(|l| l.strip_prefix("Exec=").map(|v| v.trim().to_string()))
+    }
+
+    fn exec_target_matches_own(exec: &str) -> bool {
+        let own = launch_target().unwrap_or_default();
+        if own.is_empty() {
+            return false;
+        }
+        let quote_own = desktop_quote(&own);
+        let lower = exec.to_ascii_lowercase();
+        lower.contains(&quote_own.to_ascii_lowercase()) || lower.contains(&own.to_ascii_lowercase())
+    }
+
+    fn exec_has_startup(exec: &str) -> bool {
+        exec.split_whitespace().any(|a| a.trim_matches('"') == "--startup")
+    }
+
+    /// True when the single autostart entry exists and points at this Synapsis.
+    pub fn autostart_registered() -> bool {
+        read_desktop()
+            .and_then(|t| exec_line(&t))
+            .map(|e| exec_target_matches_own(&e))
+            .unwrap_or(false)
+    }
+
+    /// Write or remove ~/.config/autostart/synapsis.desktop. The entry always passes
+    /// --startup, so only a login launch can use the hidden-tray option.
+    pub fn apply_autostart(enabled: bool) -> Result<(), String> {
+        let Some(file) = autostart_file() else {
+            return Err("HOME or XDG_CONFIG_HOME is not set, so the autostart folder is not known".into());
+        };
+        if !enabled {
+            match std::fs::remove_file(&file) {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => return Err(format!("cannot remove {}: {e}", file.display())),
+            }
+        }
+        let target = launch_target()?;
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        }
+        let body = format!(
+            "[Desktop Entry]\nType=Application\nName=Synapsis\nComment=Synapsis control studio\nExec={} --startup\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+            desktop_quote(&target)
+        );
+        std::fs::write(&file, body).map_err(|e| format!("cannot write {}: {e}", file.display()))
+    }
+
+    /// When autostart is ON and the entry already points at this app but has no --startup,
+    /// rewrite that one entry with --startup. Returns true when the file was updated.
+    pub fn ensure_startup_flag(enabled: bool) -> Result<bool, String> {
+        if !enabled {
+            return Ok(false);
+        }
+        let Some(exec) = read_desktop().and_then(|t| exec_line(&t)) else { return Ok(false) };
+        if !exec_target_matches_own(&exec) || exec_has_startup(&exec) {
+            return Ok(false);
+        }
+        apply_autostart(true)?;
+        Ok(true)
+    }
+
+    /// X11/Wayland have no DWM cloak here; the UI falls back to hiding the viewport.
+    pub fn set_main_window_cloaked(_cloaked: bool) -> bool {
+        false
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 mod imp {
     use super::{Receiver, TrayEvent};
     pub fn spawn_tray(_ctx: eframe::egui::Context) -> Result<Receiver<TrayEvent>, String> {
-        Err("tray is available on Windows only".into())
+        Err("tray is available on Windows and Linux only".into())
     }
     pub fn apply_autostart(_enabled: bool) -> Result<(), String> {
         Ok(())
