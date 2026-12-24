@@ -73,14 +73,19 @@ pub fn tick_shortcuts(app: &mut SynapsisApp, ctx: &egui::Context, now: Instant) 
                 if sc.shift { "Shift+" } else { "" },
                 sc.key.trim().to_ascii_uppercase()
             );
+            let ffmpeg_ok = app.ffmpeg_path().is_some();
             match sc.action.as_str() {
-                "save_clip" => {
+                "save_clip" if ffmpeg_ok => {
                     app.clipper.force_save_clip = true;
                     app.engine.log(LogLevel::Info, format!("Global shortcut {combo}: save clip requested."));
                 }
-                "toggle_record" => {
+                "toggle_record" if ffmpeg_ok => {
                     app.clipper.force_toggle_record = true;
                     app.engine.log(LogLevel::Info, format!("Global shortcut {combo}: start/stop recording requested."));
+                }
+                "save_clip" | "toggle_record" => {
+                    // Needs FFmpeg: the feature is off until FFmpeg is set up from the tab button.
+                    app.engine.log(LogLevel::Warn, format!("Global shortcut {combo}: {} not fired because FFmpeg is not set up.", action_label(&sc.action)));
                 }
                 "open_synapsis" => {
                     app.open_main_window(ctx);
@@ -260,6 +265,24 @@ pub fn shortcuts(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         "Extra global hotkeys polled while Synapsis runs, even in the background.",
         |_ui| {},
     );
+    // FFmpeg setup button at the top of the tab: the Save clip and Start/stop recording
+    // shortcuts need FFmpeg. The button opens the FFmpeg window again.
+    let ffmpeg_path = app.ffmpeg_path();
+    let ffmpeg_ok = ffmpeg_path.is_some();
+    ui.horizontal(|ui| {
+        let tip = if ffmpeg_ok {
+            "FFmpeg is available. Open the FFmpeg window to check PATH again or install a fresh copy."
+        } else {
+            "FFmpeg is needed for the Save clip and Start/stop recording shortcuts. Open the FFmpeg window to add it to PATH or download and install it."
+        };
+        if (if ffmpeg_ok { secondary_button(ui, "FFmpeg setup") } else { primary_button(ui, "Set up FFmpeg (needed)") }).on_hover_text(tip).clicked() {
+            super::ffmpeg_setup::open_modal(app);
+        }
+        match &ffmpeg_path {
+            Some(p) => ui.label(note(ui, &format!("FFmpeg: available ({})", p.display()))),
+            None => ui.label(RichText::new("FFmpeg: NOT SET UP. The Save clip and Start/stop recording shortcuts are off and marked below. Open Synapsis window works.").size(11.5).color(amber())),
+        };
+    });
     ui.add_space(8.0);
 
     let mut list = app.data.settings.global_shortcuts.clone();
@@ -300,7 +323,11 @@ pub fn shortcuts(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 let old_action = sc.action.clone();
                 let mut action = old_action.clone();
                 egui::ComboBox::from_id_salt(("sc_action", i)).selected_text(action_label(&action)).width(200.0).show_ui(ui, |ui| {
-                    for (id, label) in [("save_clip", "Save clip"), ("toggle_record", "Start/stop recording"), ("open_synapsis", "Open Synapsis window")] {
+                    for (id, label) in [
+                        ("save_clip", if ffmpeg_ok { "Save clip" } else { "Save clip (needs FFmpeg)" }),
+                        ("toggle_record", if ffmpeg_ok { "Start/stop recording" } else { "Start/stop recording (needs FFmpeg)" }),
+                        ("open_synapsis", "Open Synapsis window"),
+                    ] {
                         ui.selectable_value(&mut action, id.to_string(), label);
                     }
                 });
@@ -321,6 +348,9 @@ pub fn shortcuts(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 ui.label(RichText::new("Not active: choose at least one of Ctrl, Alt or Shift and one letter A-Z.").size(11.5).color(amber()));
             } else if let Some(j) = dup {
                 ui.label(RichText::new(format!("Not active: same keys as Shortcut {}.", j + 1)).size(11.5).color(amber()));
+            }
+            if (sc.action == "save_clip" || sc.action == "toggle_record") && !ffmpeg_ok {
+                ui.label(RichText::new(format!("Needs FFmpeg: {} is off until FFmpeg is set up (use the button at the top of this tab).", action_label(&sc.action))).size(11.5).color(amber()));
             }
         }
         ui.add_space(6.0);
@@ -354,6 +384,9 @@ fn action_label(id: &str) -> &'static str {
         _ => "Unknown",
     }
 }
+
+// The dropdown shows the needs-FFmpeg mark next to the two clip actions when FFmpeg is
+// missing (see shortcuts()); action_label stays the plain name for logs and the closed box.
 
 // Keep theme imports used.
 #[allow(dead_code)]

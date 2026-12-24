@@ -257,7 +257,7 @@ fn list_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
 // Device card (one tidy card per device, same layout for every brand)
 // ---------------------------------------------------------------------------
 
-const CARD_PREVIEW_H: f32 = 76.0;
+const CARD_PICTURE_H: f32 = 118.0;
 const CARD_TAGS_H: f32 = 56.0;
 
 /// Capability tags for a list card: the same real capabilities each brand showed before,
@@ -334,12 +334,13 @@ fn device_card(app: &SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice, card_w
                     }
                 });
                 ui.add_space(10.0);
-                // Light-zone preview of the current effect (the backplate is painted 10 px
-                // outside the rect, so indent the rect by 10 px to line it up with the card).
+                // Device picture: the generic type picture for this device (keyboard, mouse,
+                // headset, dock, mouse pad, microphone, speaker or plain device), drawn in code
+                // with the current effect colours as lighting accents.
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
                     let w = (ui.available_width() - 10.0).max(20.0);
-                    mesh_preview(ui, spec.layout, &colors, egui::vec2(w, CARD_PREVIEW_H));
+                    super::device_art::device_picture(ui, spec, &colors, egui::vec2(w, CARD_PICTURE_H));
                 });
                 ui.add_space(14.0);
                 // Capability tags. A fixed-height block keeps the footer at the same place on

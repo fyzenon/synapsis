@@ -7,7 +7,9 @@ mod chroma_apps;
 mod clips;
 mod connect;
 mod dashboard;
+mod device_art;
 mod devices;
+mod ffmpeg_setup;
 mod driver_lab;
 mod effects;
 mod linked;
@@ -721,6 +723,12 @@ pub struct SynapsisApp {
     /// Read-only raw input listener (keyboard + mouse) while a Color On ... switch is on.
     raw_input: Option<crate::driver::raw_input::Listener>,
     raw_input_error: Option<String>,
+    /// First-run FFmpeg check modal. When Some the app behind it is blocked.
+    ffmpeg_modal: Option<ffmpeg_setup::Modal>,
+    /// Path found by the last FFmpeg check (startup, Continue or automatic install). Lets
+    /// the features turn on at once when FFmpeg is on the saved user or machine PATH: the
+    /// running process PATH does not change until the next start.
+    ffmpeg_resolved: Option<PathBuf>,
     pub devices: Vec<RuntimeDevice>,
     pub page: Page,
     /// Round 16 game clipping engine (replay buffer, recording, hotkeys).
@@ -1042,9 +1050,16 @@ pub fn visible_detail_tabs_with_probe(spec: &DeviceSpec, probe: Option<&driver::
 }
 
 impl SynapsisApp {
+    /// FFmpeg usable by the clip features right now: the data folder copy, the app folder,
+    /// the process PATH, or the path the last check found on the saved user/machine PATH.
+    pub fn ffmpeg_path(&self) -> Option<PathBuf> {
+        crate::clipper::find_ffmpeg_in(&self.store.dir)
+            .or_else(|| self.ffmpeg_resolved.as_ref().filter(|p| p.is_file()).cloned())
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, saved_window: Option<WindowState>) -> Self {
         let mut store = Store::new(data_dir);
-        let data = store.load();
+        let mut data = store.load();
         let theme_design = data.settings.theme_design;
         let theme_color = data.settings.theme_color;
         let theme_light = theme::resolve_light(theme_color);
@@ -1158,6 +1173,19 @@ impl SynapsisApp {
             engine.log(LogLevel::Info, "Tray: started hidden in the tray (window not shown; use the tray icon or a second launch to open).");
         }
 
+        // FFmpeg first-run check: when the saved check has not passed and ffmpeg is missing
+        // (PATH, app folder, data folder), a blocking modal opens on the first frame. When
+        // the check passes here, the passed flag is saved so the modal never asks again.
+        let (ffmpeg_modal, ffmpeg_passed_now) = ffmpeg_setup::initial_check(&store.dir, &mut data);
+        if ffmpeg_passed_now {
+            store.dirty = true;
+        }
+        let ffmpeg_resolved = if ffmpeg_passed_now || data.settings.ffmpeg_check_passed {
+            crate::clipper::find_ffmpeg_fresh(&store.dir)
+        } else {
+            None
+        };
+
         let mut app = Self {
             data,
             store,
@@ -1166,6 +1194,8 @@ impl SynapsisApp {
             mouse_click: crate::driver::mouse_click::Controller::new(),
             raw_input: None,
             raw_input_error: None,
+            ffmpeg_modal,
+            ffmpeg_resolved,
             devices: Vec::new(),
             page: Page::Dashboard,
             clipper: crate::clipper::Clipper::new(),
@@ -2527,8 +2557,10 @@ impl SynapsisApp {
         self.raw_input_error.clone()
     }
 
-    /// Debug log switch: opens or closes the log file at once (engine, crash hook and stdout/
-    /// stderr fallback of the running app). With the switch off no file is created or appended.
+    /// Debug log switch: opens or closes the engine log file and the crash-hook log path at
+    /// once (the Color On workers use that path for their log lines too). stdout/stderr keep
+    /// the handles chosen at startup, so a relaunch routes them by the saved switch. With the
+    /// switch off no file is created or appended.
     pub fn set_debug_log(&mut self, on: bool) {
         if self.data.settings.debug_log == on {
             return;
@@ -6152,6 +6184,12 @@ impl eframe::App for SynapsisApp {
                 }
             }
         }
+        // First-run FFmpeg check: while the modal is open it blocks the whole app. No page is
+        // drawn or interactive until the check passes; the modal polls its download thread.
+        if self.ffmpeg_modal.is_some() {
+            ffmpeg_setup::modal_update(self, ctx);
+            return;
+        }
         // Full-rate animation runs only while a stream, macro preview or startup warm-up is
         // active. Pointer movement and scrolling draw one frame per input event through egui;
         // they do not start a continuous 60 fps redraw burst.
@@ -6275,8 +6313,20 @@ impl eframe::App for SynapsisApp {
         // Round 16 game clipping: replay buffer arming, hotkeys and notices.
         let mut clip_repaint: Option<Duration> = None;
         {
-            let clip_cfg = self.data.settings.clips.clone();
-            let ffmpeg = crate::clipper::find_ffmpeg();
+            let mut clip_cfg = self.data.settings.clips.clone();
+            let ffmpeg = self.ffmpeg_path();
+            // FFmpeg missing (first-run Skip, or the user removed it): every feature that needs
+            // FFmpeg stays off. No buffer start, no recording, no clip hotkeys, and no queued
+            // clip request fires later when FFmpeg appears. The Clips and Global Shortcuts
+            // tabs mark these features as needing FFmpeg and offer the Set up FFmpeg button.
+            if ffmpeg.is_none() {
+                clip_cfg.buffer_enabled = false;
+                if self.clipper.is_buffering() || self.clipper.is_recording() {
+                    self.clipper.stop_all();
+                }
+                self.clipper.buffer_failed = None;
+                self.clipper.cancel_queued_actions();
+            }
             // Round 21: the clip engine tick is guarded; a panic stops the buffer, logs it,
             // shows a short notice and the app keeps running (the buffer re-arms on a later tick).
             let notices = match crate::crash::guard("clip engine", || {

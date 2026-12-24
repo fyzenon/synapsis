@@ -458,6 +458,9 @@ fn logitech_lighting(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: 
                         app.mouse_click.frames_sent(),
                         click_zones.len()
                     )));
+                    if !app.mouse_click.worker_alive() {
+                        ui.label(note(ui, "Color On Click worker: NOT RUNNING. Clicks will not light the mouse until the worker restarts; Synapsis retries on the next update, or turn the switch off and on. The mouse keeps its stored lighting."));
+                    }
                 } else if let Some(err) = app.raw_input_error() {
                     ui.label(note(ui, &format!("Raw input listener did not start: {err}")));
                 } else {

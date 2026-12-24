@@ -387,7 +387,113 @@ fn system_cpu_secs() -> Option<(f64, f64)> {
 // ffmpeg / ffprobe lookup
 // ---------------------------------------------------------------------------
 
-/// Find the bundled ffmpeg next to the exe (dist/ffmpeg/ffmpeg.exe), or on PATH.
+/// FFmpeg executable name on this platform.
+#[cfg(windows)]
+pub const FFMPEG_FILE: &str = "ffmpeg.exe";
+#[cfg(not(windows))]
+pub const FFMPEG_FILE: &str = "ffmpeg";
+
+/// Expand %VAR% references in a PATH entry (registry PATH values are often REG_EXPAND_SZ).
+pub(crate) fn expand_env_vars(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        if let Some(j) = after.find('%') {
+            let name = &after[..j];
+            if !name.is_empty() && !name.contains('%') && !name.contains('\\') && !name.contains('/') {
+                if let Some(v) = std::env::var_os(name) {
+                    out.push_str(&v.to_string_lossy());
+                }
+                rest = &after[j + 1..];
+                continue;
+            }
+        }
+        out.push('%');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// PATH entries from the running process environment.
+fn env_path_dirs() -> Vec<PathBuf> {
+    std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn registry_path_dirs(root: windows_sys::Win32::System::Registry::HKEY, sub: &str) -> Vec<PathBuf> {
+    use windows_sys::Win32::System::Registry::*;
+    let mut out = Vec::new();
+    let sub_w: Vec<u16> = sub.encode_utf16().chain(std::iter::once(0)).collect();
+    let name_w: Vec<u16> = "Path".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut key = std::ptr::null_mut();
+        if RegOpenKeyExW(root, sub_w.as_ptr(), 0, KEY_READ, &mut key) != 0 {
+            return out;
+        }
+        let mut ty: u32 = 0;
+        let mut len: u32 = 0;
+        if RegQueryValueExW(key, name_w.as_ptr(), std::ptr::null(), &mut ty, std::ptr::null_mut(), &mut len) == 0 && len > 0 {
+            let mut buf = vec![0u16; (len as usize / 2) + 2];
+            let mut l2 = (buf.len() * 2) as u32;
+            if RegQueryValueExW(key, name_w.as_ptr(), std::ptr::null(), &mut ty, buf.as_mut_ptr() as *mut u8, &mut l2) == 0 {
+                let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+                let text = String::from_utf16_lossy(&buf[..n]);
+                for part in text.split(';') {
+                    let p = expand_env_vars(part.trim());
+                    if !p.is_empty() {
+                        out.push(PathBuf::from(p));
+                    }
+                }
+            }
+        }
+        RegCloseKey(key);
+    }
+    out
+}
+
+/// Saved user PATH entries (HKCU\Environment\Path) on Windows; empty elsewhere.
+pub(crate) fn user_path_dirs() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        registry_path_dirs(windows_sys::Win32::System::Registry::HKEY_CURRENT_USER, "Environment")
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Saved machine PATH entries on Windows; empty elsewhere.
+pub(crate) fn machine_path_dirs() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        registry_path_dirs(
+            windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+            "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// True when `dirs` lists `dir` (case-insensitive, trailing separators ignored).
+#[allow(dead_code)]
+pub(crate) fn path_contains(dirs: Vec<PathBuf>, dir: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().trim().trim_end_matches(['\\', '/']).replace('/', "\\").to_ascii_lowercase();
+    let want = norm(dir);
+    dirs.iter().any(|d| norm(d) == want)
+}
+
+/// Find the bundled ffmpeg next to the exe (dist/ffmpeg/ffmpeg.exe), the development tools
+/// folder, the SYNAPSIS_FFMPEG variable, or on PATH (process PATH). Cheap: no registry reads,
+/// so it is safe to call every frame.
 pub fn find_ffmpeg() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("SYNAPSIS_FFMPEG") {
         let pb = PathBuf::from(p);
@@ -408,6 +514,41 @@ pub fn find_ffmpeg() -> Option<PathBuf> {
     let dev = PathBuf::from("tools/ffmpeg/ffmpeg.exe");
     if dev.is_file() {
         return Some(dev);
+    }
+    for dir in env_path_dirs() {
+        let p = dir.join(FFMPEG_FILE);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Find FFmpeg including the data folder copy (`<data>/ffmpeg/ffmpeg.exe`). Cheap per-frame lookup.
+pub fn find_ffmpeg_in(data_dir: &Path) -> Option<PathBuf> {
+    let local = data_dir.join("ffmpeg").join(FFMPEG_FILE);
+    if local.is_file() {
+        return Some(local);
+    }
+    find_ffmpeg()
+}
+
+/// Find FFmpeg for the first-run check: data folder, app folder, process PATH, and on Windows
+/// the saved user and machine PATH from the registry, so a PATH change made while the app runs
+/// (or written by the automatic install) is seen at once.
+pub fn find_ffmpeg_fresh(data_dir: &Path) -> Option<PathBuf> {
+    let local = data_dir.join("ffmpeg").join(FFMPEG_FILE);
+    if local.is_file() {
+        return Some(local);
+    }
+    if let Some(p) = find_ffmpeg() {
+        return Some(p);
+    }
+    for dir in user_path_dirs().into_iter().chain(machine_path_dirs().into_iter()) {
+        let p = dir.join(FFMPEG_FILE);
+        if p.is_file() {
+            return Some(p);
+        }
     }
     None
 }
@@ -791,12 +932,16 @@ impl ClipMonitor {
                         let mut due = last_grab.elapsed() >= Duration::from_millis(MONITOR_POLL_MS);
                         if !due {
                             // Fast path: any new keyboard/mouse input asks for a check now.
-                            let mut li = win::LastInputInfo::default();
-                            li.cb_size = std::mem::size_of::<win::LastInputInfo>() as u32;
-                            let ok = unsafe { win::GetLastInputInfo(&mut li) } != 0;
-                            if ok && li.dw_time != last_input {
-                                last_input = li.dw_time;
-                                due = true;
+                            // GetLastInputInfo is Windows only; other platforms use the 250 ms poll.
+                            #[cfg(windows)]
+                            {
+                                let mut li = win::LastInputInfo::default();
+                                li.cb_size = std::mem::size_of::<win::LastInputInfo>() as u32;
+                                let ok = unsafe { win::GetLastInputInfo(&mut li) } != 0;
+                                if ok && li.dw_time != last_input {
+                                    last_input = li.dw_time;
+                                    due = true;
+                                }
                             }
                         }
                         if !due {
@@ -1108,6 +1253,14 @@ impl Clipper {
 
     pub fn pending_save(&self) -> bool {
         self.pending_save.is_some()
+    }
+
+    /// Drop queued clip actions (Save clip now / Start-stop recording requests). Used when
+    /// FFmpeg is not available, so an old request does not fire later when FFmpeg appears.
+    pub fn cancel_queued_actions(&mut self) {
+        self.force_save_clip = false;
+        self.force_toggle_record = false;
+        self.pending_save = None;
     }
 
     pub fn buffer_bytes(&self) -> usize {

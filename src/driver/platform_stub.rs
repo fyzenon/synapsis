@@ -117,6 +117,11 @@ impl KrakenSession {
         Err("Live HID transport is implemented for Windows only.".into())
     }
 
+    /// No live session exists on this platform, so there is never input to drain.
+    pub fn drain_input(&self) -> usize {
+        0
+    }
+
     pub fn exchange(&self, _frame: &[u8; 64], _seq: u8, _flag: u8, _command: u8) -> Result<[u8; 64], String> {
         Err("Live HID transport is implemented for Windows only.".into())
     }

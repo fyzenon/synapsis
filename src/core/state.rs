@@ -414,6 +414,14 @@ pub struct UserSettings {
     /// (or synapsis-frames.log) and does not route stdout/stderr to a file.
     #[serde(default)]
     pub debug_log: bool,
+    /// FFmpeg check passed on the last check (FFmpeg is available).
+    #[serde(default)]
+    pub ffmpeg_check_passed: bool,
+    /// First-run FFmpeg choice made: FFmpeg was found/installed, or the user clicked Skip.
+    /// When true the first-run modal never opens by itself on a later start; the user can
+    /// still open it from the Set up FFmpeg button on the Clips and Global Shortcuts tabs.
+    #[serde(default)]
+    pub ffmpeg_first_run_done: bool,
     /// Last page shown, restored on reopen (Razer-style return to last page).
     pub last_page: String,
     /// Round 16 game clipping settings.
@@ -483,6 +491,8 @@ impl Default for UserSettings {
             connection_notifications: ConnectionNotify::Both,
             in_app_notices: false,
             debug_log: false,
+            ffmpeg_check_passed: false,
+            ffmpeg_first_run_done: false,
             last_page: "dashboard".into(),
             clips: ClipSettings::default(),
             global_shortcuts: Vec::new(),

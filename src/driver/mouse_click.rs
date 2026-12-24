@@ -221,7 +221,10 @@ impl Controller {
     /// Ask for this click effect (Some) or none (None). With None the worker restores the
     /// stored zone lighting, sends its last lines and stops its thread.
     pub fn set_job(&mut self, job: Option<ClickJob>) {
-        if job == self.current {
+        // A job is only "already set" when its worker is still alive. If the worker thread
+        // stopped (for example after an internal error), the same job restarts a fresh worker
+        // instead of returning early and sticking.
+        if job == self.current && (job.is_none() || self.worker_alive()) {
             return;
         }
         if job.is_none() {
@@ -230,18 +233,31 @@ impl Controller {
             self.current = None;
             return;
         }
-        if self.tx.is_none() {
+        if self.tx.is_none() || !self.worker_alive() {
+            self.stop_worker();
             self.start_worker();
         }
         self.state.set_enabled(true);
-        if let Some(tx) = &self.tx {
-            if tx.send(Cmd::Set(job.clone())).is_err() {
-                self.tx = None;
-                self.worker = None;
-                self.active.store(false, Ordering::Relaxed);
-            }
+        let send_failed = match &self.tx {
+            Some(tx) => tx.send(Cmd::Set(job.clone())).is_err(),
+            None => true,
+        };
+        if send_failed {
+            // The worker channel closed. Drop the dead worker and clear `current` so the next
+            // call starts a fresh worker instead of returning early as if this job were live.
+            self.stop_worker();
+            self.current = None;
+            emit(&self.events, ClickEvent::Warn(
+                "Color On Click: the worker stopped; Synapsis restarts it on the next update. The mouse keeps its stored lighting.".into(),
+            ));
+            return;
         }
         self.current = job;
+    }
+
+    /// True when the Color On Click worker thread is running and its channel is open.
+    pub fn worker_alive(&self) -> bool {
+        self.tx.is_some() && self.worker.as_ref().map(|h| !h.is_finished()).unwrap_or(false)
     }
 
     fn start_worker(&mut self) {
@@ -252,7 +268,22 @@ impl Controller {
         let clicks = self.clicks.clone();
         let state = self.state.clone();
         self.state.set_waker(tx.clone());
-        match std::thread::Builder::new().name("synapsis-mouse-click".into()).spawn(move || worker(rx, events, frames, active, clicks, state)) {
+        let events_panic = events.clone();
+        let active_panic = active.clone();
+        let spawned = std::thread::Builder::new().name("synapsis-mouse-click".into()).spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                worker(rx, events, frames, active, clicks, state)
+            }));
+            if result.is_err() {
+                active_panic.store(false, Ordering::Relaxed);
+                if let Ok(mut g) = events_panic.lock() {
+                    g.push_back(ClickEvent::Warn(
+                        "Color On Click worker stopped after an internal error; Synapsis restarts it. The mouse keeps its stored lighting.".into(),
+                    ));
+                }
+            }
+        });
+        match spawned {
             Ok(handle) => {
                 self.tx = Some(tx);
                 self.worker = Some(handle);

@@ -239,13 +239,28 @@ mod imp {
                     Err(err)
                 }
                 Err(_) => {
-                    // Timeout or thread ended early: stop the window if it exists and report.
-                    let hwnd = WINDOW_HWND.swap(0, Ordering::SeqCst);
-                    if hwnd != 0 {
-                        unsafe { PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0) };
-                    }
+                    // Timeout or thread ended early: clear the sink first so a late-starting
+                    // window cannot deliver events, close the window if it exists, and wait a
+                    // bounded time for the late thread to end and be joined (a window that
+                    // appears during the wait is closed on the next look).
                     if let Ok(mut guard) = SINK.lock() {
                         *guard = None;
+                    }
+                    let mut thread = thread;
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(900);
+                    loop {
+                        let hwnd = WINDOW_HWND.swap(0, Ordering::SeqCst);
+                        if hwnd != 0 {
+                            unsafe { PostMessageW(hwnd as HWND, WM_CLOSE, 0, 0) };
+                        }
+                        if thread.is_finished() {
+                            let _ = thread.join();
+                            break;
+                        }
+                        if std::time::Instant::now() >= deadline {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(20));
                     }
                     Err("The raw input listener did not answer in time.".into())
                 }

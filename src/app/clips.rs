@@ -59,7 +59,7 @@ fn fmt_len(seconds: f32) -> String {
 
 fn refresh_clips(app: &mut SynapsisApp) {
     let cfg = app.data.settings.clips.clone();
-    let ff = clipper::find_ffmpeg();
+    let ff = app.ffmpeg_path();
     let clips = clipper::list_clips(&cfg, ff.as_deref());
     let used: u64 = clips.iter().map(|c| c.size_bytes).sum();
     app.clips_ui.storage_used = used;
@@ -170,7 +170,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         app.clips_ui.refresh_at = Instant::now();
         refresh_clips(app);
     }
-    let ffmpeg = clipper::find_ffmpeg();
+    let ffmpeg = app.ffmpeg_path();
+    let ffmpeg_ok = ffmpeg.is_some();
     let cfg = app.data.settings.clips.clone();
     let dir = clipper::clips_dir(&cfg);
     let dir_display = dir.display().to_string();
@@ -179,24 +180,51 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let mut save_now = false;
     let mut toggle_record = false;
     let mut open_dir = false;
+    let mut open_ffmpeg = false;
     page_header(
         ui,
         "Cortex",
         "Clips",
         "Game clipping with a RAM replay buffer. The last seconds stay in memory; a hotkey writes the clip.",
         |ui| {
-            if primary_button(ui, "Save clip now").clicked() {
-                save_now = true;
-            }
-            let rec_text = if app.clipper.is_recording() { "Stop recording" } else { "Start recording" };
-            if secondary_button(ui, rec_text).clicked() {
-                toggle_record = true;
-            }
+            // The features below need FFmpeg: while it is missing they are disabled and
+            // the button at the top opens the FFmpeg window again.
+            ui.add_enabled_ui(ffmpeg_ok, |ui| {
+                if primary_button(ui, "Save clip now").on_disabled_hover_text("Needs FFmpeg. Use the Set up FFmpeg button at the top of this tab.").clicked() {
+                    save_now = true;
+                }
+                let rec_text = if app.clipper.is_recording() { "Stop recording" } else { "Start recording" };
+                if secondary_button(ui, rec_text).on_disabled_hover_text("Needs FFmpeg. Use the Set up FFmpeg button at the top of this tab.").clicked() {
+                    toggle_record = true;
+                }
+            });
             if secondary_button(ui, "Open clips folder").clicked() {
                 open_dir = true;
             }
+            let setup_tip = if ffmpeg_ok {
+                "FFmpeg is available. Open the FFmpeg window to check PATH again or install a fresh copy."
+            } else {
+                "FFmpeg is needed for game clips. Open the FFmpeg window to add it to PATH or download and install it."
+            };
+            let setup = if ffmpeg_ok { secondary_button(ui, "FFmpeg setup") } else { primary_button(ui, "Set up FFmpeg (needed)") };
+            if setup.on_hover_text(setup_tip).clicked() {
+                open_ffmpeg = true;
+            }
         },
     );
+    if open_ffmpeg {
+        super::ffmpeg_setup::open_modal(app);
+        return;
+    }
+    if !ffmpeg_ok {
+        banner(
+            ui,
+            amber(),
+            "FFmpeg needed",
+            "Game clips need FFmpeg. These features are off and marked as needing FFmpeg: the replay buffer, Save clip now, Start/Stop recording, the clip hotkeys, clip thumbnails and clip details. The button above opens the FFmpeg window to add FFmpeg to PATH or download and install it. The clip list, Play, Open in folder, Rename, Delete and every other page work without FFmpeg.",
+        );
+        ui.add_space(8.0);
+    }
 
     // ------------------------------------------------------------ Status cards
     let buffer_on = app.clipper.is_buffering();
@@ -211,7 +239,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let tile_w = ((avail.min(1280.0) - gap * (cols - 1.0)) / cols).max(200.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-        let buffer_state = if buffer_on {
+        let buffer_state = if !ffmpeg_ok {
+            "Needs FFmpeg".into()
+        } else if buffer_on {
             format!("On, {:.0} s buffered", app.clipper.buffer_seconds())
         } else if recording {
             "Recording".into()
@@ -220,28 +250,33 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
         } else {
             "Off".into()
         };
-        let buffer_sub = if cfg.buffer_enabled {
+        let buffer_sub = if !ffmpeg_ok {
+            "Off until FFmpeg is set up (button at top)".into()
+        } else if cfg.buffer_enabled {
             format!("{:.1} MB in RAM · ffmpeg {:.1}% of one core", app.clipper.buffer_mb(), app.clipper.buffer_cpu.process_percent)
         } else {
             "Turn the buffer on below".into()
         };
-        stat_tile(ui, tile_w, "REPLAY BUFFER", &buffer_state, &buffer_sub, if buffer_on { accent() } else { muted_fg() });
+        let buffer_color = if !ffmpeg_ok { amber() } else if buffer_on { accent() } else { muted_fg() };
+        stat_tile(ui, tile_w, "REPLAY BUFFER", &buffer_state, &buffer_sub, buffer_color);
         let game_text = game.clone().unwrap_or_else(|| "No known game".into());
-        let game_sub = if game.is_some() { "In the foreground now" } else if cfg.games_only { "Buffer waits for a known game" } else { "Buffer works for everything" };
-        stat_tile(ui, tile_w, "ACTIVE GAME", &game_text, game_sub, if game.is_some() { accent() } else { muted_fg() });
-        let rec_text = if recording { format!("REC {}", fmt_len(app.clipper.record_seconds())) } else { "Idle".into() };
-        let rec_sub = format!("{} · {} fps target", cfg.hotkey_record, 60);
-        stat_tile(ui, tile_w, "RECORDING", &rec_text, &rec_sub, if recording { red() } else { muted_fg() });
+        let game_sub = if !ffmpeg_ok { "Game detection also waits for FFmpeg" } else if game.is_some() { "In the foreground now" } else if cfg.games_only { "Buffer waits for a known game" } else { "Buffer works for everything" };
+        stat_tile(ui, tile_w, "ACTIVE GAME", &game_text, game_sub, if game.is_some() && ffmpeg_ok { accent() } else { muted_fg() });
+        let rec_text = if !ffmpeg_ok { "Needs FFmpeg".into() } else if recording { format!("REC {}", fmt_len(app.clipper.record_seconds())) } else { "Idle".into() };
+        let rec_sub = if !ffmpeg_ok { "Off until FFmpeg is set up (button at top)".into() } else { format!("{} · {} fps target", cfg.hotkey_record, 60) };
+        stat_tile(ui, tile_w, "RECORDING", &rec_text, &rec_sub, if !ffmpeg_ok { amber() } else if recording { red() } else { muted_fg() });
         let store_text = format!("{} clips · {}", app.clips_ui.storage_files, human_size(app.clips_ui.storage_used));
         let store_sub = format!("Cap {:.2} GB · oldest removed first ({:.0}% used)", cfg.storage_cap_gb, used_pct);
         stat_tile(ui, tile_w, "CLIP STORAGE", &store_text, &store_sub, if used_pct > 90.0 { amber() } else { cyan() });
     });
 
-    if let Some(err) = &app.clipper.buffer_failed {
-        ui.add_space(8.0);
-        banner(ui, amber(), "Replay buffer", err);
+    if ffmpeg_ok {
+        if let Some(err) = &app.clipper.buffer_failed {
+            ui.add_space(8.0);
+            banner(ui, amber(), "Replay buffer", err);
+        }
     }
-    if cfg.buffer_enabled && cfg.games_only && !buffer_on && game.is_none() {
+    if ffmpeg_ok && cfg.buffer_enabled && cfg.games_only && !buffer_on && game.is_none() {
         ui.add_space(8.0);
         ui.label(note(ui, &format!("Buffer is on and waits for a known game in the foreground (for example cs2.exe, valorant.exe, GTA5.exe). Current foreground app: {}. Turn \"Games only\" off to buffer everything.", clipper::foreground_exe().unwrap_or_else(|| "desktop".into()))));
     }
@@ -254,11 +289,11 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
     let two_cols = max_w > 900.0;
     if two_cols {
         ui.columns(2, |cols_ui| {
-            settings_card(app, &mut cols_ui[0], &cfg, &dir_display);
+            settings_card(app, &mut cols_ui[0], &cfg, &dir_display, ffmpeg_ok);
             how_card(app, &mut cols_ui[1], &cfg);
         });
     } else {
-        settings_card(app, ui, &cfg, &dir_display);
+        settings_card(app, ui, &cfg, &dir_display, ffmpeg_ok);
         how_card(app, ui, &cfg);
     }
     ui.add_space(12.0);
@@ -296,7 +331,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     );
                 } else {
                     ui.painter().rect_filled(rect, 6.0, input_bg());
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "NO THUMBNAIL", egui::FontId::proportional(11.0), muted_fg());
+                    let label = if ffmpeg_ok { "NO THUMBNAIL" } else { "NEEDS FFMPEG" };
+                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.0), if ffmpeg_ok { muted_fg() } else { amber() });
                 }
                 ui.add_space(12.0);
                 ui.vertical(|ui| {
@@ -377,7 +413,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     open_folder(&clipper::clips_dir(&cfg));
                 }
             }
-            None => app.err("ffmpeg.exe was not found next to the app (dist/ffmpeg/ffmpeg.exe). Clipping is not available."),
+            None => app.err("Game clips need FFmpeg. Use the Set up FFmpeg button at the top of the Clips tab to add it to PATH or install it."),
         }
     }
 
@@ -433,9 +469,21 @@ enum Action {
     Delete(PathBuf),
 }
 
-fn settings_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings, dir_display: &str) {
+fn settings_card(app: &mut SynapsisApp, ui: &mut egui::Ui, cfg: &ClipSettings, dir_display: &str, ffmpeg_ok: bool) {
     let mut c = cfg.clone();
     let mut changed = false;
+    if !ffmpeg_ok {
+        // Needs-FFmpeg features are off: the clipping settings are not shown or editable
+        // until FFmpeg is available again.
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            card_heading_row(ui, "CLIPPING SETTINGS", "Saved with the app data. Changes apply at once.");
+            ui.add_space(4.0);
+            ui.label(RichText::new("NEEDS FFMPEG").size(11.5).strong().color(amber()));
+            ui.label(body("Clipping settings are off until FFmpeg is set up: replay buffer, clip length, quality preset, audio, clip hotkeys and the clip saved notice all need FFmpeg. Saved values are kept. Use the Set up FFmpeg button at the top of this tab to add FFmpeg to PATH or download and install it."));
+        });
+        return;
+    }
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         card_heading_row(ui, "CLIPPING SETTINGS", "These settings are saved with the app data. Changes apply at once.");

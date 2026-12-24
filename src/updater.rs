@@ -164,7 +164,7 @@ pub fn validate_asset_url(url: &str) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
-fn http_get(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn http_get(url: &str) -> Result<Vec<u8>, String> {
     use std::ptr::null_mut;
     use windows_sys::Win32::Networking::WinHttp::*;
     let rest = url
@@ -248,7 +248,7 @@ fn http_get(url: &str) -> Result<Vec<u8>, String> {
             WinHttpCloseHandle(req);
             WinHttpCloseHandle(connect);
             WinHttpCloseHandle(session);
-            return Err(format!("GitHub returned HTTP status {status} for {host}."));
+            return Err(format!("{host} returned HTTP status {status}."));
         }
         let mut out = Vec::new();
         let mut buf = vec![0u8; 65536];
