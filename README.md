@@ -47,11 +47,11 @@ Synapsis uses the public OpenRazer per-model facts for Razer keyboards and mice 
 
 ## Download
 
-**Windows (64-bit):** download `synapsis.exe` from the [latest release](https://github.com/fyzenon/synapsis/releases/latest) and run it. No installer, no account and no Razer Synapse are needed. The exe is not code-signed, so Windows SmartScreen may warn you. Compare the SHA-256 of the file with the SHA-256 line at the bottom of the release notes. The v1.1.0 release asset is `synapsis.exe`; its SHA-256 and size are in the release notes.
+**Windows (64-bit):** download `synapsis.exe` from the [latest release](https://github.com/fyzenon/synapsis/releases/latest) and run it. No installer, no account and no Razer Synapse are needed. The exe is not code-signed, so Windows SmartScreen may warn you. Compare the SHA-256 of the file with the SHA-256 line at the bottom of the release notes.
 
-**Updates:** Synapsis checks GitHub releases at startup and on demand (Settings > Updates, the tray menu or `synapsis.exe --update-check`). Synapsis v1.0.0 and newer can update to v1.1.0 from inside the app. v0.9.3 and older need the new exe downloaded by hand once.
+**Linux (x86-64):** download `synapsis-1.1.0-x86_64.AppImage` from the [latest release](https://github.com/fyzenon/synapsis/releases/latest), make it executable (`chmod +x`) and run it. The AppImage has the same v1.1.0 source as the Windows exe. THX V3 and the Chroma SDK takeover are Windows-only and are hidden on Linux with a plain note. On Linux, install `packaging/udev/99-synapsis.rules`, reload udev, add your user to the `input` group and replug the device. The AppImage needs FUSE (`libfuse2`); without it, run it with `APPIMAGE_EXTRACT_AND_RUN=1`. Compare the SHA-256 with the release notes.
 
-**Linux:** the last Linux build is `synapsis-1.0.0-x86_64.AppImage` in the [v1.0.0 release](https://github.com/fyzenon/synapsis/releases/tag/v1.0.0). The v1.1.0 release has the Windows exe only, so Synapsis on Linux cannot update to v1.1.0. On Linux, install `packaging/udev/99-synapsis.rules`, reload udev, add your user to the `input` group and replug the device. The AppImage needs FUSE (`libfuse2`); without it, run it with `APPIMAGE_EXTRACT_AND_RUN=1`.
+**Updates:** Synapsis checks GitHub releases at startup and on demand (Settings > Updates, the tray menu or `--update-check`). Synapsis v1.0.0 and newer can update to v1.1.0 from inside the app: the exe is replaced in place on Windows, and the AppImage is replaced in its folder on Linux. v0.9.3 and older need the new exe downloaded by hand once. Every update is checked against the SHA-256 line at the bottom of the release notes (or the GitHub asset digest) before it is installed. The SHA-256 and size of each v1.1.0 release file are in the [v1.1.0 release notes](https://github.com/fyzenon/synapsis/releases/tag/v1.1.0).
 
 ## Build from source
 
