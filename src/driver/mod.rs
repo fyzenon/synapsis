@@ -2119,6 +2119,98 @@ impl DriverEngine {
         res
     }
 
+    /// Read the extended-matrix effect arguments and brightness back from the device
+    /// (class 0x0F, GET 0x82 / 0x84). Returns (effect arguments, brightness value 0..255).
+    fn read_back_extended_lighting(
+        &mut self,
+        spec: &DeviceSpec,
+        l: &openrazer_facts::LightingFacts,
+        interface: Option<&HidInterface>,
+        data: &AppData,
+    ) -> Result<(Vec<u8>, u8), String> {
+        let tx = self.tx_for(spec.pid);
+        let eff = self.send_report("Read back effect", get_effect_extended(tx, VARSTORE, l.led_id)?, interface, Some(spec), data)?;
+        let bri = self.send_report("Read back brightness", get_brightness_extended(tx, VARSTORE, l.led_id)?, interface, Some(spec), data)?;
+        let args = eff.response_args().to_vec();
+        if args.get(2).is_none() {
+            return Err(format!("{} effect read-back reply was too short.", spec.name));
+        }
+        let b = bri
+            .response_args()
+            .get(2)
+            .copied()
+            .ok_or_else(|| format!("{} brightness read-back reply was too short.", spec.name))?;
+        Ok((args, b))
+    }
+
+    /// Verify an Ornata V3 lighting write by reading the effect arguments and brightness back.
+    /// The effect reply is compared byte for byte with the arguments that were sent (varstore,
+    /// LED, effect id, Static colours, Wave direction, Breathing colours), so a change the
+    /// keyboard ignored is caught even when the effect id stayed the same. Only the values
+    /// given as Some are compared. A write the keyboard acknowledged but did not apply is an
+    /// error, not a success. Live test on a real Ornata V3: writes applied and read back
+    /// correctly, also while the Razer Synapse services were running; a keyboard left in a
+    /// stuck state (acknowledges writes, applies none) recovered after its USB device was
+    /// restarted, which is the same reset as unplugging and replugging it.
+    fn verify_ornata_lighting(
+        &mut self,
+        spec: &DeviceSpec,
+        l: &openrazer_facts::LightingFacts,
+        want_effect: Option<&EffectSpec>,
+        want_value: Option<u8>,
+        interface: Option<&HidInterface>,
+        data: &AppData,
+    ) -> Result<String, String> {
+        let (got_args, got_value) = self.read_back_extended_lighting(spec, l, interface, data)?;
+        let got_id = got_args.get(2).copied().unwrap_or(0xFF);
+        let expected_args = want_effect.map(|e| extended_effect_args(VARSTORE, l.led_id, e));
+        let bad_effect = match &expected_args {
+            Some(exp) => !ornata_effect_matches(exp, &got_args),
+            None => false,
+        };
+        let bad_value = want_value.map(|w| w != got_value).unwrap_or(false);
+        let effect_name = |id: u8| -> String {
+            match id {
+                0x00 => "Off".to_string(),
+                0x01 => "Static".to_string(),
+                0x02 => "Breathing".to_string(),
+                0x03 => "Spectrum".to_string(),
+                0x04 => "Wave".to_string(),
+                other => format!("effect 0x{other:02X}"),
+            }
+        };
+        let pct = |v: u8| -> u8 { ((v as u16 * 100 + 127) / 255) as u8 };
+        let got_text = match (want_effect.is_some(), want_value.is_some()) {
+            (true, true) => format!("{} at {}% brightness", effect_name(got_id), pct(got_value)),
+            (true, false) => effect_name(got_id),
+            _ => format!("{}% brightness", pct(got_value)),
+        };
+        if bad_effect || bad_value {
+            let want_id = expected_args.as_ref().and_then(|a| a.get(2).copied());
+            let want_text = match (want_id, want_value) {
+                (Some(e), Some(v)) => format!("{} at {}% brightness", effect_name(e), pct(v)),
+                (Some(e), None) => effect_name(e),
+                (None, Some(v)) => format!("{}% brightness", pct(v)),
+                (None, None) => String::new(),
+            };
+            // Same effect id but different bytes (a colour or wave direction the keyboard
+            // ignored): show both argument lists so the mismatch is visible.
+            let bytes_note = match &expected_args {
+                Some(exp) if bad_effect && want_id == Some(got_id) => {
+                    format!(" (effect bytes read back {}, sent {})", hex_args(&got_args), hex_args(exp))
+                }
+                _ => String::new(),
+            };
+            let msg = format!(
+                "{} acknowledged the write, but did not apply it: read-back reports {} instead of {}{}. Unplug the keyboard's USB cable and plug it back in to reset its lighting controller, then try again.",
+                spec.name, got_text, want_text, bytes_note
+            );
+            self.log(LogLevel::Warn, msg.clone());
+            return Err(msg);
+        }
+        Ok(format!("Read-back confirms {got_text}."))
+    }
+
     /// Push the active lighting effect, custom frames for software effects, and brightness.
     pub fn apply_lighting(
         &mut self,
@@ -2164,6 +2256,10 @@ impl DriverEngine {
                 };
                 self.send_report("Lighting off", report, interface, Some(spec), data)?;
                 sent += 1;
+                if self.safety.mode() == EngineMode::LiveArmed && is_ornata_v3(spec) {
+                    let rb = self.verify_ornata_lighting(spec, &l, Some(&off), None, interface, data)?;
+                    return Ok(format!("Lighting off sent ({sent} report). {rb}"));
+                }
                 return Ok(format!("Lighting off sent ({sent} report)."));
             }
             let software_effect = effect.kind.is_software_rendered();
@@ -2205,15 +2301,23 @@ impl DriverEngine {
             };
             self.send_report("Set brightness", brightness_report, interface, Some(spec), data)?;
             sent += 1;
+            // Ornata V3: confirm the write by reading effect and brightness back; a write the
+            // keyboard did not apply is reported as an error, never as success.
+            let verified = if self.safety.mode() == EngineMode::LiveArmed && is_ornata_v3(spec) {
+                Some(self.verify_ornata_lighting(spec, &l, Some(&chosen), Some(value), interface, data)?)
+            } else {
+                None
+            };
+            let suffix = verified.map(|v| format!(" {v}")).unwrap_or_default();
             return Ok(if software_effect {
                 format!(
-                    "{}: per-key frames are not sent to {}. Static base colour sent with brightness {}% ({sent} reports).",
+                    "{}: per-key frames are not sent to {}. Static base colour sent with brightness {}% ({sent} reports).{suffix}",
                     effect.kind.label(),
                     spec.name,
                     lighting.brightness
                 )
             } else {
-                format!("{} effect sent with brightness {}% ({sent} reports).", effect.kind.label(), lighting.brightness)
+                format!("{} effect sent with brightness {}% ({sent} reports).{suffix}", effect.kind.label(), lighting.brightness)
             });
         }
 
@@ -2451,6 +2555,10 @@ impl DriverEngine {
                 set_brightness_standard(tx, VARSTORE, BACKLIGHT_LED, value)?
             };
             self.send_report("Set brightness", report, interface, Some(spec), data)?;
+            if self.safety.mode() == EngineMode::LiveArmed && is_ornata_v3(spec) {
+                let rb = self.verify_ornata_lighting(spec, &l, None, Some(value), interface, data)?;
+                return Ok(format!("Brightness {}% queued. {rb}", settings.lighting.brightness));
+            }
             return Ok(format!("Brightness {}% queued.", settings.lighting.brightness));
         }
         let tx = self.tx_for(spec.pid);
@@ -2607,6 +2715,10 @@ impl DriverEngine {
                 let off_spec = EffectSpec::preset(EffectKind::Off);
                 let report = if l.extended { set_effect_extended(tx, VARSTORE, l.led_id, &off_spec)? } else { set_effect_standard(tx, &off_spec)? };
                 self.send_report("Lighting off", report, interface, Some(spec), data)?;
+                if self.safety.mode() == EngineMode::LiveArmed && is_ornata_v3(spec) {
+                    let rb = self.verify_ornata_lighting(spec, &l, Some(&off_spec), None, interface, data)?;
+                    return Ok(format!("Lighting off sent (1 report); brightness was not changed. {rb}"));
+                }
                 return Ok("Lighting off sent (1 report); brightness was not changed.".into());
             }
             let software_effect = effect.kind.is_software_rendered();
@@ -2625,6 +2737,10 @@ impl DriverEngine {
             let report = if l.extended { set_effect_extended(tx, VARSTORE, l.led_id, &chosen)? } else { set_effect_standard(tx, &chosen)? };
             self.send_report(label, report, interface, Some(spec), data)?;
             sent += 1;
+            if self.safety.mode() == EngineMode::LiveArmed && is_ornata_v3(spec) {
+                let rb = self.verify_ornata_lighting(spec, &l, Some(&chosen), None, interface, data)?;
+                return Ok(format!("{} effect sent ({sent} report); brightness was not changed. {rb}", effect.kind.label()));
+            }
             return Ok(format!("{} effect sent ({sent} report); brightness was not changed.", effect.kind.label()));
         }
         let (var_store, led_id) = extended_target(spec);
@@ -3670,29 +3786,94 @@ pub fn probe_device_readonly(iface: &HidInterface, spec: &DeviceSpec, seq_base: 
         protocol: "Razer 90-byte feature reports (GET only)".into(),
         ..DeviceProbe::default()
     };
-    let tx = if spec.pid == 0x028D { 0x1F } else { 0x1F };
-    match get_firmware(tx).and_then(|r| {
-        let bytes = r.to_bytes();
-        platform::hid_exchange(&iface.device_path, &bytes).map(|rx| RazerReport::from_bytes(&rx)).map_err(|e| e.to_string())
-    }) {
-        Ok(resp) => {
-            let ok = resp.status == STATUS_SUCCESS && resp.crc_valid();
-            probe.answers.push(ProbeAnswer {
-                label: "firmware".into(),
-                command: 0x00,
-                data: ok.then(|| resp.response_args().to_vec()),
-                error: if ok { None } else { Some(format!("reply status 0x{:02X}", resp.status)) },
-            });
-            probe.lighting_answered = spec.capabilities.lighting;
+    let tx = 0x1F;
+    let ask = |label: &str, command: u8, report: Result<RazerReport, String>, probe: &mut DeviceProbe| -> Option<Vec<u8>> {
+        let answer = report.and_then(|r| {
+            let bytes = r.to_bytes();
+            let rx = platform::hid_exchange(&iface.device_path, &bytes)?;
+            let resp = RazerReport::from_bytes(&rx);
+            if resp.status != STATUS_SUCCESS {
+                return Err(format!("reply status 0x{:02X}", resp.status));
+            }
+            if !resp.crc_valid() {
+                return Err("reply CRC did not match".to_string());
+            }
+            Ok(resp)
+        });
+        match answer {
+            Ok(resp) => {
+                let data = resp.response_args().to_vec();
+                probe.answers.push(ProbeAnswer { label: label.into(), command, data: Some(data.clone()), error: None });
+                Some(data)
+            }
+            Err(e) => {
+                probe.answers.push(ProbeAnswer { label: label.into(), command, data: None, error: Some(e) });
+                None
+            }
         }
-        Err(e) => probe.answers.push(ProbeAnswer {
-            label: "firmware".into(),
-            command: 0x00,
-            data: None,
-            error: Some(e),
-        }),
+    };
+    if ask("firmware", 0x00, get_firmware(tx), &mut probe).is_none() {
+        return probe;
     }
+    // Ornata V3, the model whose lighting reads were checked live: also ask for the effect
+    // (class 0x0F, GET 0x82) and brightness (GET 0x84) and show the Lighting tab only when
+    // both answer, so a keyboard that cannot be read gets no dead Lighting page. Other models
+    // keep the firmware-only probe: their GET 0x82/0x84 support and transaction IDs were not
+    // checked live here, so no extra lighting GET is sent to them.
+    if is_ornata_v3(spec) {
+        if let Some(l) = confirmed_lighting(spec).ok().filter(|l| l.extended) {
+            let effect = ask("effect", 0x0F, get_effect_extended(tx, VARSTORE, l.led_id), &mut probe);
+            let brightness = ask("brightness", 0x0F, get_brightness_extended(tx, VARSTORE, l.led_id), &mut probe);
+            probe.lighting_answered = effect.as_ref().and_then(|d| d.get(2)).is_some()
+                && brightness.as_ref().and_then(|d| d.get(2)).is_some();
+            probe.brightness = brightness.and_then(|d| d.get(2).copied());
+            return probe;
+        }
+    }
+    probe.lighting_answered = spec.capabilities.lighting;
     probe
+}
+
+/// Razer Ornata V3 (USB 1532:02A1): 10-zone lighting keyboard. It is the model whose
+/// lighting GETs were checked on real hardware in this build, so its writes are read back.
+pub fn is_ornata_v3(spec: &DeviceSpec) -> bool {
+    spec.brand == Brand::Razer && spec.pid == 0x02A1
+}
+
+/// Effects the firmware can run for this device, in picker order. The Ornata V3 has no
+/// reactive, starlight, wheel or app-rendered effect (OpenRazer Ornata V3 method list and
+/// the Synapse 4 device manifest), so those choices are hidden instead of shown dead.
+pub fn lighting_effect_choices(spec: &DeviceSpec) -> Vec<EffectKind> {
+    if is_ornata_v3(spec) {
+        vec![
+            EffectKind::Off,
+            EffectKind::Static,
+            EffectKind::Breathing,
+            EffectKind::Spectrum,
+            EffectKind::Wave,
+        ]
+    } else {
+        EffectKind::all_quick().to_vec()
+    }
+}
+
+/// Chroma Studio custom frames are not sent to the Ornata V3 (10 zones, no per-key map), so
+/// its Lighting tab hides the Studio buttons and saved Studio effects instead of dead ends.
+pub fn lighting_studio_entry_available(spec: &DeviceSpec) -> bool {
+    !is_ornata_v3(spec)
+}
+
+/// Compare an Ornata V3 effect read-back with the arguments that were sent. Live GET 0x82
+/// replies return the stored bytes exactly (for example Static `01 05 01 00 00 01 44 F0 8A`,
+/// Wave right to left `01 05 04 02 28 00`), so a colour or direction change the keyboard
+/// ignored does not match.
+fn ornata_effect_matches(expected: &[u8], got: &[u8]) -> bool {
+    !expected.is_empty() && expected == got
+}
+
+/// Space-separated uppercase hex of a short argument list, for the read-back error message.
+fn hex_args(args: &[u8]) -> String {
+    args.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
 }
 
 /// True when the model is a keyboard, keypad or mouse: these use the OpenRazer facts table.
@@ -4537,6 +4718,53 @@ mod tests {
         settings.lighting.effect = EffectSpec::preset(EffectKind::Spectrum);
         let err = engine.apply_lighting(&v4x, &settings, None, &data).unwrap_err();
         assert!(err.contains("no Spectrum Cycling effect command"), "{err}");
+    }
+
+    #[test]
+    fn ornata_read_back_matches_the_stored_effect_bytes() {
+        // Live Ornata V3 GET 0x82 replies after each write (firmware 2.2): the keyboard stores
+        // exactly the bytes of the SET, so the read-back compares the full argument list.
+        let mut st = EffectSpec::preset(EffectKind::Static);
+        st.params.color1 = [0x44, 0xF0, 0x8A];
+        let sent = extended_effect_args(VARSTORE, BACKLIGHT_LED, &st);
+        assert_eq!(sent, vec![0x01, 0x05, 0x01, 0x00, 0x00, 0x01, 0x44, 0xF0, 0x8A]);
+        let got = [0x01, 0x05, 0x01, 0x00, 0x00, 0x01, 0x44, 0xF0, 0x8A];
+        assert!(ornata_effect_matches(&sent, &got));
+        // A colour-only change the keyboard did not apply is caught.
+        let mut red = st.clone();
+        red.params.color1 = [0xFF, 0x00, 0x00];
+        let red_sent = extended_effect_args(VARSTORE, BACKLIGHT_LED, &red);
+        assert!(!ornata_effect_matches(&red_sent, &got));
+        // Wave direction: live replies were [01 05 04 01 28 00] and [01 05 04 02 28 00].
+        let mut wave = EffectSpec::preset(EffectKind::Wave);
+        wave.params.direction = WaveDirection::LeftToRight;
+        assert_eq!(extended_effect_args(VARSTORE, BACKLIGHT_LED, &wave), vec![0x01, 0x05, 0x04, 0x01, 0x28, 0x00]);
+        wave.params.direction = WaveDirection::RightToLeft;
+        assert_eq!(extended_effect_args(VARSTORE, BACKLIGHT_LED, &wave), vec![0x01, 0x05, 0x04, 0x02, 0x28, 0x00]);
+        assert!(ornata_effect_matches(&[0x01, 0x05, 0x04, 0x02, 0x28, 0x00], &[0x01, 0x05, 0x04, 0x02, 0x28, 0x00]));
+        assert!(!ornata_effect_matches(&[0x01, 0x05, 0x04, 0x02, 0x28, 0x00], &[0x01, 0x05, 0x04, 0x01, 0x28, 0x00]));
+        // Breathing: live replies were single [01 05 02 01 00 01 A2 68 FF], dual
+        // [01 05 02 02 00 02 A2 68 FF 2D D4 EF] and random [01 05 02 00 00 00].
+        let mut br = EffectSpec::preset(EffectKind::Breathing);
+        br.params.random_color = false;
+        br.params.two_colors = false;
+        br.params.color1 = [0xA2, 0x68, 0xFF];
+        assert_eq!(
+            extended_effect_args(VARSTORE, BACKLIGHT_LED, &br),
+            vec![0x01, 0x05, 0x02, 0x01, 0x00, 0x01, 0xA2, 0x68, 0xFF]
+        );
+        br.params.two_colors = true;
+        br.params.color2 = [0x2D, 0xD4, 0xEF];
+        assert_eq!(
+            extended_effect_args(VARSTORE, BACKLIGHT_LED, &br),
+            vec![0x01, 0x05, 0x02, 0x02, 0x00, 0x02, 0xA2, 0x68, 0xFF, 0x2D, 0xD4, 0xEF]
+        );
+        br.params.two_colors = false;
+        br.params.random_color = true;
+        assert_eq!(extended_effect_args(VARSTORE, BACKLIGHT_LED, &br), vec![0x01, 0x05, 0x02, 0x00, 0x00, 0x00]);
+        // The stuck state on the real keyboard (all-zero read-back) never matches.
+        assert!(!ornata_effect_matches(&sent, &[0, 0, 0, 0, 0, 0]));
+        assert!(!ornata_effect_matches(&[], &got));
     }
 
     #[test]

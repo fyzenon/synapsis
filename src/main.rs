@@ -999,6 +999,7 @@ fn self_check() -> bool {
     );
     let wired_tabs = catalog::spec_for_pid(0x056B).map(|s| synapsis::app::visible_detail_tabs(&s));
     let keyboard_tabs = catalog::spec_for_pid(0x028D).map(|s| synapsis::app::visible_detail_tabs(&s));
+    let ornata_tabs = catalog::spec_for_pid(0x02A1).map(|s| synapsis::app::visible_detail_tabs(&s));
     use synapsis::app::DeviceDetailTab;
     let tabs_ok = wired_tabs.as_ref().map(|t| {
         *t == vec![DeviceDetailTab::Lighting, DeviceDetailTab::Audio, DeviceDetailTab::Mic, DeviceDetailTab::Info]
@@ -1010,8 +1011,11 @@ fn self_check() -> bool {
                 && t.contains(&DeviceDetailTab::Controls)
                 && !t.contains(&DeviceDetailTab::Mic)
                 && t.first() == Some(&DeviceDetailTab::Lighting)
+        }).unwrap_or(false)
+        && ornata_tabs.as_ref().map(|t| {
+            *t == vec![DeviceDetailTab::Lighting, DeviceDetailTab::Info]
         }).unwrap_or(false);
-    check(&mut results, tabs_ok, "device tabs: Kraken V4 shows Lighting, Audio, Mic, Info (no empty Performance/Controls); keyboards keep Performance and Controls");
+    check(&mut results, tabs_ok, "device tabs: Kraken V4 shows Lighting, Audio, Mic, Info (no empty Performance/Controls); keyboards keep Performance and Controls; Ornata V3 shows Lighting and Info only");
     let link_cmd_ok = driver::protocol::K64_CMD_GET_LINK == 0x20
         && driver::protocol::K64_CMD_GET_CHROMA == 0x40
         && driver::protocol::K64_CMD_GET_BRIGHTNESS == 0x41;
@@ -1060,6 +1064,61 @@ fn self_check() -> bool {
         keyboard_mouse_ok,
         "keyboards and mice: OpenRazer per-PID facts (lighting family, tx, polling command, DPI), DPI stage encoding and read decoders",
     );
+    let ornata_ok = catalog::spec_for_pid(0x02A1)
+        .map(|s| {
+            let c = &s.capabilities;
+            let facts = driver::openrazer_facts::facts(0x02A1);
+            let effects = facts.map(|f| f.effects).unwrap_or(0);
+            let choices = driver::lighting_effect_choices(&s);
+            let bw_choices = catalog::spec_for_pid(0x028D).map(|b| driver::lighting_effect_choices(&b).len()).unwrap_or(0);
+            c.lighting
+                && !c.per_key
+                && c.zones == 10
+                && !c.dpi
+                && c.polling_rates.is_empty()
+                && !c.remap
+                && !c.macros
+                && !c.game_mode
+                && !c.hypershift
+                && c.onboard_profiles == 0
+                && driver::is_ornata_v3(&s)
+                && !driver::is_ornata_v3(&catalog::spec_for_pid(0x028D).unwrap_or_else(|| s.clone()))
+                && driver::lighting_studio_entry_available(&s) == false
+                && choices == vec![EffectKind::Off, EffectKind::Static, EffectKind::Breathing, EffectKind::Spectrum, EffectKind::Wave]
+                && choices.iter().all(|k| effects & driver::effect_bit(*k) != 0)
+                && choices.iter().all(|k| {
+                    let want = match k {
+                        EffectKind::Off => 0u8,
+                        EffectKind::Static => 1,
+                        EffectKind::Breathing => 2,
+                        EffectKind::Spectrum => 3,
+                        EffectKind::Wave => 4,
+                        _ => 0xFF,
+                    };
+                    extended_effect_args(VARSTORE, BACKLIGHT_LED, &EffectSpec::preset(*k)).get(2).copied() == Some(want)
+                })
+                && effects & driver::openrazer_facts::FX_REACTIVE == 0
+                && effects & driver::openrazer_facts::FX_STARLIGHT == 0
+                && effects & driver::openrazer_facts::FX_WHEEL == 0
+                && bw_choices == 13
+        })
+        .unwrap_or(false);
+    check(
+        &mut results,
+        ornata_ok,
+        "Razer Ornata V3 (0x02A1): 10-zone lighting only, no per-key/remap/polling/DPI/game mode, five on-board effects (Off/Static/Breathing/Spectrum/Wave), no reactive/starlight/wheel, no Studio entry",
+    );
+    // A saved effect the Ornata cannot run falls back to a supported one.
+    let ornata_fallback_ok = catalog::spec_for_pid(0x02A1)
+        .map(|s| {
+            let mut data = AppData::default();
+            let slot = data.settings_for_device("det-02A1", &s);
+            slot.lighting.effect = EffectSpec::preset(EffectKind::Starlight);
+            let slot = data.settings_for_device("det-02A1", &s);
+            slot.lighting.effect.kind == EffectKind::Wave
+        })
+        .unwrap_or(false);
+    check(&mut results, ornata_fallback_ok, "Razer Ornata V3: an unsupported saved lighting effect falls back to Wave");
     let dongle_msg = driver::k64_transport_error(K64_WIRELESS_FLAG, "No reply from the headset. Check that it is powered on and linked.".into());
     check(
         &mut results,

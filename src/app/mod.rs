@@ -950,7 +950,12 @@ impl DeviceDetailTab {
 /// Tabs that have real content for this device. Empty tabs are hidden:
 /// - Kraken V4 (0x056B / 0x056C) has no Performance or Controls command, so those tabs are hidden.
 ///   It gets the separate Mic tab because it has confirmed microphone controls.
-/// - Performance and Controls show only for keyboards, keypads and mice.
+/// - Performance shows only when the device has a Performance control: DPI, polling rates,
+///   game mode, Hypershift, rapid trigger, analog or calibration. Keyboards, keypads and mice
+///   keep it when they list remap or macro capability (so the keyboard/mouse pages that had
+///   it before still have it); the Razer Ornata V3 lists none of these, so it is hidden there.
+/// - Controls shows only when a keyboard, keypad or mouse has remap or macro capability. The
+///   Ornata V3 has neither, so its empty Controls page is hidden.
 /// - Audio and Mic show only for the Kraken V4 family, the only models with confirmed audio and
 ///   microphone commands in this build. Other audio-category models would get an empty Audio page,
 ///   so that tab is hidden for them.
@@ -961,8 +966,17 @@ pub fn visible_detail_tabs(spec: &DeviceSpec) -> Vec<DeviceDetailTab> {
     // Only the Kraken V4 family has confirmed audio controls; other audio models have nothing to show.
     let audio = k64;
     let keyboard_or_mouse = is_keyboard_or_mouse(spec);
-    let performance = !k64 && (keyboard_or_mouse || spec.capabilities.dpi || !spec.capabilities.polling_rates.is_empty());
-    let controls = !k64 && keyboard_or_mouse;
+    let caps = &spec.capabilities;
+    let controls = !k64 && keyboard_or_mouse && (caps.remap || caps.macros);
+    let performance = !k64
+        && (caps.dpi
+            || !caps.polling_rates.is_empty()
+            || caps.game_mode
+            || caps.hypershift
+            || caps.rapid_trigger
+            || caps.analog
+            || caps.calibration
+            || controls);
     let mic = k64;
     DeviceDetailTab::ALL
         .iter()
@@ -6588,6 +6602,11 @@ mod tests {
         assert!(kb_tabs.contains(&DeviceDetailTab::Controls), "{kb_tabs:?}");
         assert!(!kb_tabs.contains(&DeviceDetailTab::Mic), "{kb_tabs:?}");
         assert_eq!(kb_tabs.first(), Some(&DeviceDetailTab::Lighting));
+        // Razer Ornata V3: 10-zone lighting keyboard with no DPI, polling, game mode, remap or
+        // macro controls, so only Lighting and Info show (no empty Performance/Controls pages).
+        let ornata = catalog::spec_for_pid(0x02A1).expect("ornata v3");
+        let ornata_tabs = visible_detail_tabs(&ornata);
+        assert_eq!(ornata_tabs, vec![DeviceDetailTab::Lighting, DeviceDetailTab::Info], "{ornata_tabs:?}");
         // Another headset has no confirmed audio command, so its Audio tab is hidden (no empty page).
         let other_headset = catalog::spec_for_pid(0x0510).expect("kraken 7.1 v2");
         let hs_tabs = visible_detail_tabs(&other_headset);
@@ -6650,6 +6669,16 @@ mod tests {
         assert_eq!(visible_detail_tabs_with_probe(&other, Some(&light)), vec![DeviceDetailTab::Lighting, DeviceDetailTab::Info]);
         // Without a probe (snapshot hook) the known-model hint is still the fallback.
         assert_eq!(visible_detail_tabs_with_probe(&wired, None), visible_detail_tabs(&wired));
+        // Ornata V3 whose lighting GETs answered: Lighting + Info only, no Performance/Controls.
+        let ornata = catalog::spec_for_pid(0x02A1).expect("ornata v3");
+        let lit = driver::DeviceProbe { pid: 0x02A1, lighting_answered: true, ..Default::default() };
+        assert_eq!(
+            visible_detail_tabs_with_probe(&ornata, Some(&lit)),
+            vec![DeviceDetailTab::Lighting, DeviceDetailTab::Info]
+        );
+        // Ornata V3 whose lighting GETs did not answer: Info is the only fallback page.
+        let silent = driver::DeviceProbe { pid: 0x02A1, ..Default::default() };
+        assert_eq!(visible_detail_tabs_with_probe(&ornata, Some(&silent)), vec![DeviceDetailTab::Info]);
     }
 
     #[test]

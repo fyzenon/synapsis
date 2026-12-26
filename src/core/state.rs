@@ -109,6 +109,13 @@ impl Profile {
         if entry.controls.is_empty() {
             entry.controls = controls;
         }
+        // A saved lighting effect the device cannot run falls back to one it can (the Ornata V3
+        // firmware has no reactive, starlight, wheel or app-rendered effect).
+        let choices = crate::driver::lighting_effect_choices(spec);
+        if !choices.contains(&entry.lighting.effect.kind) {
+            let fallback = if choices.contains(&EffectKind::Wave) { EffectKind::Wave } else { choices[0] };
+            entry.lighting.effect = EffectSpec::preset(fallback);
+        }
         entry
     }
 }

@@ -904,10 +904,18 @@ pub fn foreground_fullscreen_process(procs: &[ProcessInfo]) -> Option<String> {
 
 /// Open a Razer HID interface, send one 90-byte feature report and read the
 /// 90-byte feature response. Only called from the armed live engine.
+///
+/// Windows HID feature reports put the report ID in byte 0, so the 90-byte Razer report sits
+/// at bytes 1..91 of a 91-byte buffer. Razer Synapse 4's filter driver keeps the vendor
+/// collection busy: a read/write open can fail with access denied, so the open retries with
+/// zero access, which still accepts HidD_SetFeature and HidD_GetFeature. Live test on a real
+/// Ornata V3 (firmware 2.2): the 91-byte buffer was required (the collection reports feature
+/// 91 B) and lighting writes sent with the Razer Synapse services running were applied and
+/// read back from the keyboard.
 pub fn hid_exchange(device_path: &str, report: &[u8; 90]) -> Result<[u8; 90], String> {
     let wide: Vec<u16> = device_path.encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
-        let handle = CreateFileW(
+        let mut handle = CreateFileW(
             wide.as_ptr(),
             GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -917,7 +925,23 @@ pub fn hid_exchange(device_path: &str, report: &[u8; 90]) -> Result<[u8; 90], St
             null_mut(),
         );
         if handle == INVALID_HANDLE_VALUE || handle.is_null() {
-            return Err(format!("Could not open HID interface (error {}).", GetLastError()));
+            let rw_err = GetLastError();
+            handle = CreateFileW(
+                wide.as_ptr(),
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                null(),
+                OPEN_EXISTING,
+                0,
+                null_mut(),
+            );
+            if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+                return Err(format!(
+                    "Could not open HID interface (error {}; zero-access open error {}).",
+                    rw_err,
+                    GetLastError()
+                ));
+            }
         }
         let mut attrs = HIDD_ATTRIBUTES {
             Size: size_of::<HIDD_ATTRIBUTES>() as u32,
@@ -938,7 +962,7 @@ pub fn hid_exchange(device_path: &str, report: &[u8; 90]) -> Result<[u8; 90], St
             ));
         }
         let mut preparsed: PHIDP_PREPARSED_DATA = 0;
-        let mut feature_len = 90u16;
+        let mut feature_len = 91u16;
         if HidD_GetPreparsedData(handle, &mut preparsed) != 0 {
             let mut caps: HIDP_CAPS = std::mem::zeroed();
             if HidP_GetCaps(preparsed, &mut caps) == HIDP_STATUS_SUCCESS {
@@ -950,14 +974,14 @@ pub fn hid_exchange(device_path: &str, report: &[u8; 90]) -> Result<[u8; 90], St
             CloseHandle(handle);
             return Err("This HID collection has no feature report channel. Select another interface.".into());
         }
-        if feature_len < 90 {
+        if feature_len < 91 {
             CloseHandle(handle);
             return Err(format!(
-                "This HID collection has {feature_len}-byte feature reports; a 90-byte Razer report does not fit. Select the vendor collection."
+                "This HID collection has {feature_len}-byte feature reports; a 90-byte Razer report with its report ID needs 91 bytes. Select the vendor collection."
             ));
         }
         let mut tx = vec![0u8; feature_len as usize];
-        tx[..90].copy_from_slice(report);
+        tx[1..91].copy_from_slice(report);
         let set_ok = HidD_SetFeature(handle, tx.as_ptr() as *const c_void, feature_len as u32);
         if set_ok == 0 {
             let err = GetLastError();
@@ -966,12 +990,13 @@ pub fn hid_exchange(device_path: &str, report: &[u8; 90]) -> Result<[u8; 90], St
         }
         let mut rx = vec![0u8; feature_len as usize];
         let get_ok = HidD_GetFeature(handle, rx.as_mut_ptr() as *mut c_void, feature_len as u32);
+        let get_err = if get_ok == 0 { GetLastError() } else { 0 };
         CloseHandle(handle);
         if get_ok == 0 {
-            return Err(format!("HidD_GetFeature failed (error {}).", GetLastError()));
+            return Err(format!("HidD_GetFeature failed (error {get_err})."));
         }
         let mut response = [0u8; 90];
-        response.copy_from_slice(&rx[..90]);
+        response.copy_from_slice(&rx[1..91]);
         Ok(response)
     }
 }

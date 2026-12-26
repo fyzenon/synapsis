@@ -12,6 +12,9 @@ use crate::driver::{self, LogLevel};
 
 fn cap_badges(caps: &Capabilities) -> Vec<(&'static str, Color32)> {
     let mut v = Vec::new();
+    if caps.lighting {
+        v.push(("LIGHTING", magenta()));
+    }
     if caps.per_key {
         v.push(("PER-KEY", cyan()));
     }
@@ -61,6 +64,16 @@ fn cap_badges(caps: &Capabilities) -> Vec<(&'static str, Color32)> {
         v.push(("GAME MODE", text_dim()));
     }
     v
+}
+
+/// Zone count printed for a device: the real hardware zones for the Ornata V3 (10), otherwise
+/// the preview mesh size the rest of the app shows.
+fn shown_zones(spec: &DeviceSpec) -> usize {
+    if driver::is_ornata_v3(spec) {
+        spec.capabilities.zones.max(1) as usize
+    } else {
+        spec.mesh_zones()
+    }
 }
 
 fn origin_label(origin: DeviceOrigin) -> (&'static str, Color32) {
@@ -369,7 +382,7 @@ fn device_card(app: &SynapsisApp, ui: &mut egui::Ui, dev: &RuntimeDevice, card_w
                         *open_key = Some(dev.key.clone());
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(format!("{} zones · {} HID path(s)", spec.mesh_zones(), dev.interfaces.len())).size(10.5).color(muted_fg()));
+                        ui.label(RichText::new(format!("{} zones · {} HID path(s)", shown_zones(&spec), dev.interfaces.len())).size(10.5).color(muted_fg()));
                     });
                 });
             });
@@ -446,7 +459,7 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     badge(ui, spec.category.tag(), cyan());
                 }
             });
-            ui.label(body(format!("{} · {} LED layout · {} zones · {}", spec.pid_label(), spec.layout.label(), spec.mesh_zones(), spec.catalog_source)));
+            ui.label(body(format!("{} · {} LED layout · {} zones · {}", spec.pid_label(), spec.layout.label(), shown_zones(&spec), spec.catalog_source)));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if secondary_button(ui, "Query info").on_hover_text("Read firmware, serial and device mode from the device. This is a read-only query and changes no setting.").clicked() {
@@ -542,11 +555,20 @@ fn detail_ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         "{}{}{}",
                         if spec.capabilities.dpi { format!("{} DPI · ", dpi) } else { String::new() },
                         if spec.capabilities.polling_rates.is_empty() { String::new() } else { format!("{} Hz polling · ", settings_preview.performance.polling_rate) },
-                        format!("{} control(s) mapped", settings_preview.controls.len())
+                        if driver::is_ornata_v3(&spec) {
+                            format!("{} lighting zones", spec.capabilities.zones)
+                        } else {
+                            format!("{} control(s) mapped", settings_preview.controls.len())
+                        }
                     )));
                     ui.horizontal_wrapped(|ui| {
-                        badge(ui, "UNTESTED ON HARDWARE", amber());
-                        ui.label(note(ui, "90-byte protocol from public OpenRazer facts. Only the Kraken V4 is tested live on this PC."));
+                        if driver::is_ornata_v3(&spec) {
+                            badge(ui, "READ-BACK VERIFIED", cyan());
+                            ui.label(note(ui, "90-byte protocol from public OpenRazer facts; tested on a real Razer Ornata V3 (firmware 2.2) on this PC. Every lighting write is read back from the keyboard."));
+                        } else {
+                            badge(ui, "UNTESTED ON HARDWARE", amber());
+                            ui.label(note(ui, "90-byte protocol from public OpenRazer facts. Only the Kraken V4 is tested live on this PC."));
+                        }
                     });
                     if let Some(fw) = dev.firmware {
                         ui.label(note(ui, &format!("Firmware {}.{}.{}.{} · serial {}", fw.0, fw.1, fw.2, fw.3, dev.serial.clone().unwrap_or_default())));
@@ -914,6 +936,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
     let right_w = (total - left_w - 14.0).max(380.0);
     let time = app.anim_time;
     let k64 = crate::driver::k64_pid_supported(spec.pid);
+    let ornata = driver::is_ornata_v3(spec);
 
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -936,9 +959,9 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 ui.label(note(ui, "Changes apply to the device automatically as soon as you change them. The preview updates as you edit."));
             });
             ui.add_space(12.0);
-            if k64 {
+            if k64 || ornata {
                 // SWITCH OFF LIGHTING: this build has no sleep-lighting or idle-dim command for
-                // Kraken V4, so the row is left out (no dead control).
+                // Kraken V4 or the Ornata V3, so the row is left out (no dead control).
             } else {
                 card_frame().show(ui, |ui| {
                     ui.set_width(left_w - 40.0);
@@ -978,7 +1001,11 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     _ => 140.0,
                 };
                 mesh_preview(ui, spec.layout, &frame, egui::vec2(ui.available_width(), h));
-                ui.label(note(ui, &format!("{} LEDs · {} hardware zone(s) · {}% brightness", spec.mesh_zones(), spec.capabilities.zones, settings.lighting.brightness)));
+                if ornata {
+                    ui.label(note(ui, &format!("{} hardware zone(s) · {}% brightness", spec.capabilities.zones, settings.lighting.brightness)));
+                } else {
+                    ui.label(note(ui, &format!("{} LEDs · {} hardware zone(s) · {}% brightness", spec.mesh_zones(), spec.capabilities.zones, settings.lighting.brightness)));
+                }
             });
         });
 
@@ -1015,7 +1042,7 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 let mut quick: Option<EffectKind> = None;
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                    for k in EffectKind::all_quick() {
+                    for k in driver::lighting_effect_choices(spec) {
                         let selected = settings.lighting.effect.kind == k;
                         let b = egui::Button::new(RichText::new(k.label()).size(11.5).color(if selected { on_accent() } else { ink() }))
                             .fill(if selected { accent() } else { surface_2() })
@@ -1037,29 +1064,33 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                 ui.add_space(6.0);
 
                 // Round 20: saved Studio effects, selectable here and pushed with one click.
-                ui.label(label("STUDIO SAVED EFFECTS"));
-                let saved_scenes = app.data.studio.saved.clone();
-                if saved_scenes.is_empty() {
-                    ui.label(note(ui, "No saved Studio effects yet. Paint one in Chroma Studio, press Save effect, then pick it here."));
-                } else {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                        for sc in &saved_scenes {
-                            let label_txt = format!("{} · {} painted", sc.name, sc.painted_count());
-                            if secondary_button(ui, &label_txt).on_hover_text("Push this saved Studio effect to the headset now").clicked() {
-                                app.push_saved_scene_key(key, sc);
+                // The Ornata V3 has no custom-frame path, so the section is left out for it
+                // instead of showing a button that cannot send.
+                if driver::lighting_studio_entry_available(spec) {
+                    ui.label(label("STUDIO SAVED EFFECTS"));
+                    let saved_scenes = app.data.studio.saved.clone();
+                    if saved_scenes.is_empty() {
+                        ui.label(note(ui, "No saved Studio effects yet. Paint one in Chroma Studio, press Save effect, then pick it here."));
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                            for sc in &saved_scenes {
+                                let label_txt = format!("{} · {} painted", sc.name, sc.painted_count());
+                                if secondary_button(ui, &label_txt).on_hover_text("Push this saved Studio effect to the headset now").clicked() {
+                                    app.push_saved_scene_key(key, sc);
+                                }
                             }
-                        }
-                    });
-                    ui.label(note(ui, "Click a saved Studio effect to push it to this device now: the saved layers plus the paint strokes exactly as painted."));
+                        });
+                        ui.label(note(ui, "Click a saved Studio effect to push it to this device now: the saved layers plus the paint strokes exactly as painted."));
+                    }
+                    ui.add_space(6.0);
                 }
-                ui.add_space(6.0);
 
                 ui.label(label("EFFECT"));
                 let old_kind = settings.lighting.effect.kind;
                 let mut kind = old_kind;
                 ComboBox::from_id_salt("detail_effect_kind").selected_text(RichText::new(kind.label()).size(12.5).color(ink())).width(ui.available_width()).show_ui(ui, |ui| {
-                    for k in EffectKind::all_studio() {
+                    for k in driver::lighting_effect_choices(spec) {
                         ui.selectable_value(&mut kind, k, format!("{}  -  {}", k.label(), k.tagline()));
                     }
                 });
@@ -1161,19 +1192,28 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     _ => {}
                 }
                 // Every animated effect uses params.speed in the lighting engine (including
-                // Spectrum, Wheel and Reactive); Off and Static do not move.
+                // Spectrum, Wheel and Reactive); Off and Static do not move. The Ornata V3
+                // firmware runs Breathing, Spectrum and Wave at a fixed speed and takes no
+                // speed byte, so that slider is left out for it instead of being dead.
                 if !matches!(k, EffectKind::Off | EffectKind::Static) {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("SPEED").size(10.5).strong().color(muted_fg()));
-                    let mut speed = fx.params.speed as f32;
-                    if razer_slider(ui, &mut speed, 0.2, 3.0, 360.0, "0.2", "3.0", 1) {
-                        fx.params.speed = speed.clamp(0.2, 3.0);
-                        changed = true;
+                    if ornata {
+                        ui.add_space(4.0);
+                        ui.label(note(ui, "Breathing, Spectrum and Wave run at the keyboard's fixed speed."));
+                    } else {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("SPEED").size(10.5).strong().color(muted_fg()));
+                        let mut speed = fx.params.speed as f32;
+                        if razer_slider(ui, &mut speed, 0.2, 3.0, 360.0, "0.2", "3.0", 1) {
+                            fx.params.speed = speed.clamp(0.2, 3.0);
+                            changed = true;
+                        }
                     }
                 }
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
-                    if secondary_button(ui, "LAUNCH CHROMA STUDIO").on_hover_text("Open the Chroma Studio page to stack effects and paint LEDs.").clicked() {
+                    if driver::lighting_studio_entry_available(spec)
+                        && secondary_button(ui, "LAUNCH CHROMA STUDIO").on_hover_text("Open the Chroma Studio page to stack effects and paint LEDs.").clicked()
+                    {
                         open_effects = true;
                     }
                     if ghost_button(ui, "Reset effect").on_hover_text("Reset the effect tuning on this page to the default values.").clicked() {
@@ -1256,7 +1296,13 @@ fn lighting_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &Devi
                     format!("Standard-matrix effect command (class 0x03, id 0x0A) for {}, then brightness (class 0x03, id 0x03, backlight LED 5).", k.label())
                 };
                 ui.label(RichText::new(text).size(11.5).color(text_dim()));
-                if !k64 {
+                if ornata {
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        badge(ui, "READ-BACK VERIFIED", cyan());
+                        ui.label(note(ui, "Checked on a real Razer Ornata V3 (firmware 2.2): the effect and brightness GETs answered, every lighting write from this page is read back from the keyboard, and the read-back matched while the Razer Synapse services were running. If the keyboard does not apply a change, Synapsis reports that instead of claiming success."));
+                    });
+                } else if !k64 {
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
                         badge(ui, "UNTESTED ON HARDWARE", amber());
@@ -2743,7 +2789,7 @@ fn info_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSp
                 kv_row(ui, "Catalog name", &spec.name);
                 kv_row(ui, "Product ID", &format!("0x{:04X}", spec.pid));
                 kv_row(ui, "Category", spec.category.label());
-                kv_row(ui, "LED layout", &format!("{} · {} zones", spec.layout.label(), spec.mesh_zones()));
+                kv_row(ui, "LED layout", &format!("{} · {} zones", spec.layout.label(), shown_zones(spec)));
                 kv_row(ui, "Origin", match dev.origin {
                     DeviceOrigin::Detected => "Detected (read-only HID scan)",
                 });
@@ -2823,6 +2869,10 @@ fn info_tab(app: &mut SynapsisApp, ui: &mut egui::Ui, key: &str, spec: &DeviceSp
                 }
                 if spec.capabilities.analog {
                     ui.label(body("Analog keyboard: Rapid Trigger, Snap Tap and per-key actuation use the public analog remap layout (class 0x02, id 0x12). Verify on hardware before relying on live timing."));
+                }
+                if driver::is_ornata_v3(spec) {
+                    ui.label(body("Razer Ornata V3 (USB 1532:02A1): a 10-zone backlight keyboard with a 1x10 zone matrix. Lighting uses the extended-matrix command (class 0x0F: effect id 0x02, brightness id 0x04, read-back ids 0x82/0x84; varstore 1, LED 5, transaction 0x1F). On-board effects: Off, Static, Breathing, Spectrum and Wave. No per-key lighting, remap, macros, game mode, polling-rate or onboard-profile controls are offered for this model."));
+                    ui.label(body("Every lighting write is read back from the keyboard. A write the keyboard does not apply is reported as not applied instead of being shown as done."));
                 }
                 if spec.catalog_source.contains("Unknown") {
                     ui.label(body("This PID is not in the 284-model catalog. Synapsis created a generic device entry. Use Driver Lab to probe supported report classes, or update the catalog facts."));

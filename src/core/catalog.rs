@@ -334,15 +334,40 @@ pub fn spec_from_entry(entry: &CatalogEntry) -> DeviceSpec {
     let mut caps = caps;
     if matches!(category, DeviceCategory::Keyboard | DeviceCategory::Keypad | DeviceCategory::Mouse) {
         if let Some(f) = crate::driver::openrazer_facts::facts(pid) {
+            let keyboard_like = matches!(category, DeviceCategory::Keyboard | DeviceCategory::Keypad);
+            let (rows, cols) = f.matrix.unwrap_or((0, 0));
             caps.lighting = f.lighting.is_some();
-            caps.per_key = matches!(category, DeviceCategory::Keyboard | DeviceCategory::Keypad)
-                && f.lighting.is_some()
-                && f.matrix.is_some();
+            // A one-row matrix is a zone array (for example the Ornata V3 backlight row of
+            // 10 zones), not a per-key grid: it gets zone lighting with the matrix width as
+            // its zone count and no per-key lighting.
+            caps.per_key = keyboard_like && f.lighting.is_some() && rows > 1;
+            if keyboard_like && f.lighting.is_some() && rows == 1 && cols > 0 {
+                caps.zones = cols;
+            }
             caps.dpi = f.dpi;
             caps.polling_rates = if f.poll.is_some() { f.poll_rates.to_vec() } else { Vec::new() };
             caps.wireless = f.idle_time;
             caps.battery = f.battery;
         }
+    }
+    // Razer Ornata V3 (0x02A1): a 10-zone lighting keyboard. It has no per-key lighting,
+    // remapping, macros, Hypershift, game mode, rapid trigger, polling or on-board profile
+    // storage in this build, so those capabilities and their tabs stay off. The board
+    // answered lighting effect, brightness, firmware and serial GETs on a real Ornata V3
+    // (firmware 2.2).
+    if category == DeviceCategory::Keyboard && pid == 0x02A1 {
+        caps.lighting = true;
+        caps.per_key = false;
+        caps.zones = 10;
+        caps.remap = false;
+        caps.macros = false;
+        caps.game_mode = false;
+        caps.hypershift = false;
+        caps.rapid_trigger = false;
+        caps.analog = false;
+        caps.onboard_profiles = 0;
+        caps.polling_rates = Vec::new();
+        caps.dpi = false;
     }
     DeviceSpec {
         pid,
@@ -415,6 +440,46 @@ mod tests {
             let pid = parse_pid(&e.pid).expect("pid parses");
             assert!(seen.insert(pid), "duplicate pid {pid:04X}");
         }
+    }
+
+    #[test]
+    fn ornata_v3_capabilities_match_hardware() {
+        use crate::core::model::EffectKind;
+        let spec = spec_for_pid(0x02A1).expect("ornata v3 in catalog");
+        assert_eq!(spec.name, "Razer Ornata V3");
+        assert_eq!(spec.category, DeviceCategory::Keyboard);
+        let c = &spec.capabilities;
+        assert!(c.lighting);
+        assert!(!c.per_key, "Ornata V3 is a 10-zone keyboard, not per-key");
+        assert_eq!(c.zones, 10);
+        assert!(!c.dpi && c.polling_rates.is_empty());
+        assert!(!c.remap && !c.macros && !c.game_mode && !c.hypershift);
+        assert_eq!(c.onboard_profiles, 0);
+        assert_eq!(c.chips(), vec!["10-zone RGB".to_string()]);
+        let facts = crate::driver::openrazer_facts::facts(0x02A1).expect("ornata facts");
+        let l = facts.lighting.expect("ornata lighting facts");
+        assert!(l.extended && l.led_id == 5 && l.tx == 0x1F);
+        // The Ornata V3 firmware has no reactive, starlight or wheel effect.
+        assert_eq!(
+            facts.effects,
+            crate::driver::openrazer_facts::FX_OFF
+                | crate::driver::openrazer_facts::FX_STATIC
+                | crate::driver::openrazer_facts::FX_SPECTRUM
+                | crate::driver::openrazer_facts::FX_WAVE
+                | crate::driver::openrazer_facts::FX_BREATH
+        );
+        assert_eq!(
+            crate::driver::lighting_effect_choices(&spec),
+            vec![EffectKind::Off, EffectKind::Static, EffectKind::Breathing, EffectKind::Spectrum, EffectKind::Wave]
+        );
+        assert!(!crate::driver::lighting_studio_entry_available(&spec));
+        // Other zone keyboards with a one-row matrix also lose the per-key claim.
+        let alt = spec_for_pid(0x028F).expect("ornata alternate pid");
+        assert!(!alt.capabilities.per_key && alt.capabilities.zones == 10);
+        // A per-key keyboard keeps its gains: the change is limited to one-row matrices.
+        let bw = spec_for_pid(0x028D).expect("blackwidow v4 pro");
+        assert!(bw.capabilities.per_key);
+        assert_eq!(crate::driver::lighting_effect_choices(&bw).len(), 13);
     }
 
     #[test]

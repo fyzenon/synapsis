@@ -116,7 +116,7 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 let gap = 10.0;
                 let per_row = 4usize;
                 let card_w = ((left_w - 40.0 - gap * (per_row as f32 - 1.0)) / per_row as f32).floor();
-                let kinds = EffectKind::all_quick();
+                let kinds = crate::driver::lighting_effect_choices(&spec);
                 for row in kinds.chunks(per_row) {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
@@ -176,13 +176,19 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                 }
             });
             ui.add_space(8.0);
-            ui.label(note(ui, "Off sends the lighting-off command. Static sends one frame. Every animated effect, including Wave, is rendered by the app and streamed at 25 fps on the held wired Kraken V4 session while this page stays open. Logitech and RedDragon lighting use firmware modes; a push states when an effect is sent as the nearest firmware mode (for example Static base colour) because the device has no mode for it."));
+            if crate::driver::is_ornata_v3(&spec) {
+                ui.label(note(ui, "Razer Ornata V3: Off, Static, Breathing, Spectrum and Wave run on the keyboard itself. Reactive, Starlight, Wheel and the app-rendered effects are not offered for this keyboard because its firmware has no command for them."));
+            } else {
+                ui.label(note(ui, "Off sends the lighting-off command. Static sends one frame. Every animated effect, including Wave, is rendered by the app and streamed at 25 fps on the held wired Kraken V4 session while this page stays open. Logitech and RedDragon lighting use firmware modes; a push states when an effect is sent as the nearest firmware mode (for example Static base colour) because the device has no mode for it."));
+            }
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                if secondary_button(ui, "Open Chroma Studio").clicked() {
-                    open_studio = true;
-                }
-            });
+            if crate::driver::lighting_studio_entry_available(&spec) {
+                ui.horizontal(|ui| {
+                    if secondary_button(ui, "Open Chroma Studio").clicked() {
+                        open_studio = true;
+                    }
+                });
+            }
         });
 
         ui.add_space(14.0);
@@ -220,7 +226,8 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         _ => 120.0,
                     };
                     mesh_preview(ui, spec.layout, &device_frame, egui::vec2(ui.available_width(), canvas_h));
-                    ui.label(note(ui, &format!("Preview on {} · {} LEDs · {} zones", target_display, spec.mesh_zones(), spec.capabilities.zones)));
+                    let preview_leds = if crate::driver::is_ornata_v3(&spec) { spec.capabilities.zones.max(1) as usize } else { spec.mesh_zones() };
+                    ui.label(note(ui, &format!("Preview on {} · {} LEDs · {} zones", target_display, preview_leds, spec.capabilities.zones)));
                     if let Some(status) = &stream_status {
                         ui.label(RichText::new(status.as_str()).size(11.5).strong().color(accent()));
                     }
@@ -329,8 +336,13 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                         _ => {}
                     }
 
-                    // Speed for effects that support it.
-                    if !matches!(
+                    // Speed for effects that support it. The Ornata V3 firmware runs Breathing,
+                    // Spectrum and Wave at a fixed speed, so no speed control is shown for it.
+                    if crate::driver::is_ornata_v3(&spec) {
+                        if !matches!(kind, EffectKind::Off | EffectKind::Static) {
+                            ui.label(note(ui, "The Ornata V3 runs Breathing, Spectrum and Wave at the keyboard's fixed speed; no speed value is sent."));
+                        }
+                    } else if !matches!(
                         kind,
                         EffectKind::Off | EffectKind::Static | EffectKind::Spectrum | EffectKind::Wheel | EffectKind::Reactive
                     ) {
@@ -364,7 +376,9 @@ pub fn ui(app: &mut SynapsisApp, ui: &mut egui::Ui) {
                     ui.label(note(ui, "Effect and brightness changes apply to the selected device automatically as soon as you change them. Chroma Sync applies the selected effect, on/off state and brightness to every device with a confirmed lighting command."));
                     ui.add_space(4.0);
                     let k64 = crate::driver::k64_pid_supported(spec.pid);
-                    let note_text = if k64 && matches!(kind, EffectKind::Static | EffectKind::Off) {
+                    let note_text = if crate::driver::is_ornata_v3(&spec) {
+                        "Razer Ornata V3: the effect and brightness are sent to the keyboard and then read back. If the keyboard does not apply them, the push reports that instead of claiming success."
+                    } else if k64 && matches!(kind, EffectKind::Static | EffectKind::Off) {
                         "Kraken V4: Push sends one direct 9-LED RGB frame (0x0F/0x03), then the static effect (0xC0, mode 0x01) and brightness (0xC1) on collection 0xFF14. The first push on a new session also sends connect (0x02) and Force Chroma (0xE8). This effect does not move."
                     } else if k64 {
                         "Kraken V4: Push sends frame #0 as a direct 9-LED RGB frame (0x0F/0x03), then the static effect (0xC0, mode 0x01) and brightness (0xC1) on collection 0xFF14. The first push on a new session also sends connect (0x02) and Force Chroma (0xE8). The app then streams a fresh direct frame every 40 ms (25 fps) on the held session, each logged with its timestamp, until the effect or a setting changes, you leave the page, or the app closes."
