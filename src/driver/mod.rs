@@ -2163,7 +2163,7 @@ impl DriverEngine {
     ) -> Result<String, String> {
         let (got_args, got_value) = self.read_back_extended_lighting(spec, l, interface, data)?;
         let got_id = got_args.get(2).copied().unwrap_or(0xFF);
-        let expected_args = want_effect.map(|e| extended_effect_args(VARSTORE, l.led_id, e));
+        let expected_args = want_effect.map(|e| extended_effect_args_for(spec, VARSTORE, l.led_id, e));
         let bad_effect = match &expected_args {
             Some(exp) => !ornata_effect_matches(exp, &got_args),
             None => false,
@@ -2250,7 +2250,7 @@ impl DriverEngine {
                 }
                 let off = EffectSpec::preset(EffectKind::Off);
                 let report = if l.extended {
-                    set_effect_extended(tx, VARSTORE, l.led_id, &off)?
+                    set_effect_extended_for(spec, tx, VARSTORE, l.led_id, &off)?
                 } else {
                     set_effect_standard(tx, &off)?
                 };
@@ -2287,7 +2287,7 @@ impl DriverEngine {
                 ("Standard matrix effect", effect.clone())
             };
             let report = if l.extended {
-                set_effect_extended(tx, VARSTORE, l.led_id, &chosen)?
+                set_effect_extended_for(spec, tx, VARSTORE, l.led_id, &chosen)?
             } else {
                 set_effect_standard(tx, &chosen)?
             };
@@ -2327,7 +2327,7 @@ impl DriverEngine {
 
         if !lighting.enabled || effect.kind == EffectKind::Off {
             let report = if use_extended {
-                set_effect_extended(tx, var_store, led_id, &EffectSpec::preset(EffectKind::Off))?
+                set_effect_extended_for(spec, tx, var_store, led_id, &EffectSpec::preset(EffectKind::Off))?
             } else {
                 set_effect_standard(tx, &EffectSpec::preset(EffectKind::Off))?
             };
@@ -2341,7 +2341,7 @@ impl DriverEngine {
             if software_effect && use_extended {
                 self.send_report(
                     "Select custom frame effect",
-                    set_effect_extended(tx, 0, 0, effect)?,
+                    set_effect_extended_for(spec, tx, 0, 0, effect)?,
                     interface,
                     Some(spec),
                     data,
@@ -2363,7 +2363,7 @@ impl DriverEngine {
                     },
                 };
                 let report = if use_extended {
-                    set_effect_extended(tx, var_store, led_id, &base)?
+                    set_effect_extended_for(spec, tx, var_store, led_id, &base)?
                 } else {
                     set_effect_standard(tx, &base)?
                 };
@@ -2374,7 +2374,7 @@ impl DriverEngine {
                 sent += 1;
             }
         } else {
-            self.send_report("Extended matrix effect", set_effect_extended(tx, var_store, led_id, effect)?, interface, Some(spec), data)?;
+            self.send_report("Extended matrix effect", set_effect_extended_for(spec, tx, var_store, led_id, effect)?, interface, Some(spec), data)?;
             sent += 1;
         }
 
@@ -2713,7 +2713,7 @@ impl DriverEngine {
                     return Err(format!("OpenRazer lists no lighting-off command for {}. No lighting command was sent.", spec.name));
                 }
                 let off_spec = EffectSpec::preset(EffectKind::Off);
-                let report = if l.extended { set_effect_extended(tx, VARSTORE, l.led_id, &off_spec)? } else { set_effect_standard(tx, &off_spec)? };
+                let report = if l.extended { set_effect_extended_for(spec, tx, VARSTORE, l.led_id, &off_spec)? } else { set_effect_standard(tx, &off_spec)? };
                 self.send_report("Lighting off", report, interface, Some(spec), data)?;
                 if self.safety.mode() == EngineMode::LiveArmed && is_ornata_v3(spec) {
                     let rb = self.verify_ornata_lighting(spec, &l, Some(&off_spec), None, interface, data)?;
@@ -2734,7 +2734,7 @@ impl DriverEngine {
                 let base = EffectSpec { kind: EffectKind::Static, params: EffectParams { color1: effect.params.color1, ..effect.params.clone() } };
                 ("Static base for software effect", base)
             } else if l.extended { ("Extended matrix effect", effect.clone()) } else { ("Standard matrix effect", effect.clone()) };
-            let report = if l.extended { set_effect_extended(tx, VARSTORE, l.led_id, &chosen)? } else { set_effect_standard(tx, &chosen)? };
+            let report = if l.extended { set_effect_extended_for(spec, tx, VARSTORE, l.led_id, &chosen)? } else { set_effect_standard(tx, &chosen)? };
             self.send_report(label, report, interface, Some(spec), data)?;
             sent += 1;
             if self.safety.mode() == EngineMode::LiveArmed && is_ornata_v3(spec) {
@@ -2746,14 +2746,14 @@ impl DriverEngine {
         let (var_store, led_id) = extended_target(spec);
         let use_extended = uses_extended_matrix(spec);
         if off {
-            let report = if use_extended { set_effect_extended(tx, var_store, led_id, &EffectSpec::preset(EffectKind::Off))? } else { set_effect_standard(tx, &EffectSpec::preset(EffectKind::Off))? };
+            let report = if use_extended { set_effect_extended_for(spec, tx, var_store, led_id, &EffectSpec::preset(EffectKind::Off))? } else { set_effect_standard(tx, &EffectSpec::preset(EffectKind::Off))? };
             self.send_report("Lighting off", report, interface, Some(spec), data)?;
             return Ok("Lighting off sent (1 report); brightness was not changed.".into());
         }
         let software_effect = effect.kind.is_software_rendered();
         if software_effect || !use_extended {
             if software_effect && use_extended {
-                self.send_report("Select custom frame effect", set_effect_extended(tx, 0, 0, effect)?, interface, Some(spec), data)?;
+                self.send_report("Select custom frame effect", set_effect_extended_for(spec, tx, 0, 0, effect)?, interface, Some(spec), data)?;
                 let frame = quick_frame(spec, effect, 100, 0.0);
                 for (i, report) in custom_frame_reports(tx, spec, &frame)?.into_iter().enumerate() {
                     self.send_report(&format!("Custom frame row {i}"), report, interface, Some(spec), data)?;
@@ -2762,7 +2762,7 @@ impl DriverEngine {
                 sent += 1;
             } else if software_effect {
                 let base = EffectSpec { kind: EffectKind::Static, params: EffectParams { color1: effect.params.color1, ..effect.params.clone() } };
-                let report = if use_extended { set_effect_extended(tx, var_store, led_id, &base)? } else { set_effect_standard(tx, &base)? };
+                let report = if use_extended { set_effect_extended_for(spec, tx, var_store, led_id, &base)? } else { set_effect_standard(tx, &base)? };
                 self.send_report("Static base for software effect", report, interface, Some(spec), data)?;
                 sent += 1;
             } else {
@@ -2770,7 +2770,7 @@ impl DriverEngine {
                 sent += 1;
             }
         } else {
-            self.send_report("Extended matrix effect", set_effect_extended(tx, var_store, led_id, effect)?, interface, Some(spec), data)?;
+            self.send_report("Extended matrix effect", set_effect_extended_for(spec, tx, var_store, led_id, effect)?, interface, Some(spec), data)?;
             sent += 1;
         }
         Ok(format!("{} effect sent ({sent} reports); brightness was not changed.", effect.kind.label()))
@@ -3840,6 +3840,15 @@ pub fn is_ornata_v3(spec: &DeviceSpec) -> bool {
     spec.brand == Brand::Razer && spec.pid == 0x02A1
 }
 
+/// True when the model's firmware shows the two OpenRazer Wave direction codes the other way
+/// round on the keys. Razer Ornata V3 (firmware 2.2): a real-keyboard check by eye showed the
+/// app's "Left -> right" (byte 0x01) running right to left on the keys, so its mapping is
+/// swapped: byte 0x02 runs left to right on the keys and byte 0x01 runs right to left. Every
+/// other model keeps the OpenRazer codes (0x01 left to right, 0x02 right to left).
+pub fn wave_direction_swapped(spec: &DeviceSpec) -> bool {
+    is_ornata_v3(spec)
+}
+
 /// Effects the firmware can run for this device, in picker order. The Ornata V3 has no
 /// reactive, starlight, wheel or app-rendered effect (OpenRazer Ornata V3 method list and
 /// the Synapse 4 device manifest), so those choices are hidden instead of shown dead.
@@ -4724,23 +4733,38 @@ mod tests {
     fn ornata_read_back_matches_the_stored_effect_bytes() {
         // Live Ornata V3 GET 0x82 replies after each write (firmware 2.2): the keyboard stores
         // exactly the bytes of the SET, so the read-back compares the full argument list.
+        // The Ornata encoding swaps the Wave direction code (see below).
+        let ornata = spec_for_pid(0x02A1).expect("Ornata V3 in catalog");
+        let sw = wave_direction_swapped(&ornata);
+        assert!(sw);
         let mut st = EffectSpec::preset(EffectKind::Static);
         st.params.color1 = [0x44, 0xF0, 0x8A];
-        let sent = extended_effect_args(VARSTORE, BACKLIGHT_LED, &st);
+        let sent = extended_effect_args_for(&ornata, VARSTORE, BACKLIGHT_LED, &st);
         assert_eq!(sent, vec![0x01, 0x05, 0x01, 0x00, 0x00, 0x01, 0x44, 0xF0, 0x8A]);
         let got = [0x01, 0x05, 0x01, 0x00, 0x00, 0x01, 0x44, 0xF0, 0x8A];
         assert!(ornata_effect_matches(&sent, &got));
         // A colour-only change the keyboard did not apply is caught.
         let mut red = st.clone();
         red.params.color1 = [0xFF, 0x00, 0x00];
-        let red_sent = extended_effect_args(VARSTORE, BACKLIGHT_LED, &red);
+        let red_sent = extended_effect_args_for(&ornata, VARSTORE, BACKLIGHT_LED, &red);
         assert!(!ornata_effect_matches(&red_sent, &got));
-        // Wave direction: live replies were [01 05 04 01 28 00] and [01 05 04 02 28 00].
+        // Wave direction: the keyboard stores the byte it is sent ([01 05 04 01 28 00] and
+        // [01 05 04 02 28 00] in live replies). An eye check on the real Ornata V3 showed the
+        // app's "Left -> right" (then byte 0x01) running right to left on the keys, so the
+        // Ornata mapping is swapped: "Left -> right" sends 0x02, "Right -> left" sends 0x01.
         let mut wave = EffectSpec::preset(EffectKind::Wave);
         wave.params.direction = WaveDirection::LeftToRight;
-        assert_eq!(extended_effect_args(VARSTORE, BACKLIGHT_LED, &wave), vec![0x01, 0x05, 0x04, 0x01, 0x28, 0x00]);
+        assert_eq!(extended_effect_args_for(&ornata, VARSTORE, BACKLIGHT_LED, &wave), vec![0x01, 0x05, 0x04, 0x02, 0x28, 0x00]);
         wave.params.direction = WaveDirection::RightToLeft;
-        assert_eq!(extended_effect_args(VARSTORE, BACKLIGHT_LED, &wave), vec![0x01, 0x05, 0x04, 0x02, 0x28, 0x00]);
+        assert_eq!(extended_effect_args_for(&ornata, VARSTORE, BACKLIGHT_LED, &wave), vec![0x01, 0x05, 0x04, 0x01, 0x28, 0x00]);
+        // Other models keep the OpenRazer codes (0x01 left to right, 0x02 right to left).
+        let bw = spec_for_pid(0x028D).expect("BlackWidow V4 in catalog");
+        assert!(!wave_direction_swapped(&bw));
+        wave.params.direction = WaveDirection::LeftToRight;
+        assert_eq!(
+            extended_effect_args_for(&bw, VARSTORE, BACKLIGHT_LED, &wave),
+            vec![0x01, 0x05, 0x04, 0x01, 0x28, 0x00]
+        );
         assert!(ornata_effect_matches(&[0x01, 0x05, 0x04, 0x02, 0x28, 0x00], &[0x01, 0x05, 0x04, 0x02, 0x28, 0x00]));
         assert!(!ornata_effect_matches(&[0x01, 0x05, 0x04, 0x02, 0x28, 0x00], &[0x01, 0x05, 0x04, 0x01, 0x28, 0x00]));
         // Breathing: live replies were single [01 05 02 01 00 01 A2 68 FF], dual
@@ -4750,21 +4774,66 @@ mod tests {
         br.params.two_colors = false;
         br.params.color1 = [0xA2, 0x68, 0xFF];
         assert_eq!(
-            extended_effect_args(VARSTORE, BACKLIGHT_LED, &br),
+            extended_effect_args_for(&ornata, VARSTORE, BACKLIGHT_LED, &br),
             vec![0x01, 0x05, 0x02, 0x01, 0x00, 0x01, 0xA2, 0x68, 0xFF]
         );
         br.params.two_colors = true;
         br.params.color2 = [0x2D, 0xD4, 0xEF];
         assert_eq!(
-            extended_effect_args(VARSTORE, BACKLIGHT_LED, &br),
+            extended_effect_args_for(&ornata, VARSTORE, BACKLIGHT_LED, &br),
             vec![0x01, 0x05, 0x02, 0x02, 0x00, 0x02, 0xA2, 0x68, 0xFF, 0x2D, 0xD4, 0xEF]
         );
         br.params.two_colors = false;
         br.params.random_color = true;
-        assert_eq!(extended_effect_args(VARSTORE, BACKLIGHT_LED, &br), vec![0x01, 0x05, 0x02, 0x00, 0x00, 0x00]);
+        assert_eq!(extended_effect_args_for(&ornata, VARSTORE, BACKLIGHT_LED, &br), vec![0x01, 0x05, 0x02, 0x00, 0x00, 0x00]);
         // The stuck state on the real keyboard (all-zero read-back) never matches.
         assert!(!ornata_effect_matches(&sent, &[0, 0, 0, 0, 0, 0]));
         assert!(!ornata_effect_matches(&[], &got));
+    }
+
+    #[test]
+    fn ornata_wave_direction_is_swapped_on_both_send_paths() {
+        // Razer Ornata V3: an eye check on the real keyboard showed the OpenRazer "left to
+        // right" byte 0x01 running right to left, so the app's "Left -> right" sends 0x02 and
+        // "Right -> left" sends 0x01. The Lighting tab (apply_lighting) and the Chroma Effects
+        // page (apply_lighting_effect) must both send the swapped byte; other models keep the
+        // OpenRazer codes.
+        let mut engine = DriverEngine::new();
+        engine.safety.disarm();
+        let data = AppData::default();
+        let ornata = spec_for_pid(0x02A1).expect("Ornata V3 in catalog");
+        let mut settings = data.settings_for_device_ref("ornata-test", &ornata);
+        settings.lighting.enabled = true;
+        settings.lighting.brightness = 100;
+        settings.lighting.effect = EffectSpec::preset(EffectKind::Wave);
+        assert_eq!(settings.lighting.effect.params.direction, WaveDirection::LeftToRight);
+
+        // Lighting tab path: Wave Left -> right sends [01 05 04 02 28 00].
+        engine.apply_lighting(&ornata, &settings, None, &data).unwrap();
+        let effect = logged_tx(&engine, "Extended matrix effect");
+        assert_eq!((effect[1], effect[5], effect[6], effect[7]), (0x1F, 0x06, 0x0F, 0x02));
+        assert_eq!(&effect[8..14], &[VARSTORE, BACKLIGHT_LED, 0x04, 0x02, 0x28, 0x00]);
+
+        // Chroma Effects path: Wave Right -> left sends [01 05 04 01 28 00].
+        settings.lighting.effect.params.direction = WaveDirection::RightToLeft;
+        engine.apply_lighting_effect(&ornata, &settings, None, &data).unwrap();
+        let effect = logged_tx(&engine, "Extended matrix effect");
+        assert_eq!(&effect[8..14], &[VARSTORE, BACKLIGHT_LED, 0x04, 0x01, 0x28, 0x00]);
+
+        // Chroma Effects path: Left -> right sends 0x02 again.
+        settings.lighting.effect.params.direction = WaveDirection::LeftToRight;
+        engine.apply_lighting_effect(&ornata, &settings, None, &data).unwrap();
+        let effect = logged_tx(&engine, "Extended matrix effect");
+        assert_eq!(&effect[8..14], &[VARSTORE, BACKLIGHT_LED, 0x04, 0x02, 0x28, 0x00]);
+
+        // A model that keeps the OpenRazer codes still sends 0x01 for Left -> right.
+        let bw = spec_for_pid(0x028D).expect("BlackWidow V4 Pro in catalog");
+        let mut bw_settings = data.settings_for_device_ref("bw-test", &bw);
+        bw_settings.lighting.enabled = true;
+        bw_settings.lighting.effect = EffectSpec::preset(EffectKind::Wave);
+        engine.apply_lighting_effect(&bw, &bw_settings, None, &data).unwrap();
+        let effect = logged_tx(&engine, "Extended matrix effect");
+        assert_eq!(&effect[8..14], &[VARSTORE, BACKLIGHT_LED, 0x04, 0x01, 0x28, 0x00]);
     }
 
     #[test]

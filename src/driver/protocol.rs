@@ -5,7 +5,7 @@
 //! plus the legacy header-only discovery frames captured in the public notes.
 
 use crate::core::macro_engine::parse_keystroke;
-use crate::core::model::{EffectKind, EffectSpec, MappingAction, Rgb, WaveDirection};
+use crate::core::model::{DeviceSpec, EffectKind, EffectSpec, MappingAction, Rgb, WaveDirection};
 
 pub const REPORT_LEN: usize = 90;
 pub const ARG_LEN: usize = 80;
@@ -358,19 +358,31 @@ fn starlight_speed(effect: &EffectSpec) -> u8 {
     (effect.params.speed * 2.0).round().clamp(1.0, 3.0) as u8
 }
 
-fn wave_direction_code(effect: &EffectSpec) -> u8 {
-    match effect.params.direction {
+/// OpenRazer Wave direction code: 0x01 runs left to right and 0x02 runs right to left.
+/// The Razer Ornata V3 firmware shows the two codes the other way round on the keys
+/// (checked by eye on a real Ornata V3), so `swap_wave` swaps them for that model:
+/// byte 0x02 runs left to right on the Ornata keys, byte 0x01 runs right to left.
+fn wave_direction_code(effect: &EffectSpec, swap_wave: bool) -> u8 {
+    let code = match effect.params.direction {
         WaveDirection::LeftToRight => 0x01,
         WaveDirection::RightToLeft => 0x02,
+    };
+    if swap_wave {
+        code ^ 0x03
+    } else {
+        code
     }
 }
 
-/// Extended matrix effect arguments starting at the var-store byte.
-pub fn extended_effect_args(var_store: u8, led_id: u8, effect: &EffectSpec) -> Vec<u8> {
+/// Extended matrix effect arguments starting at the var-store byte. `swap_wave` swaps the
+/// Wave direction code for models whose firmware runs it the other way round (Ornata V3).
+/// Private: callers go through `extended_effect_args_for`, which takes the swap from the
+/// device model so no call site can pass the wrong value.
+fn extended_effect_args(var_store: u8, led_id: u8, effect: &EffectSpec, swap_wave: bool) -> Vec<u8> {
     let p = &effect.params;
     let c1 = p.color1;
     let c2 = p.color2;
-    let dir = wave_direction_code(effect);
+    let dir = wave_direction_code(effect, swap_wave);
     match effect.kind {
         // OpenRazer extended base sizes: none/spectrum/random-breath are 6 bytes,
         // static/reactive/single-star/dual are 9, wave/wheel 6 with a trailing zero,
@@ -420,8 +432,20 @@ pub fn extended_effect_args(var_store: u8, led_id: u8, effect: &EffectSpec) -> V
     }
 }
 
-pub fn set_effect_extended(transaction_id: u8, var_store: u8, led_id: u8, effect: &EffectSpec) -> Result<RazerReport, String> {
-    RazerReport::request(transaction_id, 0x0F, 0x02, &extended_effect_args(var_store, led_id, effect))
+/// Extended matrix effect arguments for `spec`: the Wave direction code is swapped for models
+/// whose firmware shows it the other way round (Razer Ornata V3, see `wave_direction_code`).
+pub fn extended_effect_args_for(spec: &DeviceSpec, var_store: u8, led_id: u8, effect: &EffectSpec) -> Vec<u8> {
+    extended_effect_args(var_store, led_id, effect, super::wave_direction_swapped(spec))
+}
+
+fn set_effect_extended(transaction_id: u8, var_store: u8, led_id: u8, effect: &EffectSpec, swap_wave: bool) -> Result<RazerReport, String> {
+    RazerReport::request(transaction_id, 0x0F, 0x02, &extended_effect_args(var_store, led_id, effect, swap_wave))
+}
+
+/// Extended matrix effect SET (class 0x0F, command 0x02) for `spec`, encoded with that
+/// model's Wave direction mapping.
+pub fn set_effect_extended_for(spec: &DeviceSpec, transaction_id: u8, var_store: u8, led_id: u8, effect: &EffectSpec) -> Result<RazerReport, String> {
+    RazerReport::request(transaction_id, 0x0F, 0x02, &extended_effect_args_for(spec, var_store, led_id, effect))
 }
 
 pub fn get_effect_extended(transaction_id: u8, var_store: u8, led_id: u8) -> Result<RazerReport, String> {
@@ -435,7 +459,7 @@ pub fn standard_effect_args(effect: &EffectSpec) -> Vec<u8> {
     let c2 = p.color2;
     match effect.kind {
         EffectKind::Off => vec![0x00],
-        EffectKind::Wave | EffectKind::Wheel => vec![0x01, wave_direction_code(effect)],
+        EffectKind::Wave | EffectKind::Wheel => vec![0x01, wave_direction_code(effect, false)],
         EffectKind::Reactive => vec![0x02, p.reactive_mode.speed_code(), c2[0], c2[1], c2[2]],
         EffectKind::Breathing => {
             if p.random_color {
@@ -1050,34 +1074,44 @@ mod tests {
     fn extended_static_breathing_and_wave() {
         let mut fx = EffectSpec::preset(EffectKind::Static);
         fx.params.color1 = [10, 20, 30];
-        let args = extended_effect_args(0, 5, &fx);
+        let args = extended_effect_args(0, 5, &fx, false);
         assert_eq!(args, vec![0, 5, 0x01, 0, 0, 1, 10, 20, 30]);
 
         let mut breathe = EffectSpec::preset(EffectKind::Breathing);
         breathe.params.two_colors = false;
         breathe.params.random_color = false;
         breathe.params.color1 = [1, 2, 3];
-        assert_eq!(extended_effect_args(0, 5, &breathe), vec![0, 5, 0x02, 0x01, 0, 0x01, 1, 2, 3]);
+        assert_eq!(extended_effect_args(0, 5, &breathe, false), vec![0, 5, 0x02, 0x01, 0, 0x01, 1, 2, 3]);
 
         let mut wave = EffectSpec::preset(EffectKind::Wave);
         wave.params.direction = WaveDirection::RightToLeft;
-        assert_eq!(extended_effect_args(0, 5, &wave), vec![0, 5, 0x04, 0x02, 0x28, 0]);
+        assert_eq!(extended_effect_args(0, 5, &wave, false), vec![0, 5, 0x04, 0x02, 0x28, 0]);
+        // Ornata V3: the firmware shows the two codes the other way round, so the swap
+        // makes the app's "Left -> right" send 0x02 and "Right -> left" send 0x01.
+        wave.params.direction = WaveDirection::LeftToRight;
+        assert_eq!(extended_effect_args(1, 5, &wave, true), vec![1, 5, 0x04, 0x02, 0x28, 0]);
+        wave.params.direction = WaveDirection::RightToLeft;
+        assert_eq!(extended_effect_args(1, 5, &wave, true), vec![1, 5, 0x04, 0x01, 0x28, 0]);
+        // The swap touches Wave direction only.
+        assert_eq!(extended_effect_args(0, 5, &fx, true), extended_effect_args(0, 5, &fx, false));
+        assert_eq!(extended_effect_args(0, 5, &breathe, true), extended_effect_args(0, 5, &breathe, false));
 
         // Data sizes match OpenRazer extended base sizes (6 for none/spectrum/random breath).
-        assert_eq!(extended_effect_args(1, 5, &EffectSpec::preset(EffectKind::Off)), vec![1, 5, 0, 0, 0, 0]);
-        assert_eq!(extended_effect_args(1, 5, &EffectSpec::preset(EffectKind::Spectrum)), vec![1, 5, 3, 0, 0, 0]);
+        assert_eq!(extended_effect_args(1, 5, &EffectSpec::preset(EffectKind::Off), false), vec![1, 5, 0, 0, 0, 0]);
+        assert_eq!(extended_effect_args(1, 5, &EffectSpec::preset(EffectKind::Spectrum), false), vec![1, 5, 3, 0, 0, 0]);
         let mut random_breath = EffectSpec::preset(EffectKind::Breathing);
         random_breath.params.random_color = true;
-        assert_eq!(extended_effect_args(1, 5, &random_breath), vec![1, 5, 2, 0, 0, 0]);
+        assert_eq!(extended_effect_args(1, 5, &random_breath, false), vec![1, 5, 2, 0, 0, 0]);
         let mut wheel = EffectSpec::preset(EffectKind::Wheel);
         wheel.params.direction = WaveDirection::LeftToRight;
-        assert_eq!(extended_effect_args(1, 0, &wheel), vec![1, 0, 0x0A, 1, 0x28, 0]);
+        assert_eq!(extended_effect_args(1, 0, &wheel, false), vec![1, 0, 0x0A, 1, 0x28, 0]);
+        assert_eq!(extended_effect_args(1, 0, &wheel, true), vec![1, 0, 0x0A, 2, 0x28, 0]);
 
         let mut r = EffectSpec::preset(EffectKind::Reactive);
         r.params.two_colors = true;
         r.params.color2 = [9, 8, 7];
         r.params.reactive_mode = ReactiveMode::Long;
-        assert_eq!(extended_effect_args(0, 5, &r), vec![0, 5, 0x05, 0, 3, 1, 9, 8, 7]);
+        assert_eq!(extended_effect_args(0, 5, &r, false), vec![0, 5, 0x05, 0, 3, 1, 9, 8, 7]);
     }
 
     #[test]

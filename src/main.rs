@@ -1036,7 +1036,7 @@ fn self_check() -> bool {
 
     // Keyboard and mouse protocol facts from public OpenRazer tables.
     let kb_static = EffectSpec::preset(EffectKind::Static);
-    let ext_args = extended_effect_args(VARSTORE, BACKLIGHT_LED, &kb_static);
+    let ext_args = catalog::spec_for_pid(0x028D).map(|s| extended_effect_args_for(&s, VARSTORE, BACKLIGHT_LED, &kb_static)).unwrap_or_default();
     let dpi_args = dpi_stages_args(VARSTORE, 2, &[800, 1600, 35_000]).unwrap_or_default();
     let kb_ext = catalog::spec_for_pid(0x028D).map(|s| driver::uses_extended_matrix(&s) && driver::uses_high_polling(&s)).unwrap_or(false);
     let dad_ext = catalog::spec_for_pid(0x022A).map(|s| driver::uses_extended_matrix(&s) && driver::openrazer_facts::facts(s.pid).and_then(|f| f.lighting).map(|l| l.tx == 0x3F).unwrap_or(false)).unwrap_or(false);
@@ -1095,7 +1095,7 @@ fn self_check() -> bool {
                         EffectKind::Wave => 4,
                         _ => 0xFF,
                     };
-                    extended_effect_args(VARSTORE, BACKLIGHT_LED, &EffectSpec::preset(*k)).get(2).copied() == Some(want)
+                    extended_effect_args_for(&s, VARSTORE, BACKLIGHT_LED, &EffectSpec::preset(*k)).get(2).copied() == Some(want)
                 })
                 && effects & driver::openrazer_facts::FX_REACTIVE == 0
                 && effects & driver::openrazer_facts::FX_STARLIGHT == 0
@@ -1119,6 +1119,28 @@ fn self_check() -> bool {
         })
         .unwrap_or(false);
     check(&mut results, ornata_fallback_ok, "Razer Ornata V3: an unsupported saved lighting effect falls back to Wave");
+    // Ornata V3 Wave direction: checked by eye on the real keyboard, the OpenRazer code 0x01
+    // ran right to left on the keys, so the Ornata mapping is swapped (0x02 = left to right on
+    // the keys, 0x01 = right to left). Other models keep 0x01 = left to right.
+    let ornata_wave_swap_ok = catalog::spec_for_pid(0x02A1)
+        .map(|s| {
+            let other = catalog::spec_for_pid(0x028D).unwrap_or_else(|| s.clone());
+            let mut left = EffectSpec::preset(EffectKind::Wave);
+            left.params.direction = WaveDirection::LeftToRight;
+            let mut right = EffectSpec::preset(EffectKind::Wave);
+            right.params.direction = WaveDirection::RightToLeft;
+            driver::wave_direction_swapped(&s)
+                && !driver::wave_direction_swapped(&other)
+                && extended_effect_args_for(&s, VARSTORE, BACKLIGHT_LED, &left) == vec![0x01, 0x05, 0x04, 0x02, 0x28, 0x00]
+                && extended_effect_args_for(&s, VARSTORE, BACKLIGHT_LED, &right) == vec![0x01, 0x05, 0x04, 0x01, 0x28, 0x00]
+                && extended_effect_args_for(&other, VARSTORE, BACKLIGHT_LED, &left) == vec![0x01, 0x05, 0x04, 0x01, 0x28, 0x00]
+        })
+        .unwrap_or(false);
+    check(
+        &mut results,
+        ornata_wave_swap_ok,
+        "Razer Ornata V3: Wave direction is swapped (byte 0x02 = left to right on the keys, byte 0x01 = right to left); other models keep 0x01 = left to right",
+    );
     let dongle_msg = driver::k64_transport_error(K64_WIRELESS_FLAG, "No reply from the headset. Check that it is powered on and linked.".into());
     check(
         &mut results,

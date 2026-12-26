@@ -130,7 +130,7 @@ fn run_lab_action(app: &mut SynapsisApp, action: LabAction, key: &str) {
         LabAction::StaticEffect => {
             let fx = EffectSpec::preset(EffectKind::Static).with_color([68, 240, 138]);
             let report = if spec.capabilities.per_key || spec.category == DeviceCategory::Headset || spec.category == DeviceCategory::Mousepad {
-                set_effect_extended(tx, 0, 0, &fx)
+                set_effect_extended_for(&spec, tx, 0, 0, &fx)
             } else {
                 set_effect_standard(tx, &fx)
             };
